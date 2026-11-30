@@ -75,3 +75,22 @@ jobs:
           ${{ github.event.inputs.mode == 'suggest-account-managers' && '--suggest-ams' || '' }}
           ${{ github.event.inputs.mode == 'rebuild-pages' && '--rebuild' || '' }}
       - name: Run Prince Unified (gentle mode)
+        if: ${{ github.event.inputs.account != 'hra' }}
+        env:
+          WORKABLE_SUBDOMAIN: ${{ secrets.PRINCE_WORKABLE_SUBDOMAIN }}
+          WORKABLE_TOKEN: ${{ secrets.PRINCE_WORKABLE_TOKEN }}
+          SYNC_ACCOUNT: prince
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          WORKABLE_GENTLE: "1"
+          WORKABLE_MAX_REQUESTS: ${{ github.event.inputs.max_requests || '400' }}
+          SHOW_NAMES: ${{ github.event.inputs.show_names == 'true' && '1' || '0' }}
+          SYNC_CLIENT: ${{ github.event.inputs.client }}
+          SYNC_REQUESTED_BY: ${{ github.event.inputs.requested_by }}
+        run: >
+          if [ -z "$WORKABLE_TOKEN" ]; then echo "Prince Unified is not set up yet (add PRINCE_WORKABLE_TOKEN and PRINCE_WORKABLE_SUBDOMAIN)."; exit 0; fi;
+          node workable-sync/sync.mjs
+          ${{ github.event.inputs.mode == 'inspect' && '--inspect' || '' }}
+          ${{ github.event.inputs.mode == 'preview' && '--dry-run' || '' }}
+          ${{ github.event.inputs.mode == 'restart-full-load' && '--restart-full-load' || '' }}
+          ${{ github.event.inputs.mode == 'suggest-account-managers' && '--suggest-ams' || '' }}
+          ${{ github.event.inputs.mode == 'rebuild-pages' && '--rebuild' || '' }}
