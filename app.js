@@ -168,12 +168,11 @@ function createDemoStore() {
     async deleteTech(id) { const a = JSON.parse(localStorage.getItem("hra_demo_tech") || "[]").filter((x) => x.id !== id); localStorage.setItem("hra_demo_tech", JSON.stringify(a)); dispatchEvent(new StorageEvent("storage", { key: "hra_demo_tech" })); },
     // Open jobs report (demo)
     async getJobsReport() {
-      const jobs = (PL.clients || []).flatMap((c, ci) => [...new Set((c.candidates || []).map((r) => r.role))].slice(0, 3).map((t, i) => {
-        const rows = (c.candidates || []).filter((r) => r.role === t);
-        return { shortcode: `D${ci}${i}`, title: t, client: c.name, location: c.location || "", opened: new Date(Date.now() - (20 + ci * 9 + i * 13) * 86400e3).toISOString(), url: "",
-          applicants: rows.length * 6, submitted: rows.length, inProcess: rows.filter((r) => r.status === "in_process").length, interviews: rows.filter((r) => r.interviewAt).length, hires: rows.filter((r) => r.status === "hired").length, lastSubmitted: rows.map((r) => r.submitted).sort().pop() || "" };
-      }));
-      return { jobs, updatedAt: new Date().toISOString(), fresh: true };
+      const mk = (title, dept, loc, hm, days) => ({ title, dept, loc, hm, owner: hm, state: "open", created: new Date(Date.now() - days * 864e5 - 3.6e6 * 5).toISOString() });
+      const rows = [mk("Junior Account Manager", "Hunter Recruitment Advisors", "Missouri, United States", "Holly Sorge", 24), mk("Materials Manager", "Gilmer - Dayton", "Dayton, Ohio, United States", "Jen Omohundro", 12),
+        mk("Residential Service Plumber", "S and J Plumbing", "Wilmington, Delaware, United States", "Jennifer Whittle", 9), mk("Fire Alarm Service Technician", "Redwood City Alarms", "Redwood City, California, United States", "Jen Omohundro", 41),
+        mk("HVAC Service Technician", "Hearn Plumbing, Heating & Air", "Pittsburgh, Pennsylvania, United States", "Megan Whitmyer", 30), mk("Accountant", "Evan Butchen CPA", "Remote", "Katlin O'Steen", 15)];
+      return { weekOf: "", rows, prev: { weekOf: "", rows: rows.slice(1, 5) }, updatedAt: new Date().toISOString() };
     },
     // Team notes (demo)
     async addTeamNote(clientId, candId, note) { const key = "hra_demo_edits_" + clientId; const d = JSON.parse(localStorage.getItem(key) || "{}"); d.notes = d.notes || {}; (d.notes[candId] = d.notes[candId] || []).push(note); localStorage.setItem(key, JSON.stringify(d)); dispatchEvent(new StorageEvent("storage", { key })); },
@@ -407,7 +406,7 @@ async function createFirebaseStore() {
     async getShot(id) { const d = await fsMod.getDoc(fsMod.doc(db, "techcheck_shots", id)); return d.exists() ? d.data().img : ""; },
     deleteShot(id) { return fsMod.deleteDoc(fsMod.doc(db, "techcheck_shots", id)); },
     async oldShots(days) { const cut = fsMod.Timestamp.fromDate(new Date(Date.now() - days * 864e5)); const q = await fsMod.getDocs(fsMod.query(fsMod.collection(db, "techcheck_shots"), fsMod.where("createdAt", "<", cut))); return q.docs.map((d) => d.id); },
-    async getJobsReport() { const d = await fsMod.getDoc(fsMod.doc(db, "workable_meta", "jobs")); return d.exists() ? d.data() : null; },
+    async getJobsReport() { const d = await fsMod.getDoc(fsMod.doc(db, "workable_meta", "requisitions")); return d.exists() ? d.data() : null; },
     async getEdits(clientId) { const d = await fsMod.getDoc(fsMod.doc(db, "pipeline_edits", clientId)); return d.exists() ? d.data() : {}; },
     watchEdits(clientId, cb) { return fsMod.onSnapshot(fsMod.doc(db, "pipeline_edits", clientId), (d) => cb(d.exists() ? d.data() : {}), (e) => { console.warn("Start dates unavailable", e); cb({}); }); },
     saveStart(clientId, candId, date, by) { return fsMod.setDoc(fsMod.doc(db, "pipeline_edits", clientId), { starts: { [candId]: date ? { startDate: date, by, at: new Date().toISOString() } : fsMod.deleteField() }, updatedAt: new Date().toISOString() }, { merge: true }); },
@@ -6228,44 +6227,46 @@ async function downloadOpenJobs(btn) {
   btn?.classList.add("is-loading"); if (btn) btn.disabled = true;
   try {
     const rep = await state.store.getJobsReport();
-    if (!rep?.jobs?.length) { toast("No open jobs report yet. It's created by the next Workable sync (or a rebuild-pages run).", "#E2632B"); return; }
+    if (!rep?.rows) { toast("The open jobs report isn't ready yet. It needs the Workable token's read-only “requisitions” permission and one sync run.", "#E2632B"); return; }
     const Excel = await loadExcel(); const wb = new Excel.Workbook(); wb.creator = "HRA Dashboard";
-    const mon = (() => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; })();
-    const jobs = rep.jobs.map((j) => ({ ...j, am: amForClient(j.client), days: j.opened ? Math.max(0, Math.floor((Date.now() - new Date(j.opened)) / 86400e3)) : "" }))
-      .sort((a, b) => (a.am === "Unassigned") - (b.am === "Unassigned") || a.am.localeCompare(b.am) || a.client.localeCompare(b.client) || a.title.localeCompare(b.title));
-    const navy = "FF00377F", line = { style: "thin", color: { argb: "FFDCE5F0" } }, box = { top: line, left: line, bottom: line, right: line };
-    const ws = wb.addWorksheet("Open jobs", { views: [{ state: "frozen", ySplit: 3 }] });
-    const cols = [["Account manager", 20], ["Client", 30], ["Job title", 34], ["Location", 20], ["Opened", 12], ["Days open", 10], ["Applicants (12 mo)", 12], ["Submitted", 11], ["In process", 11], ["Interviews", 11], ["Hires", 8], ["Last submission", 14], ["Link", 12]];
-    ws.columns = cols.map(([, w]) => ({ width: w }));
-    ws.mergeCells(1, 1, 1, cols.length);
-    Object.assign(ws.getCell("A1"), { value: `Workable Open Jobs Report · week of ${mon.toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" })}` });
-    ws.getCell("A1").font = { bold: true, size: 15, color: { argb: navy } }; ws.getRow(1).height = 26;
-    ws.mergeCells(2, 1, 2, cols.length);
-    ws.getCell("A2").value = `${jobs.length} open jobs · ${new Set(jobs.map((j) => j.client)).size} clients · data from Workable, updated ${new Date(rep.updatedAt).toLocaleString()}`;
-    ws.getCell("A2").font = { size: 10, color: { argb: "FF62789A" } };
-    const head = ws.getRow(3);
-    cols.forEach(([l], i) => { const c = head.getCell(i + 1); c.value = l; c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: navy } }; c.alignment = { vertical: "middle", wrapText: true }; c.border = box; });
-    head.height = 30;
-    jobs.forEach((j, i) => {
-      const r = ws.getRow(4 + i);
-      const vals = [j.am, j.client, j.title, j.location, j.opened ? new Date(j.opened) : "", j.days, j.applicants, j.submitted, j.inProcess, j.interviews, j.hires, j.lastSubmitted ? new Date(j.lastSubmitted) : "", j.url ? { text: "Open", hyperlink: j.url } : ""];
-      vals.forEach((v, k) => { const c = r.getCell(k + 1); c.value = v; c.border = box; c.alignment = { vertical: "top", wrapText: k < 4 }; if (i % 2) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF6F9FD" } }; });
-      [5, 12].forEach((k) => (r.getCell(k).numFmt = "m/d/yyyy"));
-      if (j.url) r.getCell(13).font = { color: { argb: "FF2D6BFF" }, underline: true };
-      if (j.days !== "" && j.days > 60) r.getCell(6).font = { bold: true, color: { argb: "FFB4232A" } };
-    });
-    ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3 + jobs.length, column: cols.length } };
-    // summary by account manager
-    const sm = wb.addWorksheet("By account manager");
-    sm.columns = [{ width: 22 }, { width: 10 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 10 }];
-    const sh = sm.getRow(1); ["Account manager", "Open jobs", "Clients", "In process", "Interviews", "Hires"].forEach((l, i) => { const c = sh.getCell(i + 1); c.value = l; c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: navy } }; c.border = box; });
-    [...new Set(jobs.map((j) => j.am))].forEach((am, i) => { const js = jobs.filter((j) => j.am === am); const r = sm.getRow(2 + i);
-      [am, js.length, new Set(js.map((j) => j.client)).size, js.reduce((t, j) => t + j.inProcess, 0), js.reduce((t, j) => t + j.interviews, 0), js.reduce((t, j) => t + j.hires, 0)].forEach((v, k) => { r.getCell(k + 1).value = v; r.getCell(k + 1).border = box; }); });
+    const C = WK.openJobsColors || {};
+    const FILL = { noAction: "FFC0E6F5", highPriority: "FFFFFFCC", secondPriority: "FFCBFECB", moveAll: "FFFAE1D4" };
+    const colorOf = (dept) => { for (const [k, list] of Object.entries(C)) if ((list || []).some((n) => sameName(n, dept))) return FILL[k]; return null; };
+    const font = { name: "Aptos Narrow", size: 11 };
+    const LEGEND = [["FFC0E6F5", "Do not need to do anything with candidates in Jazz - do not have a Jazz account, are not working with the client anymore or client does not check Jazz account"],
+      ["FFFFFFCC", "High priority need to move candidates in Jazz every day to Under Review"], ["FFCBFECB", "Move candidates to under review as second priority"], ["FFFAE1D4", "Move all candidates from Workable and in to in all statuses Jazz "]];
+    const HEAD = ["Job title", "Requisition department", "Requisition location", "Requisition hiring manager", "Requisition owner", "Requisition status", "Requisition created date"];
+    const toLocal = (iso) => { if (!iso) return null; const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000); };   // show local time in Excel
+    const cap = (v) => (v ? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, " ") : "");
+    function sheet(name, headerRow, widths, rows) {
+      const ws = wb.addWorksheet(name);
+      widths.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+      LEGEND.forEach(([fill, text], i) => {
+        const a = ws.getCell(i + 1, 1); a.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } }; a.font = font;
+        const t = ws.getCell(i + 1, 2); t.value = text; t.font = font;
+      });
+      for (let r = 2; r <= Math.min(6, headerRow - 1); r++) ws.getRow(r).height = 15;
+      HEAD.forEach((h, i) => {
+        const c = ws.getCell(headerRow, i + 1); c.value = h; c.font = font;
+        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF00B0F0" } };
+        c.border = { top: { style: "medium" }, bottom: { style: "medium" }, ...(i === 0 ? { left: { style: "medium" } } : {}), ...(i === HEAD.length - 1 ? { right: { style: "medium" } } : {}) };
+      });
+      rows.forEach((r, k) => {
+        const row = ws.getRow(headerRow + 1 + k), fill = colorOf(r.dept);
+        [r.title, r.dept, r.loc, r.hm, r.owner, cap(r.state), toLocal(r.created)].forEach((v, i) => {
+          const c = row.getCell(i + 1); c.value = v ?? ""; c.font = font;
+          if (fill) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
+        });
+        row.getCell(7).numFmt = "m/d/yy h:mm";
+      });
+      ws.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow + Math.max(rows.length, 1), column: 7 } };
+    }
+    sheet("This Weeks Open Jobs", 8, [43.9, 40.4, 37.6, 22.3, 22.4, 13.6, 24, 16.9, 11.9], rep.rows || []);
+    sheet("Last  Weeks Open Jobs", 6, [64.4, 34, 42, 24.4, 22.4, 13.6, 23, 16.9, 11.9], rep.prev?.rows || []);
     const buf = await wb.xlsx.writeBuffer();
-    const name = `Workable Open Jobs Report - ${mon.getMonth() + 1}-${mon.getDate()}-${mon.getFullYear()}.xlsx`;
     const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-    const a = Object.assign(document.createElement("a"), { href: url, download: name }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast(`Open jobs report downloaded (${jobs.length} jobs)`, "var(--s-done)");
+    const a = Object.assign(document.createElement("a"), { href: url, download: "Workable_Open_Jobs.xlsx" }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast(`Open jobs report downloaded (${(rep.rows || []).length} open jobs)`, "var(--s-done)");
   } catch (e) { console.error(e); toast("Couldn't build the report. Check your connection.", "#E2632B"); }
   finally { btn?.classList.remove("is-loading"); if (btn) btn.disabled = false; }
 }

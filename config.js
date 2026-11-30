@@ -294,6 +294,16 @@ window.HRA_CONFIG = {
     noShowWords:      ["no show", "no-show", "ncns", "no call"],
     fellThroughWords: ["declined offer", "offer declined", "quit", "fired", "rescinded", "no show to start", "didn't start"],
 
+    // Workable Open Jobs report: row colors (how candidates are handled in Jazz). Client names = Workable department.
+    // Clients not listed have no color. Prefilled from the Nov 2026 report; edit anytime.
+    openJobsColors: {
+      noAction:       ["AMBAC International", "Barker and Sons Plumbing", "Copeland Home Services", "Evan Butchen CPA", "Hearn Plumbing, Heating & Air",
+                       "Hunter Recruitment Advisors", "Master Electric Inc.", "Phoenix Products", "Plumbing Solutions, Inc", "Progressive AC", "Van DerBosch"],
+      highPriority:   ["S and J Plumbing"],
+      secondPriority: ["Arnold & Sons Plumbing, Sewer & Drain", "Delaware County Supply", "Gilmer", "Gilmer - Dayton", "Integrity Heating & Cooling",
+                       "Lloyd Home Service", "Redwood City Alarms", "Taylor Gas"],
+      moveAll:        []
+    },
     // Exact stages behind the Client Pipeline date columns (first time a candidate entered one of them)
     stageDates: {
       submittedToAM:      ["Submitted to AM"],
