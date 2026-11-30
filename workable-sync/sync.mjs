@@ -44,6 +44,10 @@ const sandbox = { window: {} };
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "config.js"), "utf8"), sandbox);
 const CFG = sandbox.window.HRA_CONFIG.workable;
+// Which Workable account this run reads: "" = HRA (default); otherwise a key of workable.accounts (e.g. "prince").
+const ACCT = (process.env.SYNC_ACCOUNT || "").trim();
+const ACFG = ACCT ? (CFG.accounts || {})[ACCT] : null;
+if (ACCT && !ACFG) { console.error(`✖ Unknown account "${ACCT}" (add it under workable.accounts in config.js).`); process.exit(1); }
 if (!CFG) fail("config.js has no workable section.");
 
 const SUB = (process.env.WORKABLE_SUBDOMAIN || "").trim();
@@ -52,7 +56,7 @@ if (!SUB || !TOKEN) fail("Set the WORKABLE_SUBDOMAIN and WORKABLE_TOKEN secrets.
 const BASE = (process.env.WORKABLE_API_BASE || `https://${SUB}.workable.com/spi/v3`).replace(/\/$/, "");  // override only for local testing
 
 const lower = (s) => String(s ?? "").trim().toLowerCase();
-const stageSets = Object.fromEntries(Object.entries(CFG.stages || {}).map(([k, v]) => [k, new Set((v || []).map(lower))]));
+const stageSets = Object.fromEntries(Object.entries((ACFG && ACFG.stages) || CFG.stages || {}).map(([k, v]) => [k, new Set((v || []).map(lower))]));
 const stageType = (name) => {
   const n = lower(name);
   for (const t of ["hired", "offer", "interview", "submitted", "screen"]) if (stageSets[t]?.has(n)) return t;
@@ -147,6 +151,7 @@ const hasWord = (text, words) => { const t = lower(text); return (words || []).s
 const deptOf = (job) => typeof job.department === "string" ? job.department : (job.department?.name || (Array.isArray(job.department_hierarchy) ? job.department_hierarchy.at(-1)?.name : "") || "");
 
 function clientForJob(job) {
+  if (ACFG?.client) return ACFG.client;   // a separate Workable account = one client (e.g. Prince Unified)
   // Departments to leave out of the Client Pipeline entirely (for example HRA's own internal hiring).
   if ((CFG.ignoreDepartments || []).some((d) => lower(d) === lower(deptOf(job)))) return null;
   const overrides = CFG.clients || {};
@@ -260,14 +265,14 @@ async function firestore() {
   _db = getFirestore();
   return _db;
 }
-const setStatus = async (data) => (await firestore()).collection("workable_meta").doc("status").set(data, { merge: true });
+const setStatus = async (data) => (await firestore()).collection("workable_meta").doc(ACCT ? `status_${ACCT}` : "status").set(data, { merge: true });
 
 /* ---------- What the sync remembers between runs ----------
    sync_cache_jobs/{shortcode}: a compact copy of each job's candidates (stage moves, latest notes).
    sync_cache_meta/state: progress of the first load, the "changed since" cursor, client fingerprints.
    Both are closed to dashboard users by the Firestore rules (only this sync, using the service account, can read them). */
-const CACHE = "sync_cache_jobs";
-const stateRef = async () => (await firestore()).collection("sync_cache_meta").doc("state");
+const CACHE = ACCT ? `sync_cache_jobs_${ACCT}` : "sync_cache_jobs";
+const stateRef = async () => (await firestore()).collection("sync_cache_meta").doc(ACCT ? `state_${ACCT}` : "state");
 async function loadState() { const snap = await (await stateRef()).get(); return snap.exists ? snap.data() : {}; }
 async function saveState(patch) { await (await stateRef()).set(patch, { merge: true }); }
 
@@ -376,14 +381,14 @@ async function saveJobsMeta(map) {
   const db = await firestore();
   const entries = Object.entries(map);
   let i = 0;
-  for (; i * 2000 < entries.length; i++) await db.collection("sync_cache_meta").doc(`jobs_${i}`).set({ jobs: Object.fromEntries(entries.slice(i * 2000, (i + 1) * 2000)) });
+  for (; i * 2000 < entries.length; i++) await db.collection("sync_cache_meta").doc(ACCT ? `jobs_${ACCT}_${i}` : `jobs_${i}`).set({ jobs: Object.fromEntries(entries.slice(i * 2000, (i + 1) * 2000)) });
   await saveState({ jobsChunks: i });
 }
 async function loadJobsMeta() {
   const db = await firestore();
   const st = await loadState();
   const out = {};
-  for (let i = 0; i < (st.jobsChunks || 0); i++) { const s = await db.collection("sync_cache_meta").doc(`jobs_${i}`).get(); if (s.exists) Object.assign(out, s.data().jobs || {}); }
+  for (let i = 0; i < (st.jobsChunks || 0); i++) { const s = await db.collection("sync_cache_meta").doc(ACCT ? `jobs_${ACCT}_${i}` : `jobs_${i}`).get(); if (s.exists) Object.assign(out, s.data().jobs || {}); }
   return out;
 }
 const jobLocation = (j) => j.location?.location_str || [j.location?.city, j.location?.region_code || j.location?.region].filter(Boolean).join(", ") || (j.location?.telecommuting ? "Remote" : "");
@@ -474,7 +479,7 @@ async function rebuildClients(which, state) {
     const keep = new Set([...byClient.keys()].map(slug));
     for (const ref of await db.collection("workable_clients").listDocuments()) {
       const base = ref.id.split("__p")[0];
-      if (!keep.has(base)) { await ref.delete(); delete counts[base]; if (state.hashes) delete state.hashes[base]; if (state.parts) delete state.parts[base]; }
+      if (!keep.has(base) && Object.prototype.hasOwnProperty.call(counts, base)) { await ref.delete(); delete counts[base]; if (state.hashes) delete state.hashes[base]; if (state.parts) delete state.parts[base]; }
     }
     state.lastRebuildDay = now.slice(0, 10);
   }
@@ -514,22 +519,34 @@ async function writeJobsReport(freshPublished) {
 /* ---------- Open requisitions for the "Workable Open Jobs" report (workable_meta/requisitions) ----------
    Read once a day (1–2 requests, needs the read-only r_requisitions permission). Keeps this week's list and last week's. */
 async function writeRequisitions() {
+  if (ACCT) return;   // the Open Jobs report and account managers come from HRA's account
   const db = await firestore(), ref = db.collection("workable_meta").doc("requisitions");
   let list;
-  try { list = await all("/requisitions?state=open&limit=100", "requisitions", 10); }
+  try { list = await all("/requisitions?limit=100", "requisitions", 30); }
   catch (e) {
     if (e instanceof SafeStop) throw e;
-    console.log(`  Open jobs report skipped: the token can't read requisitions yet (it needs the read-only "r_requisitions" permission). ${e.message || ""}`);
+    console.log(`  Open jobs report and account managers skipped: the token can't read requisitions yet (it needs the read-only "r_requisitions" permission). ${e.message || ""}`);
     return;
   }
-  if (!Array.isArray(list)) { console.log("  Open jobs report skipped: the token can't read requisitions yet (it needs the read-only \"r_requisitions\" permission)."); return; }
-  const rows = list.map((r) => ({ title: r.job?.title || "", dept: r.department?.name || "", loc: r.location?.location_str || "", hm: r.hiring_manager?.name || "", owner: r.owner?.name || "", state: r.state || "", created: r.created_at || "" }));
+  if (!Array.isArray(list)) { console.log("  Open jobs report and account managers skipped: the token can't read requisitions yet (it needs the read-only \"r_requisitions\" permission)."); return; }
+  // 1) open requisitions for the weekly report (this week + last week)
+  const rows = list.filter((r) => r.state === "open").map((r) => ({ title: r.job?.title || "", dept: r.department?.name || "", loc: r.location?.location_str || "", hm: r.hiring_manager?.name || "", owner: r.owner?.name || "", state: r.state || "", created: r.created_at || "" }));
   const d = new Date(); d.setUTCHours(12, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
   const weekOf = d.toISOString().slice(0, 10);
   const snap = await ref.get(), cur = snap.exists ? snap.data() : {};
   const prev = cur.weekOf && cur.weekOf < weekOf ? { weekOf: cur.weekOf, rows: cur.rows || [] } : cur.prev || null;
   await ref.set({ weekOf, rows, prev, updatedAt: new Date().toISOString() });
-  console.log(`  Open jobs report: ${rows.length} open requisitions saved.`);
+  // 2) account manager per client = owner of the client's most recent requisition (config.js can override)
+  const useHM = CFG.amSource === "hiringManager", latest = {};
+  for (const r of list) {
+    const dept = r.department?.name, who = (useHM ? r.hiring_manager?.name || r.owner?.name : r.owner?.name || r.hiring_manager?.name) || "";
+    if (!dept || !who) continue;
+    const at = r.created_at || "";
+    if (!latest[dept] || at > latest[dept].at) latest[dept] = { who, at };
+  }
+  const ams = Object.fromEntries(Object.entries(latest).map(([k, v]) => [k, v.who]));
+  await setStatus({ ams, amsAt: new Date().toISOString() });
+  console.log(`  Open jobs report: ${rows.length} open requisitions saved. Account managers: ${new Set(Object.values(ams)).size} found for ${Object.keys(ams).length} clients.`);
 }
 
 /* ---------- Run types ---------- */
@@ -650,6 +667,7 @@ async function changesOnly(state) {
 }
 
 async function oneClient(state) {
+  if (ACFG && lower(ONLY) !== lower(ACFG.client)) { console.log(`Not a ${ACFG.client} client: nothing to do for this account.`); return ONLY; }
   RUN_KIND = "one client";
   const jobs = (await listAllJobs()).filter((j) => lower(clientForJob(j)) === lower(ONLY));
   console.log(`Refreshing only ${nm(`"${ONLY}"`, "client")} (${jobs.length} jobs), ${["manual run", "schedule"].includes(REQUESTED_BY) ? REQUESTED_BY : `requested by ${REQUESTED_BY}`}`);
