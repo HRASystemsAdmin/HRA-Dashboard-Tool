@@ -15,6 +15,11 @@ on:
         type: choice
         options: [sync, rebuild-pages, inspect, preview, suggest-account-managers, restart-full-load]
         default: sync
+      account:
+        description: "Which Workable account: both, hra or prince"
+        type: choice
+        options: [both, hra, prince]
+        default: both
       client:
         description: "Only this client (exact name). Leave empty for all clients"
         type: string
@@ -52,6 +57,7 @@ jobs:
       - name: Install
         run: npm install --prefix workable-sync --no-audit --no-fund --omit=dev --prefer-offline
       - name: Run (gentle mode)
+        if: ${{ github.event.inputs.account != 'prince' }}
         env:
           WORKABLE_SUBDOMAIN: ${{ secrets.WORKABLE_SUBDOMAIN }}
           WORKABLE_TOKEN: ${{ secrets.WORKABLE_TOKEN }}
@@ -68,3 +74,4 @@ jobs:
           ${{ github.event.inputs.mode == 'restart-full-load' && '--restart-full-load' || '' }}
           ${{ github.event.inputs.mode == 'suggest-account-managers' && '--suggest-ams' || '' }}
           ${{ github.event.inputs.mode == 'rebuild-pages' && '--rebuild' || '' }}
+      - name: Run Prince Unified (gentle mode)
