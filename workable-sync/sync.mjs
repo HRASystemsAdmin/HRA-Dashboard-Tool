@@ -659,9 +659,15 @@ async function changesOnly(state) {
   const daily = state.lastRebuildDay !== today;   // once a day: refresh every client (weeks roll over, old entries age out)
   if (daily) console.log("  Daily refresh of all clients (no Workable requests needed).");
   if (daily || touched.size) await rebuildClients(daily ? "all" : touched, state);
-  const reqReady = daily ? false : (await (await firestore()).collection("workable_meta").doc("requisitions").get()).exists;
-  if (daily || !reqReady) await writeRequisitions();   // about 1–2 requests a day (or right away if the report doesn't exist yet)
   else console.log("  Nothing changed: no writes.");
+  // requisitions (open jobs report + account managers): once a day, or right away if either hasn't been built yet
+  let reqReady = false;
+  if (!daily && !ACCT) {
+    const db = await firestore();
+    const [rq, st] = await Promise.all([db.collection("workable_meta").doc("requisitions").get(), db.collection("workable_meta").doc("status").get()]);
+    reqReady = rq.exists && Boolean(st.exists && st.data().amsAt);
+  }
+  if (daily || !reqReady) await writeRequisitions();   // about 1–2 requests a day
   state.cursor = runStart;
   await saveState({ cursor: state.cursor, hashes: state.hashes || {}, parts: state.parts || {}, counts: state.counts || {}, lastRebuildDay: state.lastRebuildDay || "" });
 }
