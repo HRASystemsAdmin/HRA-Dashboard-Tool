@@ -2759,7 +2759,17 @@ const fmtDay = (iso) => { if (!iso) return ""; const [y, m, d] = String(iso).sli
 const sameName = (a, b) => lower(a) === lower(b);
 
 function buildAms() {
-  let ams = PL.store === "demo" ? demoAms() : (WK.accountManagers || []).map((a) => ({ ...a }));
+  let ams = PL.store === "demo" ? demoAms() : (WK.accountManagers || []).map((a) => ({ ...a, clients: [...(a.clients || [])] }));
+  // account managers from Workable (owner of each client's latest requisition); config.js assignments win
+  const fromWk = PL.store === "demo" ? {} : PL.meta?.ams || {};
+  const taken = new Set(ams.flatMap((a) => (a.clients || []).map(lower)));
+  for (const c of PL.clients) {
+    const who = fromWk[c.name]; if (!who || taken.has(lower(c.name))) continue;
+    let am = ams.find((a) => sameName(a.name, who));
+    if (!am) { am = { name: who, email: "", clients: [], fromWorkable: true }; ams.push(am); }
+    am.clients.push(c.name); taken.add(lower(c.name));
+  }
+  ams = ams.filter((a) => (a.clients || []).length || !a.fromWorkable);
   const assigned = new Set(ams.flatMap((a) => (a.clients || []).map(lower)));
   const loose = PL.clients.filter((c) => !assigned.has(lower(c.name))).map((c) => c.name);
   if (loose.length) ams.push({ name: "Unassigned", email: "", clients: loose, unassigned: true });

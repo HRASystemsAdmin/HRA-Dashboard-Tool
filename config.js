@@ -294,6 +294,14 @@ window.HRA_CONFIG = {
     noShowWords:      ["no show", "no-show", "ncns", "no call"],
     fellThroughWords: ["declined offer", "offer declined", "quit", "fired", "rescinded", "no show to start", "didn't start"],
 
+    // Account managers come from Workable too: each client gets the owner of its most recent requisition
+    // ("owner", or "hiringManager"). The accountManagers list above always wins, and adds emails.
+    amSource: "owner",
+    // Other Workable accounts read by the sync. Each account appears as one client in the Client Pipeline.
+    // Its token and subdomain live only in GitHub Secrets (PRINCE_WORKABLE_TOKEN, PRINCE_WORKABLE_SUBDOMAIN).
+    accounts: {
+      prince: { client: "Prince Unified" }   // add  stages: { ... }  here if Prince's pipeline uses different stage names
+    },
     // Workable Open Jobs report: row colors (how candidates are handled in Jazz). Client names = Workable department.
     // Clients not listed have no color. Prefilled from the Nov 2026 report; edit anytime.
     openJobsColors: {
