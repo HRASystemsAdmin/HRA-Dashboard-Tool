@@ -102,6 +102,7 @@ async function api(urlOrPath) {
     }
     if (res.status >= 500) { await sleep(2000 * attempt); continue; }
     if (res.status === 401) fail("Workable rejected the token (401). It may have expired; create a new one and update WORKABLE_TOKEN.");
+    if (res.status === 403 && String(urlOrPath).includes("/requisitions")) throw new Error("Workable answered 403 for requisitions.");   // report only: skip, don't stop the sync
     if (res.status === 403) fail("Workable refused this request (403). Check the token has r_jobs and r_candidates.");
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Workable ${res.status} for ${url.replace(BASE, "")}`);
@@ -510,6 +511,27 @@ async function writeJobsReport(freshPublished) {
   console.log(`  Open jobs report: ${jobs.length} open jobs saved.`);
 }
 
+/* ---------- Open requisitions for the "Workable Open Jobs" report (workable_meta/requisitions) ----------
+   Read once a day (1–2 requests, needs the read-only r_requisitions permission). Keeps this week's list and last week's. */
+async function writeRequisitions() {
+  const db = await firestore(), ref = db.collection("workable_meta").doc("requisitions");
+  let list;
+  try { list = await all("/requisitions?state=open&limit=100", "requisitions", 10); }
+  catch (e) {
+    if (e instanceof SafeStop) throw e;
+    console.log(`  Open jobs report skipped: the token can't read requisitions yet (it needs the read-only "r_requisitions" permission). ${e.message || ""}`);
+    return;
+  }
+  if (!Array.isArray(list)) { console.log("  Open jobs report skipped: the token can't read requisitions yet (it needs the read-only \"r_requisitions\" permission)."); return; }
+  const rows = list.map((r) => ({ title: r.job?.title || "", dept: r.department?.name || "", loc: r.location?.location_str || "", hm: r.hiring_manager?.name || "", owner: r.owner?.name || "", state: r.state || "", created: r.created_at || "" }));
+  const d = new Date(); d.setUTCHours(12, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  const weekOf = d.toISOString().slice(0, 10);
+  const snap = await ref.get(), cur = snap.exists ? snap.data() : {};
+  const prev = cur.weekOf && cur.weekOf < weekOf ? { weekOf: cur.weekOf, rows: cur.rows || [] } : cur.prev || null;
+  await ref.set({ weekOf, rows, prev, updatedAt: new Date().toISOString() });
+  console.log(`  Open jobs report: ${rows.length} open requisitions saved.`);
+}
+
 /* ---------- Run types ---------- */
 async function firstLoad(state) {
   RUN_KIND = "first load (resumable)";
@@ -577,7 +599,6 @@ async function firstLoad(state) {
   state.cursor = new Date(new Date(full.startedAt).getTime() - 10 * 60e3).toISOString();
   state.mode = "incremental"; state.full = null;
   await rebuildClients("all", state);
-  await writeJobsReport(null);
   await saveState({ mode: "incremental", cursor: state.cursor, full: null, hashes: state.hashes, parts: state.parts, counts: state.counts, lastRebuildDay: state.lastRebuildDay });
   reportUnknownStages();
   console.log(`\n✔ First load complete. From now on, runs only fetch what changed.`);
@@ -621,7 +642,8 @@ async function changesOnly(state) {
   const daily = state.lastRebuildDay !== today;   // once a day: refresh every client (weeks roll over, old entries age out)
   if (daily) console.log("  Daily refresh of all clients (no Workable requests needed).");
   if (daily || touched.size) await rebuildClients(daily ? "all" : touched, state);
-  if (daily) await writeJobsReport(await all("/jobs?state=published&limit=100", "jobs", 10));   // about 1–2 requests a day
+  const reqReady = daily ? false : (await (await firestore()).collection("workable_meta").doc("requisitions").get()).exists;
+  if (daily || !reqReady) await writeRequisitions();   // about 1–2 requests a day (or right away if the report doesn't exist yet)
   else console.log("  Nothing changed: no writes.");
   state.cursor = runStart;
   await saveState({ cursor: state.cursor, hashes: state.hashes || {}, parts: state.parts || {}, counts: state.counts || {}, lastRebuildDay: state.lastRebuildDay || "" });
@@ -749,7 +771,6 @@ async function sync() {
     RUN_KIND = "rebuild pages (no Workable requests)";
     if (state.mode !== "incremental") { console.log("The first load isn't finished yet; run mode sync instead."); return; }
     await rebuildClients("all", state);
-    await writeJobsReport(null);
     await saveState({ hashes: state.hashes || {}, parts: state.parts || {}, counts: state.counts || {}, lastRebuildDay: state.lastRebuildDay || "" });
     console.log("\n✔ All client pages rebuilt from saved data.");
   } else if (RESTART || state.mode !== "incremental" || !state.cursor) await firstLoad(state);
