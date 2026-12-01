@@ -76,8 +76,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
    Gentle mode (default): 1 request every 3 seconds (about 30% of the limit), waits whenever
    Workable reports few requests left, and STOPS the run at the first "slow down" (429) instead
    of retrying, so it never competes with other apps. */
-let PACE_MS = Number(process.env.WORKABLE_PACE_MS) || (GENTLE ? 3000 : 1100);   // override only for local testing
-const FULL_PACE_MS = Number(process.env.WORKABLE_FULL_PACE_MS || 5000);   // first load: even gentler (about 20% of Workable's limit)
+let PACE_MS = Number(process.env.WORKABLE_PACE_MS) || (GENTLE ? (ACFG?.paceMs || 3000) : 1100);   // override only for local testing
+const FULL_PACE_MS = Number(process.env.WORKABLE_FULL_PACE_MS || ACFG?.paceMs || 5000);   // first load: even gentler (about 20% of Workable's limit)
+// Accounts with a busy API (e.g. Prince Unified: 10 requests / 10 s, mostly used by other tools) pause and retry
+// instead of stopping at the first slow-down. Each pause is long, so the other tools always have room.
+const PATIENCE = { pauses: Number(process.env.WORKABLE_PAUSES ?? ACFG?.slowDownPauses ?? 0), ms: Number(process.env.WORKABLE_PAUSE_MS || 60000) };
+let pausesUsed = 0;
 let last = 0, calls = 0, minRemaining = Infinity, slowDowns = 0, rateLimit = 0;
 const runStarted = Date.now();
 class SafeStop extends Error {}
@@ -101,6 +105,11 @@ async function api(urlOrPath) {
     }
     if (res.status === 429) {
       slowDowns++;
+      if (GENTLE && pausesUsed < PATIENCE.pauses) {
+        pausesUsed++;
+        console.log(`  Workable is busy (another tool is using the API). Pausing ${Math.round(PATIENCE.ms / 1000)} s before continuing (pause ${pausesUsed} of ${PATIENCE.pauses}).`);
+        await sleep(PATIENCE.ms); last = Date.now(); attempt--; continue;
+      }
       if (GENTLE) throw new SafeStop("Workable asked us to slow down, probably because another tool or integration on your Workable account is using the API right now. The run stopped immediately so nothing else is affected. Try again at a quieter time.");
       await sleep(Math.min(10000, 2500 * attempt)); continue;
     }
@@ -121,7 +130,7 @@ function safetyReport() {
   console.log(`Workable requests used: ${calls}${MAX_CALLS ? ` (cap ${MAX_CALLS})` : ""}`);
   console.log(`Time taken: ${Math.floor(secs / 60)} min ${secs % 60} s`);
   console.log(`Lowest "requests left" Workable reported: ${Number.isFinite(minRemaining) ? `${minRemaining}${rateLimit ? ` of ${rateLimit} (per 10 seconds)` : ""}` : "not reported"}`);
-  console.log(`Slow-down responses from Workable: ${slowDowns}`);
+  console.log(`Slow-down responses from Workable: ${slowDowns}${pausesUsed ? ` (paused and continued ${pausesUsed} time${pausesUsed === 1 ? "" : "s"})` : ""}`);
   console.log("Changes made in Workable: none (the token is read-only)");
   console.log("───────────────────────────────\n");
 }
