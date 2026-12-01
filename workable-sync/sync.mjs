@@ -84,10 +84,13 @@ const PATIENCE = { pauses: Number(process.env.WORKABLE_PAUSES ?? ACFG?.slowDownP
 let pausesUsed = 0;
 let last = 0, calls = 0, minRemaining = Infinity, slowDowns = 0, rateLimit = 0;
 const runStarted = Date.now();
+const MAX_MINUTES = Number(process.env.WORKABLE_MAX_MINUTES || 140);   // the workflow allows 150
 class SafeStop extends Error {}
 async function api(urlOrPath) {
   const url = urlOrPath.startsWith("http") ? urlOrPath : BASE + urlOrPath;
   for (let attempt = 1; attempt <= 6; attempt++) {
+    // stop cleanly (progress saved) before GitHub's 150-minute limit for one run cuts the job off
+    if (Date.now() - runStarted > MAX_MINUTES * 60000) throw new SafeStop(`Stopped safely after ${MAX_MINUTES} minutes, before GitHub's time limit for one run. Nothing is wrong; run it again to continue.`);
     if (MAX_CALLS && calls >= MAX_CALLS) throw new SafeStop(`Stopped safely after ${calls} requests (the safety cap for one run). Nothing is wrong; raise WORKABLE_MAX_REQUESTS when you're ready for a full sync.`);
     const wait = PACE_MS - (Date.now() - last);
     if (wait > 0) await sleep(wait);
