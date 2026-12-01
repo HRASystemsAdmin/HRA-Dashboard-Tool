@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-11-28 (… org chart, start dates, team notes, candidate tech checks v2)
+// RULES VERSION: 2026-12-02 (… candidate tech checks v3 + spec screenshots, request conversations)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -72,8 +72,9 @@ service cloud.firestore {
                         && request.resource.data.createdBy == resource.data.createdBy)
                     || (isMember()
                         && resource.data.createdBy.uid == request.auth.uid
-                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['attachments', 'emailStatus', 'updatedAt'])
-                        && (!('attachments' in request.resource.data) || request.resource.data.attachments.size() <= 40));
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['attachments', 'emailStatus', 'updatedAt', 'comments'])
+                        && (!('attachments' in request.resource.data) || request.resource.data.attachments.size() <= 40)
+                        && (!('comments' in request.resource.data) || request.resource.data.comments.size() <= 300));
 
       // Admins can delete any request; employees can delete their own once it's completed.
       allow delete: if isAdmin()
@@ -140,9 +141,9 @@ service cloud.firestore {
     function str(d, k, max) { return d[k] is string && d[k].size() <= max; }
     function num(d, k, lo, hi) { return d[k] is number && d[k] >= lo && d[k] <= hi; }
     function validTechCheck(d) {
-      return d.keys().hasOnly(['v','name','position','down','up','ping','jitter','loc','colo','os','win11','chromebook','browser','cores','mem','cpu','cpuOther','ram','band','result','ua','createdAt'])
-        && d.keys().hasAll(['v','name','position','down','up','ping','jitter','loc','colo','os','win11','chromebook','browser','cores','mem','cpu','cpuOther','ram','band','result','ua','createdAt'])
-        && d.v == 2
+      return d.keys().hasOnly(['v','shot','name','position','down','up','ping','jitter','loc','colo','os','win11','chromebook','browser','cores','mem','cpu','cpuOther','ram','band','result','ua','createdAt'])
+        && d.keys().hasAll(['v','shot','name','position','down','up','ping','jitter','loc','colo','os','win11','chromebook','browser','cores','mem','cpu','cpuOther','ram','band','result','ua','createdAt'])
+        && d.v == 3 && str(d, 'shot', 40)
         && str(d, 'name', 100) && d.name.size() > 0
         && str(d, 'position', 150)
         && num(d, 'down', 0, 100000) && num(d, 'up', 0, 100000) && num(d, 'ping', 0, 60000) && num(d, 'jitter', 0, 60000)
@@ -154,6 +155,15 @@ service cloud.firestore {
         && d.band in ['Excellent', 'Good', 'Meets minimum', 'Below minimum']
         && d.result in ['pass', 'review', 'fail']
         && d.createdAt == request.time;
+    }
+    // Candidates' system specification screenshots (compressed JPEG text, one per test). Add only; staff view; admins delete.
+    match /techcheck_shots/{shotId} {
+      allow create: if request.resource.data.keys().hasOnly(['img', 'createdAt']) && request.resource.data.keys().hasAll(['img', 'createdAt'])
+        && request.resource.data.img is string && request.resource.data.img.size() > 1000 && request.resource.data.img.size() <= 700000
+        && request.resource.data.createdAt == request.time;
+      allow read: if isMember();
+      allow delete: if isAdmin();
+      allow update: if false;
     }
     match /techchecks/{checkId} {
       allow create: if validTechCheck(request.resource.data);

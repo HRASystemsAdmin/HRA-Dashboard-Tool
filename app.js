@@ -133,6 +133,7 @@ function createDemoStore() {
     async update(id, patch, entry) {
       save(load().map((t) => t.id === id ? { ...t, ...patch, updatedAt: Date.now(), history: [...(t.history || []), entry] } : t));
     },
+    async addComment(id, c) { save(load().map((t) => t.id === id ? { ...t, comments: [...(t.comments || []), c], updatedAt: Date.now() } : t)); },
     async putChunk(ticketId, chunkId, data) {
       const files = loadFiles();
       files[ticketId + "/" + chunkId] = data;
@@ -364,6 +365,7 @@ async function createFirebaseStore() {
     update(id, patch, entry) {
       return fsMod.updateDoc(fsMod.doc(db, "tickets", id), { ...patch, updatedAt: fsMod.serverTimestamp(), history: fsMod.arrayUnion(entry) });
     },
+    addComment(id, c) { return fsMod.updateDoc(fsMod.doc(db, "tickets", id), { comments: fsMod.arrayUnion(c), updatedAt: fsMod.serverTimestamp() }); },
     // Files live in tickets/{id}/chunks as base64 pieces, so no Cloud Storage (or billing) is needed.
     putChunk(ticketId, chunkId, data) {
       return fsMod.setDoc(fsMod.doc(db, "tickets", ticketId, "chunks", chunkId), { data });
@@ -1502,6 +1504,28 @@ function checklistHTML(t) {
     ${all && t.status !== "completed" ? `<p class="ob-ready">All access removed. Mark the request as completed when you're done.</p>` : ""}
   </section>`;
 }
+/* Conversation on a request: the requester and admins talk without changing the status */
+function convoHTML(t) {
+  const mine = (c) => c.byUid === state.user.uid, list = t.comments || [];
+  const canPost = state.isAdmin || t.createdBy?.uid === state.user.uid;
+  return `<section class="cv">
+    <h3 class="drawer-h">Conversation${list.length ? ` <span class="cv-n">${list.length}</span>` : ""}</h3>
+    <div class="cv-list">${list.length ? list.map((c, i) => `<div class="cv-msg${mine(c) ? " is-mine" : ""}" style="--i:${Math.min(i, 10)}">
+        ${mine(c) ? "" : `<span class="cv-av">${avatarInner(c.by || "?", c.byUid, c.byEmail)}</span>`}
+        <div class="cv-bubble"><div class="cv-meta"><strong>${esc(mine(c) ? "You" : c.by || "Someone")}</strong>${c.admin && !mine(c) ? `<span class="cv-tag">Admin</span>` : ""}<span>${esc(new Date(c.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</span></div><p>${esc(c.text)}</p></div>
+      </div>`).join("") : `<p class="cv-empty">No messages yet. Ask a question or add details here; the status doesn't change.</p>`}</div>
+    ${canPost ? `<div class="cv-add"><textarea id="cv-text" rows="1" maxlength="2000" placeholder="${state.isAdmin && t.createdBy?.uid !== state.user.uid ? `Message ${esc((t.createdBy?.name || "the requester").split(" ")[0])}` : "Add details or reply"}"></textarea><button type="button" class="cv-send" data-cv-send aria-label="Send message"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></div>` : ""}
+  </section>`;
+}
+async function sendComment() {
+  const t = state.tickets.find((x) => x.id === state.openId), ta = $("#cv-text"); if (!t || !ta) return;
+  const text = ta.value.trim(); if (!text) { ta.focus(); return; }
+  const c = { id: Math.random().toString(36).slice(2, 10), text: text.slice(0, 2000), by: state.user.name, byUid: state.user.uid, byEmail: state.user.email, admin: Boolean(state.isAdmin), at: new Date().toISOString() };
+  t.comments = [...(t.comments || []), c]; ta.value = ""; renderDrawer();
+  requestAnimationFrame(() => { const l = $(".cv-list"); if (l) l.scrollTop = l.scrollHeight; $("#cv-text")?.focus(); });
+  try { await state.store.addComment(t.id, c); }
+  catch (e) { console.error(e); t.comments = t.comments.filter((x) => x !== c); renderDrawer(); toast(e?.code === "permission-denied" ? "Sending is blocked. Publish the latest firestore.rules." : "Couldn't send. Check your connection.", "#E2632B"); }
+}
 async function toggleChecklist(item) {
   const t = state.tickets.find((x) => x.id === state.openId); if (!t || !state.isAdmin) return;
   const cl = { ...(t.checklist || {}) }; const on = !cl[item];
@@ -1767,6 +1791,7 @@ function renderDrawer() {
     ${checklistHTML(t)}
     ${emailHTML(t)}
     ${attachmentsHTML(t)}
+    ${convoHTML(t)}
     <h3 class="drawer-h">Activity</h3>
     <ul class="timeline">${history}</ul>
     ${admin}`;
@@ -2073,6 +2098,7 @@ function bind() {
     const set = t.closest("[data-set]"); if (set) { setStatus(set.dataset.set, set); return; }
     if (t.closest("[data-delete]")) { deleteTicket(); return; }
     const obI = t.closest("[data-ob]"); if (obI) { toggleChecklist(obI.dataset.ob); return; }
+    if (t.closest("[data-cv-send]")) { sendComment(); return; }
     const arc = t.closest("[data-archive]"); if (arc) { archiveTicket(arc.dataset.archive === "1"); return; }
     const arcV = t.closest("[data-archive-view]"); if (arcV) { const b = BOARDS.find((x) => x.id === arcV.dataset.archiveView); if (b) { boardState[b.id].archive = !boardState[b.id].archive; renderBoard(b); $(`.panel[data-panel="${b.id}"]`)?.scrollIntoView({ block: "start", behavior: reduceMotion ? "auto" : "smooth" }); } return; }
     const rs = t.closest("[data-resend]"); if (rs) { resendEmail(rs); return; }
@@ -2695,7 +2721,9 @@ const PL_COLS = [
   { key: "stage",       label: "Workable Status",                 w: 10,   xw: 22 },
   { key: "notes",       label: "Recruiter Notes",                 w: 13.5,   xw: 60, wrap: true },
   { key: "statusLabel", label: "Status",                          w: 8,    xw: 18 },
-  { key: "daysOpen",    label: "Days since submitted",            w: 6,    xw: 12, extra: true, num: true }
+  { key: "daysOpen",    label: "Days since submitted",            w: 6,    xw: 12, extra: true, num: true },
+  { key: "hm",          label: "Hiring Manager",                  w: 9,    xw: 18, extra: true },
+  { key: "reqCode",     label: "Requisition #",                   w: 6.5,  xw: 12, extra: true }
 ];
 const COL_BY_KEY = Object.fromEntries(PL_COLS.map((c) => [c.key, c]));
 const defaultCols = () => PL_COLS.map((c) => ({ key: c.key, on: !c.extra }));
@@ -2916,6 +2944,18 @@ function renderPipeline() {
   renderSheet();
 }
 
+/* ---------- Drag a column header left or right to move it (saved to your account, like the Columns menu) ---------- */
+let thDrag = null;
+document.addEventListener("dragstart", (e) => { const th = e.target instanceof Element && e.target.closest("th[data-th-key]"); if (!th) return; thDrag = th.dataset.thKey; th.classList.add("is-th-drag"); e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", thDrag); } catch {} });
+document.addEventListener("dragover", (e) => { const th = e.target instanceof Element && e.target.closest("th[data-th-key]"); if (!th || !thDrag) return; e.preventDefault(); const r = th.getBoundingClientRect(), before = e.clientX < r.left + r.width / 2; $$("th.is-th-over-l, th.is-th-over-r").forEach((x) => x.classList.remove("is-th-over-l", "is-th-over-r")); if (th.dataset.thKey !== thDrag) th.classList.add(before ? "is-th-over-l" : "is-th-over-r"); });
+document.addEventListener("drop", (e) => {
+  const th = e.target instanceof Element && e.target.closest("th[data-th-key]"); if (!th || !thDrag) return; e.preventDefault();
+  const to = th.dataset.thKey, r = th.getBoundingClientRect(), before = e.clientX < r.left + r.width / 2;
+  if (to !== thDrag) { const i = PL.cols.findIndex((c) => c.key === thDrag); const [it] = PL.cols.splice(i, 1); let j = PL.cols.findIndex((c) => c.key === to); if (!before) j++; PL.cols.splice(j, 0, it); saveColPrefs(); renderSheet(); }
+  thDrag = null;
+});
+document.addEventListener("dragend", () => { thDrag = null; $$("th.is-th-drag, th.is-th-over-l, th.is-th-over-r").forEach((x) => x.classList.remove("is-th-drag", "is-th-over-l", "is-th-over-r")); });
+
 /* ---------- Column filters: a small list of the values that exist in that column ---------- */
 const COLF_BLANK = "(Blank)";
 function colfValue(r, key) {
@@ -2966,6 +3006,7 @@ document.addEventListener("click", (e) => {
 }, true);
 document.addEventListener("input", (e) => { if (e.target.id !== "colf-q") return; const q = lower(e.target.value); $$("#colf-pop .colf-opt").forEach((o) => { o.hidden = q && !lower(o.dataset.colfVal).includes(q); }); });
 document.addEventListener("keydown", (e) => {
+  if (e.target.id === "cv-text" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendComment(); return; }
   if (e.key === "Escape" && $("#colf-pop")) closeColf();
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.id === "tn-text") { e.preventDefault(); $("[data-tn-add]")?.click(); }
 });
@@ -3207,7 +3248,7 @@ function renderSheet() {
         ? emptyBlock("No submitted candidates yet", c.empty ? "Workable has no jobs matched to this client yet. Check the client name or the job's department in Workable." : "Candidates appear here once they reach a submitted stage in Workable.")
         : `<div class="pl-scroll-box"><div class="pl-table-wrap pl-scroll" data-pl-scroll><table class="pl-table${PL.animate ? " is-enter" : ""}" style="--tw:${Math.max(600, Math.round(cols.reduce((t, c) => t + c.w, 0) * 9))}px">
             <colgroup>${cols.map((col) => `<col style="width:${(col.w / totalW * 100).toFixed(2)}%">`).join("")}</colgroup>
-            <thead><tr>${cols.map((col) => `<th class="col-${col.key}" scope="col"><span class="th-in"><span class="th-label">${esc(col.label)}</span><button type="button" class="colf-btn${PL.colFilters[col.key]?.length ? " is-on" : ""}" data-colf="${col.key}" aria-label="Filter ${esc(col.label)}" title="Filter">${PL.colFilters[col.key]?.length ? `<b>${PL.colFilters[col.key].length}</b>` : ""}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg></button></span></th>`).join("")}</tr></thead>
+            <thead><tr>${cols.map((col) => `<th class="col-${col.key}" scope="col" draggable="true" data-th-key="${col.key}" title="Drag to move this column"><span class="th-in"><span class="th-label">${esc(col.label)}</span><button type="button" class="colf-btn${PL.colFilters[col.key]?.length ? " is-on" : ""}" data-colf="${col.key}" aria-label="Filter ${esc(col.label)}" title="Filter">${PL.colFilters[col.key]?.length ? `<b>${PL.colFilters[col.key].length}</b>` : ""}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg></button></span></th>`).join("")}</tr></thead>
             <tbody>${shown.length ? shown.map((r, i) => `
               <tr class="pl-row" data-status="${r.status}" style="--sw:#${PSTATUS[r.status]?.fill || "FFFFFF"};--bar:${PSTATUS[r.status]?.bar || "#A3B1C6"};--i:${Math.min(i, 18)}" title="${esc(PSTATUS[r.status]?.label || "")}">
                 ${cols.map((col, ci) => cellHTML(r, col, ci === 0)).join("")}
@@ -3615,7 +3656,8 @@ function demoClients() {
         dOP: isHire ? iso(hireDay + 3) : "",
         dOA: status === "hired" ? iso(hireDay + 1) : "",
         stage: status === "hired" ? "Hired" : status === "in_process" ? (reachedInterview ? "Hiring Mgr Interview Scheduled" : "Submitted to Hiring Manager") : status === "fell_through" ? "Offer Prep/Made" : "Submitted to Hiring Manager",
-        dq: status === "passed" || status === "no_show" || status === "fell_through"
+        dq: status === "passed" || status === "no_show" || status === "fell_through",
+        hm: ["Dana Price", "Luis Ortega", "Kim Nguyen"][i % 3], reqCode: String(400 + (i % 7)) + (i % 2 ? "-1" : "")
       };
     }).sort((a, b) => a.submitted.localeCompare(b.submitted));
 
@@ -4534,6 +4576,11 @@ function notifItems() {
     const created = toDate(t.createdAt).toISOString();
     if (state.isAdmin && t.createdBy?.uid !== state.user.uid && new Date(created).getTime() > since)
       items.push({ id: "n:" + t.id, group: "more", kind: "ticket", title: `${t.createdBy?.name || "Someone"} sent a request`, text: t.title, who: t.createdBy?.name, whoUid: t.createdBy?.uid, whoEmail: t.createdBy?.email, at: created, open: () => { setTool("requests"); openTicket(t.id); } });
+    for (const c of t.comments || []) {
+      if (c.byUid === state.user.uid || !c.at || new Date(c.at).getTime() < since) continue;
+      if (t.createdBy?.uid === state.user.uid || state.isAdmin)
+        items.push({ id: "m:" + t.id + ":" + c.id, group: "more", kind: "ticket", title: `${c.by || "Someone"} sent a message`, text: `${ref(t.id)}: ${c.text.slice(0, 90)}`, who: c.by, whoUid: c.byUid, whoEmail: c.byEmail, at: c.at, open: () => { setTool("requests"); openTicket(t.id); } });
+    }
     if (t.createdBy?.uid === state.user.uid) {
       const done = [...(t.history || [])].reverse().find((h) => h.status === "completed");
       if (t.status === "completed" && done?.at && new Date(done.at).getTime() > since)

@@ -260,7 +260,7 @@ window.HRA_CONFIG = {
       { name: "Jen Omohundro",  email: "jomohundro@hunterrecruitment.net",
         clients: ["A-Zone Environmental Services", "Bee Right There Heating & Air", "Caccia Home Services", "Miller EG Design", "TBM Hardwoods", "Ted's Air, Plumbing & Electric"] },
       { name: "Megan Whitmyer", email: "mwhitmyer@hunterrecruitment.net",
-        clients: ["Bio Plumbing", "Busby's Heating & Air Conditioning", "Trust 1 Services", "Zenner & Ritter"] }
+        clients: ["Bio Plumbing", "Busby's Heating & Air Conditioning", "Trust 1 Services", "Zenner & Ritter", "Van DerBosch"] }
     ],
 
     // How a Workable job is matched to a client:
