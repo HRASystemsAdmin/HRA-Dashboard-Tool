@@ -300,7 +300,9 @@ window.HRA_CONFIG = {
     // Other Workable accounts read by the sync. Each account appears as one client in the Client Pipeline.
     // Its token and subdomain live only in GitHub Secrets (PRINCE_WORKABLE_TOKEN, PRINCE_WORKABLE_SUBDOMAIN).
     accounts: {
-      prince: { client: "Prince Unified" }   // add  stages: { ... }  here if Prince's pipeline uses different stage names
+      // Prince's API allowance is small (10 requests / 10 s) and mostly used by other tools: go slower (1 request
+      // every 10 s) and, when Workable says "slow down", pause 1 minute and continue (up to 10 times per run).
+      prince: { client: "Prince Unified", paceMs: 10000, slowDownPauses: 10 }   // add  stages: { ... }  if Prince's stage names differ
     },
     // Workable Open Jobs report: row colors (how candidates are handled in Jazz). Client names = Workable department.
     // Clients not listed have no color. Prefilled from the Nov 2026 report; edit anytime.
