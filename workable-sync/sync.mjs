@@ -415,7 +415,8 @@ function buildClient(name, jobDocs) {
   for (const jd of jobDocs) {
     const job = { title: jd.title };
     const entries = (jd.cands || []).filter(inWindow);
-    for (const e of entries) if (maxRankOf(e) >= RANK.submitted) candidates.push(entryToRow(e, job));
+    const rq = REQMAP[jd.shortcode] || {};
+    for (const e of entries) if (maxRankOf(e) >= RANK.submitted) candidates.push({ ...entryToRow(e, job), hm: rq.hm || "", reqCode: (rq.codes || []).join(", ") });
     for (const wk of weeks) {
       const key = day(wk.end.toISOString());
       const sheet = sourcing.get(key) || new Map(); sourcing.set(key, sheet);
@@ -472,8 +473,10 @@ async function writeClient(c, state, now) {
   return { id, written: true, parts: chunks.length, count: c.candidates.length };
 }
 /* which = "all" (once a day, and after the first load) or a Set of client names that changed. */
+let REQMAP = {};
 async function rebuildClients(which, state) {
   const db = await firestore();
+  if (!ACCT) { try { const rm = await db.collection("sync_cache_meta").doc("reqmap").get(); REQMAP = rm.exists ? rm.data().map || {} : {}; } catch { REQMAP = {}; } }
   const now = new Date().toISOString();
   let jobDocs = [];
   if (which === "all") jobDocs = (await db.collection(CACHE).get()).docs.map((d) => d.data());
@@ -557,6 +560,15 @@ async function writeRequisitions() {
     if (!latest[dept] || at > latest[dept].at) latest[dept] = { who, at };
   }
   const ams = Object.fromEntries(Object.entries(latest).map(([k, v]) => [k, v.who]));
+  // 3) per job: requisition number(s) and hiring manager, for the optional Client Pipeline columns
+  const reqmap = {};
+  for (const r of [...list].sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")))) {
+    const sc = r.job?.shortcode; if (!sc) continue;
+    const m = (reqmap[sc] = reqmap[sc] || { codes: [], hm: "" });
+    if (r.code && !m.codes.includes(String(r.code))) m.codes.push(String(r.code));
+    if (r.hiring_manager?.name) m.hm = r.hiring_manager.name;   // newest requisition's hiring manager wins
+  }
+  await db.collection("sync_cache_meta").doc("reqmap").set({ map: reqmap, at: new Date().toISOString() });
   await setStatus({ ams, amsAt: new Date().toISOString() });
   console.log(`  Open jobs report: ${rows.length} open requisitions saved. Account managers: ${new Set(Object.values(ams)).size} found for ${Object.keys(ams).length} clients.`);
 }
@@ -670,16 +682,18 @@ async function changesOnly(state) {
   const today = runStart.slice(0, 10);
   const daily = state.lastRebuildDay !== today;   // once a day: refresh every client (weeks roll over, old entries age out)
   if (daily) console.log("  Daily refresh of all clients (no Workable requests needed).");
-  if (daily || touched.size) await rebuildClients(daily ? "all" : touched, state);
-  else console.log("  Nothing changed: no writes.");
-  // requisitions (open jobs report + account managers): once a day, or right away if either hasn't been built yet
+  // requisitions (open jobs report, account managers, requisition # and hiring manager): once a day, or right away
+  // if any of them hasn't been built yet. Read before rebuilding pages so the new values show the same day.
   let reqReady = false;
   if (!daily && !ACCT) {
     const db = await firestore();
-    const [rq, st] = await Promise.all([db.collection("workable_meta").doc("requisitions").get(), db.collection("workable_meta").doc("status").get()]);
-    reqReady = rq.exists && Boolean(st.exists && st.data().amsAt);
+    const [rq, st, rm] = await Promise.all([db.collection("workable_meta").doc("requisitions").get(), db.collection("workable_meta").doc("status").get(), db.collection("sync_cache_meta").doc("reqmap").get()]);
+    reqReady = rq.exists && rm.exists && Boolean(st.exists && st.data().amsAt);
   }
+  const reqFresh = !daily && !reqReady && !ACCT;   // first time: rebuild every page so the new columns fill in
   if (daily || !reqReady) await writeRequisitions();   // about 1–2 requests a day
+  if (daily || touched.size || reqFresh) await rebuildClients(daily || reqFresh ? "all" : touched, state);
+  else console.log("  Nothing changed: no writes.");
   state.cursor = runStart;
   await saveState({ cursor: state.cursor, hashes: state.hashes || {}, parts: state.parts || {}, counts: state.counts || {}, lastRebuildDay: state.lastRebuildDay || "" });
 }
