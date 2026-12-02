@@ -541,13 +541,27 @@ async function writeRequisitions() {
     return;
   }
   if (!Array.isArray(list)) { console.log("  Open jobs report and account managers skipped: the token can't read requisitions yet (it needs the read-only \"r_requisitions\" permission)."); return; }
-  // 1) open requisitions for the weekly report (this week + last week)
-  const rows = list.filter((r) => r.state === "open").map((r) => ({ title: r.job?.title || "", dept: r.department?.name || "", loc: r.location?.location_str || "", hm: r.hiring_manager?.name || "", owner: r.owner?.name || "", state: r.state || "", created: r.created_at || "" }));
+  // 1) every requisition for the Open Jobs report (tab 1 = the official Workable hiring plan export, tab 2 = open ones, colored).
+  //    The dashboard picks which statuses to show (config.js openJobsStates). Custom fields come from requisition_attributes.
+  const attrText = (a) => { const v = a?.value; if (v == null) return ""; if (typeof v !== "object") return String(v);
+    if (v.body != null && v.body !== "") return String(v.body);
+    if (Array.isArray(v.choices)) return v.choices.map((c) => (typeof c === "object" ? c.body ?? c.name ?? "" : c)).filter(Boolean).join(", ");
+    return ""; };
+  const attr = (r, re, not) => { const a = (r.requisition_attributes || []).find((x) => re.test(x?.name || "") && !(not && not.test(x?.name || ""))); return a ? attrText(a) : null; };
+  const cut = (t, n) => (t.length > n ? t.slice(0, n) : t);
+  const rows = list.map((r) => ({ title: r.job?.title || "", dept: r.department?.name || "", loc: r.location?.location_str || "", hm: r.hiring_manager?.name || "", owner: r.owner?.name || "", state: r.state || "", created: r.created_at || "",
+    notes: cut(String((typeof r.notes === "string" ? r.notes : null) ?? attr(r, /notes/i, /weekly/i) ?? ""), 4000),
+    sourced: cut(String(attr(r, /candidates sourced/i) ?? ""), 200),
+    weekly: cut(String(attr(r, /weekly hiring report/i) ?? ""), 2000) }));
+  let size = JSON.stringify(rows).length;
+  if (size > 850000) { for (const r of rows) { r.notes = cut(r.notes, 600); r.weekly = cut(r.weekly, 400); } size = JSON.stringify(rows).length; }   // Firestore 1 MB limit
   const d = new Date(); d.setUTCHours(12, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  const weekOf = d.toISOString().slice(0, 10);
-  const snap = await ref.get(), cur = snap.exists ? snap.data() : {};
-  const prev = cur.weekOf && cur.weekOf < weekOf ? { weekOf: cur.weekOf, rows: cur.rows || [] } : cur.prev || null;
-  await ref.set({ weekOf, rows, prev, updatedAt: new Date().toISOString() });
+  await ref.set({ v: 2, weekOf: d.toISOString().slice(0, 10), rows, updatedAt: new Date().toISOString() });
+  // structure only (safe for public logs): which statuses and custom field names Workable returned
+  const byState = {}; for (const r of rows) byState[r.state || "?"] = (byState[r.state || "?"] || 0) + 1;
+  const attrNames = [...new Set(list.flatMap((r) => (r.requisition_attributes || []).map((x) => x?.name).filter(Boolean)))];
+  console.log(`  Requisitions by status: ${Object.entries(byState).map(([k, v]) => `${k} ${v}`).join(", ")}.`);
+  console.log(`  Requisition custom fields: ${attrNames.length ? attrNames.join(" | ") : "none"}. Notes found on ${rows.filter((r) => r.notes).length}, candidates sourced on ${rows.filter((r) => r.sourced).length}, weekly notes on ${rows.filter((r) => r.weekly).length}.`);
   // 2) account manager per client = owner of the client's most recent requisition (config.js can override)
   const useHM = CFG.amSource === "hiringManager", latest = {};
   for (const r of list) {
@@ -558,7 +572,7 @@ async function writeRequisitions() {
   }
   const ams = Object.fromEntries(Object.entries(latest).map(([k, v]) => [k, v.who]));
   await setStatus({ ams, amsAt: new Date().toISOString() });
-  console.log(`  Open jobs report: ${rows.length} open requisitions saved. Account managers: ${new Set(Object.values(ams)).size} found for ${Object.keys(ams).length} clients.`);
+  console.log(`  Open jobs report: ${rows.length} requisitions saved (${rows.filter((r) => r.state === "open").length} open). Account managers: ${new Set(Object.values(ams)).size} found for ${Object.keys(ams).length} clients.`);
 }
 
 /* ---------- Run types ---------- */
@@ -676,7 +690,7 @@ async function changesOnly(state) {
   if (!daily && !ACCT) {
     const db = await firestore();
     const [rq, st] = await Promise.all([db.collection("workable_meta").doc("requisitions").get(), db.collection("workable_meta").doc("status").get()]);
-    reqReady = rq.exists && Boolean(st.exists && st.data().amsAt);
+    reqReady = rq.exists && rq.data().v === 2 && Boolean(st.exists && st.data().amsAt);   // v2 = all statuses + notes
   }
   const reqFresh = !daily && !reqReady && !ACCT;   // first time: rebuild every page so the new columns fill in
   if (daily || !reqReady) await writeRequisitions();   // about 1–2 requests a day
