@@ -169,11 +169,13 @@ function createDemoStore() {
     async deleteTech(id) { const a = JSON.parse(localStorage.getItem("hra_demo_tech") || "[]").filter((x) => x.id !== id); localStorage.setItem("hra_demo_tech", JSON.stringify(a)); dispatchEvent(new StorageEvent("storage", { key: "hra_demo_tech" })); },
     // Open jobs report (demo)
     async getJobsReport() {
-      const mk = (title, dept, loc, hm, days) => ({ title, dept, loc, hm, owner: hm, state: "open", created: new Date(Date.now() - days * 864e5 - 3.6e6 * 5).toISOString() });
+      const mk = (title, dept, loc, hm, days, state = "open", notes = "") => ({ title, dept, loc, hm, owner: hm, state, created: new Date(Date.now() - days * 864e5 - 3.6e6 * 5).toISOString(), notes, sourced: "", weekly: "" });
       const rows = [mk("Junior Account Manager", "Hunter Recruitment Advisors", "Missouri, United States", "Holly Sorge", 24), mk("Materials Manager", "Gilmer - Dayton", "Dayton, Ohio, United States", "Jen Omohundro", 12),
         mk("Residential Service Plumber", "S and J Plumbing", "Wilmington, Delaware, United States", "Jennifer Whittle", 9), mk("Fire Alarm Service Technician", "Redwood City Alarms", "Redwood City, California, United States", "Jen Omohundro", 41),
-        mk("HVAC Service Technician", "Hearn Plumbing, Heating & Air", "Pittsburgh, Pennsylvania, United States", "Megan Whitmyer", 30), mk("Accountant", "Evan Butchen CPA", "Remote", "Katlin O'Steen", 15)];
-      return { weekOf: "", rows, prev: { weekOf: "", rows: rows.slice(1, 5) }, updatedAt: new Date().toISOString() };
+        mk("HVAC Service Technician", "Hearn Plumbing, Heating & Air", "Pittsburgh, Pennsylvania, United States", "Megan Whitmyer", 30), mk("Accountant", "Evan Butchen CPA", "Remote", "Katlin O'Steen", 15, "open", "Salary base plus performance bonus."),
+        mk("Sewer Technician", "S and J Plumbing", "Arlington Heights, Illinois, United States", "Megan Whitmyer", 120, "filled", "Must have residential sewer and drain experience."), mk("Service Dispatcher", "Tim Kyle Electric", "Westminster, Maryland, United States", "Hunter Recruitment", 200, "cancelled"),
+        mk("Office Assistant", "Taylor Gas", "Lexington Park, Maryland, United States", "Jen Omohundro", 3, "draft")];
+      return { weekOf: "", rows, updatedAt: new Date().toISOString() };
     },
     // Team notes (demo)
     async addTeamNote(clientId, candId, note) { const key = "hra_demo_edits_" + clientId; const d = JSON.parse(localStorage.getItem(key) || "{}"); d.notes = d.notes || {}; (d.notes[candId] = d.notes[candId] || []).push(note); localStorage.setItem(key, JSON.stringify(d)); dispatchEvent(new StorageEvent("storage", { key })); },
@@ -6303,38 +6305,46 @@ async function downloadOpenJobs(btn) {
     const font = { name: "Aptos Narrow", size: 11 };
     const LEGEND = [["FFC0E6F5", "Do not need to do anything with candidates in Jazz - do not have a Jazz account, are not working with the client anymore or client does not check Jazz account"],
       ["FFFFFFCC", "High priority need to move candidates in Jazz every day to Under Review"], ["FFCBFECB", "Move candidates to under review as second priority"], ["FFFAE1D4", "Move all candidates from Workable and in to in all statuses Jazz "]];
-    const HEAD = ["Job title", "Requisition department", "Requisition location", "Requisition hiring manager", "Requisition owner", "Requisition status", "Requisition created date"];
-    const toLocal = (iso) => { if (!iso) return null; const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000); };   // show local time in Excel
+    // same columns, names and order as Workable's weekly "hiring plan" export
+    const HEAD = ["Job title", "Requisition department", "Requisition location", "Requisition hiring manager", "Requisition owner", "Requisition status", "Requisition created date", "Requisition notes", "# Candidates Sourced", "Weekly Hiring Report Notes"];
+    const p2 = (n) => String(n).padStart(2, "0");
+    const stamp = (iso) => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
     const cap = (v) => (v ? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, " ") : "");
-    function sheet(name, headerRow, widths, rows) {
-      const ws = wb.addWorksheet(name);
-      widths.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
-      LEGEND.forEach(([fill, text], i) => {
-        const a = ws.getCell(i + 1, 1); a.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } }; a.font = font;
-        const t = ws.getCell(i + 1, 2); t.value = text; t.font = font;
+    const vals = (r) => [r.title, r.dept, r.loc, r.hm, r.owner, cap(r.state), stamp(r.created), r.notes || "", r.sourced || "", r.weekly || ""];
+    const states = (WK.openJobsStates || ["open", "filled", "cancelled"]).map((x) => String(x).toLowerCase());
+    const all = rep.rows.filter((r) => states.includes(String(r.state || "").toLowerCase()));
+    const open = rep.rows.filter((r) => r.state === "open");
+
+    // Tab 1: plain, exactly like the official export (one header row, then the rows, no formatting)
+    const t1 = wb.addWorksheet("Hiring Plan");
+    t1.addRow(HEAD); all.forEach((r) => t1.addRow(vals(r)));
+    [40, 34, 38, 24, 22, 16, 20, 50, 20, 28].forEach((w, i) => { t1.getColumn(i + 1).width = w; });
+
+    // Tab 2: open jobs only, same information, colored like the Jazz template
+    const ws = wb.addWorksheet("Open Jobs"), headerRow = 8;
+    [43.9, 40.4, 37.6, 22.3, 22.4, 13.6, 20, 50, 20, 28].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    LEGEND.forEach(([fill, text], i) => {
+      const a = ws.getCell(i + 1, 1); a.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } }; a.font = font;
+      const t = ws.getCell(i + 1, 2); t.value = text; t.font = font;
+    });
+    HEAD.forEach((h, i) => {
+      const c = ws.getCell(headerRow, i + 1); c.value = h; c.font = font;
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF00B0F0" } };
+      c.border = { top: { style: "medium" }, bottom: { style: "medium" }, ...(i === 0 ? { left: { style: "medium" } } : {}), ...(i === HEAD.length - 1 ? { right: { style: "medium" } } : {}) };
+    });
+    open.forEach((r, k) => {
+      const row = ws.getRow(headerRow + 1 + k), fill = colorOf(r.dept);
+      vals(r).forEach((v, i) => {
+        const c = row.getCell(i + 1); c.value = v ?? ""; c.font = font;
+        if (fill) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
       });
-      for (let r = 2; r <= Math.min(6, headerRow - 1); r++) ws.getRow(r).height = 15;
-      HEAD.forEach((h, i) => {
-        const c = ws.getCell(headerRow, i + 1); c.value = h; c.font = font;
-        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF00B0F0" } };
-        c.border = { top: { style: "medium" }, bottom: { style: "medium" }, ...(i === 0 ? { left: { style: "medium" } } : {}), ...(i === HEAD.length - 1 ? { right: { style: "medium" } } : {}) };
-      });
-      rows.forEach((r, k) => {
-        const row = ws.getRow(headerRow + 1 + k), fill = colorOf(r.dept);
-        [r.title, r.dept, r.loc, r.hm, r.owner, cap(r.state), toLocal(r.created)].forEach((v, i) => {
-          const c = row.getCell(i + 1); c.value = v ?? ""; c.font = font;
-          if (fill) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
-        });
-        row.getCell(7).numFmt = "m/d/yy h:mm";
-      });
-      ws.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow + Math.max(rows.length, 1), column: 7 } };
-    }
-    sheet("This Weeks Open Jobs", 8, [43.9, 40.4, 37.6, 22.3, 22.4, 13.6, 24, 16.9, 11.9], rep.rows || []);
-    sheet("Last  Weeks Open Jobs", 6, [64.4, 34, 42, 24.4, 22.4, 13.6, 23, 16.9, 11.9], rep.prev?.rows || []);
+    });
+    ws.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow + Math.max(open.length, 1), column: HEAD.length } };
+
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
     const a = Object.assign(document.createElement("a"), { href: url, download: "Workable_Open_Jobs.xlsx" }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
-    toast(`Open jobs report downloaded (${(rep.rows || []).length} open jobs)`, "var(--s-done)");
+    toast(`Open jobs report downloaded (${open.length} open of ${all.length})`, "var(--s-done)");
   } catch (e) { console.error(e); toast("Couldn't build the report. Check your connection.", "#E2632B"); }
   finally { btn?.classList.remove("is-loading"); if (btn) btn.disabled = false; }
 }
