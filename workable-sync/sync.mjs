@@ -549,18 +549,28 @@ async function writeRequisitions() {
     return ""; };
   const attr = (r, re, not) => { const a = (r.requisition_attributes || []).find((x) => re.test(x?.name || "") && !(not && not.test(x?.name || ""))); return a ? attrText(a) : null; };
   const cut = (t, n) => (t.length > n ? t.slice(0, n) : t);
-  const rows = list.map((r) => ({ title: r.job?.title || "", dept: r.department?.name || "", loc: r.location?.location_str || "", hm: r.hiring_manager?.name || "", owner: r.owner?.name || "", state: r.state || "", created: r.created_at || "",
+  // The official weekly export lists only requisitions whose job is currently published: mark each row (pub) so the dashboard can match it.
+  let pubIds = null, pubCodes = null, pubJobs = [];
+  try { pubJobs = await all("/jobs?state=published&limit=100", "jobs", 10); pubIds = new Set(pubJobs.map((j) => String(j.id))); pubCodes = new Set(pubJobs.map((j) => j.shortcode)); }
+  catch (e) { if (e instanceof SafeStop) throw e; console.log("  Couldn't read the published jobs list; the report will list every requisition."); }
+  const isPub = (r) => (pubIds ? pubIds.has(String(r.job?.id)) || pubCodes.has(r.job?.shortcode) : null);
+  const locOf = (l) => { if (!l) return ""; const parts = [l.city, l.region, l.country].filter(Boolean); return parts.length ? parts.join(", ") : l.location_str || ""; };   // "Vandalia, Ohio, United States", like the export
+  const createdOf = (r) => r.created_at || r.createdAt || r.created || r.requested_at || r.opened_at || "";
+  const rows = list.map((r) => ({ title: r.job?.title || "", dept: r.department?.name || "", loc: locOf(r.location), hm: r.hiring_manager?.name || "", owner: r.owner?.name || "", state: r.state || "", created: createdOf(r), pub: isPub(r),
     notes: cut(String((typeof r.notes === "string" ? r.notes : null) ?? attr(r, /notes/i, /weekly/i) ?? ""), 4000),
     sourced: cut(String(attr(r, /candidates sourced/i) ?? ""), 200),
     weekly: cut(String(attr(r, /weekly hiring report/i) ?? ""), 2000) }));
   let size = JSON.stringify(rows).length;
   if (size > 850000) { for (const r of rows) { r.notes = cut(r.notes, 600); r.weekly = cut(r.weekly, 400); } size = JSON.stringify(rows).length; }   // Firestore 1 MB limit
   const d = new Date(); d.setUTCHours(12, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  await ref.set({ v: 2, weekOf: d.toISOString().slice(0, 10), rows, updatedAt: new Date().toISOString() });
+  await ref.set({ v: 3, weekOf: d.toISOString().slice(0, 10), rows, updatedAt: new Date().toISOString() });
   // structure only (safe for public logs): which statuses and custom field names Workable returned
   const byState = {}; for (const r of rows) byState[r.state || "?"] = (byState[r.state || "?"] || 0) + 1;
   const attrNames = [...new Set(list.flatMap((r) => (r.requisition_attributes || []).map((x) => x?.name).filter(Boolean)))];
   console.log(`  Requisitions by status: ${Object.entries(byState).map(([k, v]) => `${k} ${v}`).join(", ")}.`);
+  const pubState = {}; for (const r of rows) if (r.pub) pubState[r.state || "?"] = (pubState[r.state || "?"] || 0) + 1;
+  console.log(`  On published jobs (what the weekly export lists): ${rows.filter((r) => r.pub).length} (${Object.entries(pubState).map(([k, v]) => `${k} ${v}`).join(", ")}). Published jobs: ${pubJobs.length}.`);
+  console.log(`  Requisition fields from Workable: ${Object.keys(list[0] || {}).join(", ")} | job fields: ${Object.keys(list[0]?.job || {}).join(", ")} | created dates found on ${rows.filter((r) => r.created).length}.`);
   console.log(`  Requisition custom fields: ${attrNames.length ? attrNames.join(" | ") : "none"}. Notes found on ${rows.filter((r) => r.notes).length}, candidates sourced on ${rows.filter((r) => r.sourced).length}, weekly notes on ${rows.filter((r) => r.weekly).length}.`);
   // 2) account manager per client = owner of the client's most recent requisition (config.js can override)
   const useHM = CFG.amSource === "hiringManager", latest = {};
@@ -690,7 +700,7 @@ async function changesOnly(state) {
   if (!daily && !ACCT) {
     const db = await firestore();
     const [rq, st] = await Promise.all([db.collection("workable_meta").doc("requisitions").get(), db.collection("workable_meta").doc("status").get()]);
-    reqReady = rq.exists && rq.data().v === 2 && Boolean(st.exists && st.data().amsAt);   // v2 = all statuses + notes
+    reqReady = rq.exists && rq.data().v === 3 && Boolean(st.exists && st.data().amsAt);   // v2 = all statuses + notes
   }
   const reqFresh = !daily && !reqReady && !ACCT;   // first time: rebuild every page so the new columns fill in
   if (daily || !reqReady) await writeRequisitions();   // about 1–2 requests a day
