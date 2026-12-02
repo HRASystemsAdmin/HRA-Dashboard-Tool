@@ -6314,7 +6314,10 @@ async function downloadOpenJobs(btn) {
     const vals = (r) => [r.title, r.dept, r.loc, r.hm, r.owner, cap(r.state), stamp(r.created), flat(r.notes), flat(r.sourced), flat(r.weekly)];
     const states = (WK.openJobsStates || ["open", "filled", "cancelled"]).map((x) => String(x).toLowerCase());
     // like the weekly export: only requisitions whose job is published in Workable (pub is false for closed or archived jobs)
-    const all = rep.rows.filter((r) => states.includes(String(r.state || "").toLowerCase()) && (WK.openJobsPublishedOnly === false || r.pub !== false));
+    const hideJob = (WK.openJobsHideJobStates || ["closed", "archived"]).map((x) => String(x).toLowerCase());
+    const all = rep.rows.filter((r) => states.includes(String(r.state || "").toLowerCase()) && (r.jstate ? !hideJob.includes(r.jstate) : r.pub !== false))
+      // Workable's API has no requisition dates, so: jobs updated most recently first, each job's requisitions together, oldest requisition first
+      .sort((a, b) => String(b.jup || "").localeCompare(String(a.jup || "")) || String(a.sc || "").localeCompare(String(b.sc || "")) || (Number(a.id) || 0) - (Number(b.id) || 0));
     const open = all.filter((r) => r.state === "open");
 
     // Tab 1: plain, exactly like the official export (one header row, then the rows, no formatting)
