@@ -6310,10 +6310,12 @@ async function downloadOpenJobs(btn) {
     const p2 = (n) => String(n).padStart(2, "0");
     const stamp = (iso) => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
     const cap = (v) => (v ? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, " ") : "");
-    const vals = (r) => [r.title, r.dept, r.loc, r.hm, r.owner, cap(r.state), stamp(r.created), r.notes || "", r.sourced || "", r.weekly || ""];
+    const flat = (t) => String(t || "").replace(/\r?\n/g, " ");   // the export puts multi-line notes on one line
+    const vals = (r) => [r.title, r.dept, r.loc, r.hm, r.owner, cap(r.state), stamp(r.created), flat(r.notes), flat(r.sourced), flat(r.weekly)];
     const states = (WK.openJobsStates || ["open", "filled", "cancelled"]).map((x) => String(x).toLowerCase());
-    const all = rep.rows.filter((r) => states.includes(String(r.state || "").toLowerCase()));
-    const open = rep.rows.filter((r) => r.state === "open");
+    // like the weekly export: only requisitions whose job is published in Workable (pub is false for closed or archived jobs)
+    const all = rep.rows.filter((r) => states.includes(String(r.state || "").toLowerCase()) && (WK.openJobsPublishedOnly === false || r.pub !== false));
+    const open = all.filter((r) => r.state === "open");
 
     // Tab 1: plain, exactly like the official export (one header row, then the rows, no formatting)
     const t1 = wb.addWorksheet("Hiring Plan");

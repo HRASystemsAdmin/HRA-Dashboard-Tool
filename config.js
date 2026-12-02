@@ -307,6 +307,7 @@ window.HRA_CONFIG = {
     // Workable Open Jobs report, tab 1 ("Hiring Plan", same as the weekly Workable export): which requisition statuses to list.
     // Workable statuses: open, filled, cancelled, on_hold, reserved, approved, pending, draft, rejected, processing. Tab 2 always lists only "open".
     openJobsStates: ["open", "filled", "cancelled"],
+    openJobsPublishedOnly: true,   // like the export: only requisitions of jobs that are published right now
     // Workable Open Jobs report: row colors (how candidates are handled in Jazz). Client names = Workable department.
     // Clients not listed have no color. Prefilled from the Nov 2026 report; edit anytime.
     openJobsColors: {
