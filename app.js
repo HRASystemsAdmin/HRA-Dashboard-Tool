@@ -185,9 +185,10 @@ function createDemoStore() {
       const fn = (e) => { if (!e || e.key === key) { try { cb(JSON.parse(localStorage.getItem(key)) || {}); } catch { cb({}); } } };
       addEventListener("storage", fn); setTimeout(() => fn(), 0); return () => removeEventListener("storage", fn);
     },
-    async saveStart(clientId, candId, date, by) {
+    async saveStart(clientId, candId, date, by, field = "startDate") {
       const key = "hra_demo_edits_" + clientId; const d = JSON.parse(localStorage.getItem(key) || "{}"); d.starts = d.starts || {};
-      if (date) d.starts[candId] = { startDate: date, by, at: new Date().toISOString() }; else delete d.starts[candId];
+      const e = { ...(d.starts[candId] || {}) }; if (date) e[field] = date; else delete e[field];
+      if (Object.keys(e).some((k) => k !== "by" && k !== "at")) d.starts[candId] = { ...e, by, at: new Date().toISOString() }; else delete d.starts[candId];
       localStorage.setItem(key, JSON.stringify(d)); dispatchEvent(new StorageEvent("storage", { key }));
     },
     // Org chart (demo)
@@ -411,7 +412,7 @@ async function createFirebaseStore() {
     async getJobsReport() { const d = await fsMod.getDoc(fsMod.doc(db, "workable_meta", "requisitions")); return d.exists() ? d.data() : null; },
     async getEdits(clientId) { const d = await fsMod.getDoc(fsMod.doc(db, "pipeline_edits", clientId)); return d.exists() ? d.data() : {}; },
     watchEdits(clientId, cb) { return fsMod.onSnapshot(fsMod.doc(db, "pipeline_edits", clientId), (d) => cb(d.exists() ? d.data() : {}), (e) => { console.warn("Start dates unavailable", e); cb({}); }); },
-    saveStart(clientId, candId, date, by) { return fsMod.setDoc(fsMod.doc(db, "pipeline_edits", clientId), { starts: { [candId]: date ? { startDate: date, by, at: new Date().toISOString() } : fsMod.deleteField() }, updatedAt: new Date().toISOString() }, { merge: true }); },
+    saveStart(clientId, candId, date, by, field = "startDate") { return fsMod.setDoc(fsMod.doc(db, "pipeline_edits", clientId), { starts: { [candId]: { [field]: date ? date : fsMod.deleteField(), by, at: new Date().toISOString() } }, updatedAt: new Date().toISOString() }, { merge: true }); },
     watchOrg(cb) { return fsMod.onSnapshot(fsMod.doc(db, "org", "chart"), (d) => cb(d.exists() ? d.data() : null), (e) => { console.warn("Org chart unavailable", e); cb(null, e); }); },
     saveOrg(data) { return fsMod.setDoc(fsMod.doc(db, "org", "chart"), data); },
     watchSettings(cb) {
@@ -2040,7 +2041,7 @@ function bind() {
     const tnA = t.closest("[data-tn-add]"); if (tnA) { addTeamNote(tnA.dataset.tnAdd, tnA); return; }
     const tnD = t.closest("[data-tn-del]"); if (tnD) { deleteTeamNote(tnD.dataset.tnDel, tnD.dataset.tnAt); return; }
     const sdB = t.closest("[data-sd]"); if (sdB) { openStartPicker(sdB); return; }
-    const sdC = t.closest("[data-sd-clear]"); if (sdC) { saveStartDate(sdC.dataset.sdClear, ""); return; }
+    const sdC = t.closest("[data-sd-clear]"); if (sdC) { saveStartDate(sdC.dataset.sdClear, "", sdC.dataset.sdKey); return; }
     const clP = t.closest("[data-cl-pick]"); if (clP) { PL.pop = null; PL.clQ = ""; PL.animate = true; PL.client = clP.dataset.clPick; PL.filter.clear(); PL.search = ""; PL.colFilters = {}; renderPipeline(); return; }
     const clH = t.closest("[data-cl-hide]"); if (clH) { const name = clH.dataset.clHide; toggleHiddenClient(name); if (sameName(name, PL.client) && PL.hidden.has(name)) PL.client = null; renderPipeline(); return; }
     if (t.closest("[data-cl-hidden]")) { PL.clShowHidden = !PL.clShowHidden; renderClientList(amClients()); return; }
@@ -2138,7 +2139,7 @@ function bind() {
   });
 
   document.addEventListener("change", (e) => {
-    if (e.target.matches?.("[data-sd-input]")) { saveStartDate(e.target.dataset.sdInput, e.target.value); return; }
+    if (e.target.matches?.("[data-sd-input]")) { if (!e.target.dataset.cancel) saveStartDate(e.target.dataset.sdInput, e.target.value.trim(), e.target.dataset.sdKey); return; }
     if (e.target.id === "pl-from" || e.target.id === "pl-to") {
       PL.range[e.target.id === "pl-from" ? "from" : "to"] = e.target.value;
       if (PL.range.from && PL.range.to && PL.range.from > PL.range.to) [PL.range.from, PL.range.to] = [PL.range.to, PL.range.from];
@@ -2722,15 +2723,15 @@ const PL_COLS = [
   { key: "notes",       label: "Recruiter Notes",                 w: 13.5,   xw: 60, wrap: true },
   { key: "statusLabel", label: "Status",                          w: 8,    xw: 18 },
   { key: "daysOpen",    label: "Days since submitted",            w: 6,    xw: 12, extra: true, num: true },
-  { key: "hm",          label: "Hiring Manager",                  w: 9,    xw: 18, extra: true },
-  { key: "reqCode",     label: "Requisition #",                   w: 6.5,  xw: 12, extra: true }
+  { key: "hm",          label: "Hiring Manager",                  w: 9,    xw: 18, extra: true, manual: true },
+  { key: "reqCode",     label: "Requisition #",                   w: 8,    xw: 12, extra: true, manual: true }
 ];
 const COL_BY_KEY = Object.fromEntries(PL_COLS.map((c) => [c.key, c]));
 const defaultCols = () => PL_COLS.map((c) => ({ key: c.key, on: !c.extra }));
 
 function cellValue(r, key) {
   if (key === "statusLabel") return PSTATUS[r.status]?.short || "";
-  if (key === "startDate") return PL.edits?.[r.id]?.startDate || "";
+  if (key === "startDate" || key === "hm" || key === "reqCode") return PL.edits?.[r.id]?.[key] || "";   // typed in by the account manager
   if (key === "stage") return r.stage ? r.stage + (r.dq ? " (disqualified)" : "") : "";
   if (key === "daysOpen") {
     if (!r.submitted) return "";
@@ -3025,19 +3026,30 @@ function watchClientEdits() {
     if (PL.noteOpen && !$("#note-modal")?.hidden) renderNoteBody(PL.noteOpen);
   });
 }
+/* Manual fields the account manager types in (Start Date, Hiring Manager, Requisition #). Saved per client in Firebase, never touched by the Workable sync. */
+const MANUAL = { startDate: { label: "Start date", type: "date" }, hm: { label: "Hiring manager", type: "text", max: 80, ph: "Name" }, reqCode: { label: "Requisition #", type: "text", max: 40, ph: "Req #" } };
 function openStartPicker(btn) {
-  const id = btn.dataset.sd, cur = PL.edits?.[id]?.startDate || "";
+  const id = btn.dataset.sd, key = btn.dataset.sdKey || "startDate", f = MANUAL[key] || MANUAL.startDate, cur = PL.edits?.[id]?.[key] || "";
   const td = btn.closest("td");
-  td.innerHTML = `<span class="sd-edit"><input type="date" value="${esc(cur)}" data-sd-input="${esc(id)}" aria-label="Start date"/>${cur ? `<button type="button" class="sd-clear" data-sd-clear="${esc(id)}" aria-label="Remove start date" title="Remove">×</button>` : ""}</span>`;
-  const inp = td.querySelector("input"); inp.focus(); try { inp.showPicker?.(); } catch {}
-  inp.addEventListener("blur", () => setTimeout(() => { if (!td.contains(document.activeElement)) renderSheet(); }, 150));
+  const A = `data-sd-input="${esc(id)}" data-sd-key="${key}" aria-label="${f.label}"`;
+  td.innerHTML = `<span class="sd-edit${f.type === "text" ? " is-text" : ""}">${f.type === "date" ? `<input type="date" value="${esc(cur)}" ${A}/>` : `<input type="text" value="${esc(cur)}" maxlength="${f.max}" placeholder="${f.ph}" autocomplete="off" ${A}/>`}${cur ? `<button type="button" class="sd-clear" data-sd-clear="${esc(id)}" data-sd-key="${key}" aria-label="Remove ${f.label.toLowerCase()}" title="Remove">×</button>` : ""}</span>`;
+  const inp = td.querySelector("input"); inp.focus();
+  if (f.type === "date") { try { inp.showPicker?.(); } catch {} } else inp.select();
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); inp.blur(); }
+    else if (e.key === "Escape") { e.stopPropagation(); inp.dataset.cancel = "1"; inp.value = cur; renderSheet(); }
+  });
+  inp.addEventListener("blur", () => setTimeout(() => { if (!td.contains(document.activeElement) && td.querySelector(".sd-edit")) renderSheet(); }, 150));
 }
-async function saveStartDate(id, date) {
+async function saveStartDate(id, value, key = "startDate") {
+  const f = MANUAL[key] || MANUAL.startDate, cur = PL.edits?.[id]?.[key] || "";
+  if ((value || "") === cur) { renderSheet(); return; }
   const cid = slug(PL.client || "");
-  PL.edits = { ...PL.edits }; if (date) PL.edits[id] = { startDate: date, by: state.user.name }; else delete PL.edits[id];
+  const e = { ...(PL.edits?.[id] || {}) }; if (value) e[key] = value; else delete e[key];
+  PL.edits = { ...PL.edits, [id]: { ...e, by: state.user.name } };
   renderSheet();
-  try { await state.store.saveStart(cid, id, date, state.user.name); toast(date ? "Start date saved" : "Start date removed", "var(--s-done)"); }
-  catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "Couldn't save the start date.", "#E2632B"); }
+  try { await state.store.saveStart(cid, id, value, state.user.name, key); toast(value ? `${f.label} saved` : `${f.label} removed`, "var(--s-done)"); }
+  catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : `Couldn't save the ${f.label.toLowerCase()}.`, "#E2632B"); }
 }
 
 /* ---------- One client selector (replaces the row of tabs) ---------- */
@@ -3276,7 +3288,7 @@ function cellHTML(r, col, first) {
   if (col.key === "notes") return v
     ? `<td class="col-notes"><button type="button" class="note-btn" data-note="${esc(r.id)}" aria-label="Read the full notes for ${esc(r.name)}">${tn ? `<span class="tn-badge" title="${tn} team note${tn === 1 ? "" : "s"}">${tn}</span>` : ""}<span class="notes">${esc(v)}</span><span class="note-open" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></span></button></td>`
     : `<td class="col-notes"></td>`;
-  if (col.key === "startDate") return `<td class="col-startDate"><button type="button" class="sd-cell${v ? " has-date" : ""}" data-sd="${esc(r.id)}" title="${v ? "Change the start date" : "Add a start date"}">${v ? esc(v) : `<span class="sd-add"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add</span>`}</button></td>`;
+  if (MANUAL[col.key]) { const lb = MANUAL[col.key].label.toLowerCase(); return `<td class="col-${col.key}"><button type="button" class="sd-cell${v ? " has-date" : ""}" data-sd="${esc(r.id)}" data-sd-key="${col.key}" title="${v ? `Change the ${lb}` : `Add the ${lb}`}">${v ? esc(v) : `<span class="sd-add"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add</span>`}</button></td>`; }
   if (col.key === "statusLabel") return `<td class="col-statusLabel"><span class="st-dot" style="--bar:${PSTATUS[r.status]?.bar}"></span>${esc(v)}</td>`;
   return `<td class="col-${col.key}${col.num ? " num" : ""}${col.date ? " is-date" : ""}">${esc(v)}</td>`;
 }
@@ -3356,7 +3368,7 @@ function renderNoteBody(id) {
   const st = PSTATUS[r.status] || PSTATUS.in_process;
   const D = (k) => (r[k] ? fmtDay(r[k]) : "");
   const fields = [["Submitted to AM", D("dAM")], ["Submitted to HM", D("submitted")], ["Interview requested", D("dIR")], ["Interview scheduled", D("dIS")],
-    ["Offer prep", D("dOP")], ["Offer accepted", D("dOA")], ["Start date", cellValue(r, "startDate") ? fmtDay(cellValue(r, "startDate")) : ""], ["Recruiter", r.recruiter], ["Workable status", cellValue(r, "stage")]].filter(([, v]) => v);
+    ["Offer prep", D("dOP")], ["Offer accepted", D("dOA")], ["Start date", cellValue(r, "startDate") ? fmtDay(cellValue(r, "startDate")) : ""], ["Hiring manager", cellValue(r, "hm")], ["Requisition #", cellValue(r, "reqCode")], ["Recruiter", r.recruiter], ["Workable status", cellValue(r, "stage")]].filter(([, v]) => v);
   const team = (PL.teamNotes?.[r.id] || []).slice().sort((x, y) => String(y.at).localeCompare(String(x.at)));
   const draft = $("#tn-text")?.value || "";
   $("#note-body").innerHTML = `
@@ -3656,8 +3668,7 @@ function demoClients() {
         dOP: isHire ? iso(hireDay + 3) : "",
         dOA: status === "hired" ? iso(hireDay + 1) : "",
         stage: status === "hired" ? "Hired" : status === "in_process" ? (reachedInterview ? "Hiring Mgr Interview Scheduled" : "Submitted to Hiring Manager") : status === "fell_through" ? "Offer Prep/Made" : "Submitted to Hiring Manager",
-        dq: status === "passed" || status === "no_show" || status === "fell_through",
-        hm: ["Dana Price", "Luis Ortega", "Kim Nguyen"][i % 3], reqCode: String(400 + (i % 7)) + (i % 2 ? "-1" : "")
+        dq: status === "passed" || status === "no_show" || status === "fell_through"
       };
     }).sort((a, b) => a.submitted.localeCompare(b.submitted));
 

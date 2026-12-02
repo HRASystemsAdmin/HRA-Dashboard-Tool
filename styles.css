@@ -3248,6 +3248,8 @@ body.in-course .tp-nav { margin-right: 86px; }
 .sd-cell:hover .sd-add { color: var(--navy); }
 .sd-edit { display: inline-flex; align-items: center; gap: 4px; animation: chipIn .2s var(--ease-out) both; }
 .sd-edit input { height: 30px; width: 132px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--navy); box-shadow: 0 0 0 3px rgba(0,55,127,.1); font: inherit; font-size: 12.5px; background: #fff; }
+.sd-edit.is-text { display: flex; width: 100%; }
+.sd-edit.is-text input { flex: 1; width: 100%; min-width: 0; padding: 0 8px; }
 .sd-clear { width: 24px; height: 24px; border-radius: 50%; border: 0; background: #F2F5FA; color: var(--muted); font-size: 15px; line-height: 1; }
 .sd-clear:hover { background: #FDECEC; color: #B4232A; }
 
