@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-03 (… Aaron Wynn added as admin; … candidate tech checks v3 + spec screenshots, request conversations)
+// RULES VERSION: 2026-12-03b (needs assessment, super admins only; … Aaron Wynn added as admin; … candidate tech checks v3 + spec screenshots, request conversations)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -171,6 +171,11 @@ service cloud.firestore {
       allow read: if isMember();
       allow delete: if isAdmin();
       allow update: if false;
+    }
+
+    // Needs assessment register: private to super admins.
+    match /needs/{docId} {
+      allow read, write: if isSuperAdmin();
     }
 
     // Dashboard settings (which tools are on). Everyone reads them; only super admins change them.

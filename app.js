@@ -200,6 +200,9 @@ function createDemoStore() {
       return () => removeEventListener("storage", fn);
     },
     async saveOrg(data) { localStorage.setItem("hra_demo_org", JSON.stringify(data)); dispatchEvent(new StorageEvent("storage", { key: "hra_demo_org" })); },
+    // Needs assessment (demo)
+    async getNeeds() { try { return JSON.parse(localStorage.getItem("hra_demo_needs")) || null; } catch { return null; } },
+    async saveNeeds(data) { localStorage.setItem("hra_demo_needs", JSON.stringify(data)); },
     // Settings (demo)
     watchSettings(cb) {
       const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_settings")) || {}; } catch { return {}; } };
@@ -419,6 +422,8 @@ async function createFirebaseStore() {
     saveStart(clientId, candId, date, by, field = "startDate") { return fsMod.setDoc(fsMod.doc(db, "pipeline_edits", clientId), { starts: { [candId]: { [field]: date ? date : fsMod.deleteField(), by, at: new Date().toISOString() } }, updatedAt: new Date().toISOString() }, { merge: true }); },
     watchOrg(cb) { return fsMod.onSnapshot(fsMod.doc(db, "org", "chart"), (d) => cb(d.exists() ? d.data() : null), (e) => { console.warn("Org chart unavailable", e); cb(null, e); }); },
     saveOrg(data) { return fsMod.setDoc(fsMod.doc(db, "org", "chart"), data); },
+    async getNeeds() { const d = await fsMod.getDoc(fsMod.doc(db, "needs", "register")); return d.exists() ? d.data() : null; },
+    saveNeeds(data) { return fsMod.setDoc(fsMod.doc(db, "needs", "register"), data); },
     watchSettings(cb) {
       return fsMod.onSnapshot(fsMod.doc(db, "settings", "tools"), (s) => cb(s.exists() ? s.data() : {}), (e) => console.warn("Settings unavailable", e));
     },
@@ -2460,6 +2465,12 @@ function renderSuper() {
         <span class="su-pr-ico">${svgI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/><path d="M10 8.5v4l3.5-2-3.5-2z"/>', 22)}</span>
         <span><strong>Presentation mode</strong><small>A guided, full-screen walkthrough of the dashboard for leadership, with jumps into the live screens. Admins can open it too, from Presentation in the menu.</small></span>
         <button type="button" class="su-pr-btn" data-pz-open>${svgI('<path d="M8 5.5v13l10.5-6.5L8 5.5z"/>', 16)}Start presentation</button>
+      </section>
+
+      <section class="su-present su-na">
+        <span class="su-pr-ico">${svgI(NA_ICON, 22)}</span>
+        <span><strong>Needs assessment</strong><small>Type what you heard from each leader, score it 1 to 5, and get the ranked list. Only you can see it.</small></span>
+        <button type="button" class="su-pr-btn" data-na-open>${svgI('<path d="M5 12h14M13 6l6 6-6 6"/>', 16)}Open</button>
       </section>
 
       <section class="su-card">
@@ -7524,3 +7535,265 @@ document.addEventListener("click", async (e) => {
   else if (a === "again") { MT.created = null; renderMeetings(); }
   else if (a === "log") { try { MT.log = await mtApi("/api/log"); renderMeetings(); } catch (err) { toast(err.message, "#E2632B"); } }
 });
+
+/* ==========================================================================
+   Needs assessment (super admins only). Pop-up opened from the Super admin page.
+   Type a need, score Impact / Urgency / Effort (1-5), get the ranked list.
+   Saved privately in Firestore needs/register (super admins only).
+   ========================================================================== */
+const NA = { items: [], view: "list", edit: null, loaded: false, loading: false, flash: null };
+const NA_Q = [
+  "Which tools does your team use every day, and which one frustrates you most?",
+  "What does your team do by hand every week that a system could do for you?",
+  "When something breaks or someone needs access, how long does it take to fix?",
+  "Which numbers or reports do you need, and how hard are they to get?",
+  "Are we paying for tools we don't use, or missing one we need?",
+  "What will your team need from systems in 2027?",
+  "If I could fix only three things for you, what would they be?",
+  "Who on your team should I watch doing the work?"
+];
+const NA_SCALE = [
+  { key: "impact", label: "Impact", q: "How much does it help?", hint: ["A little", "A little more", "One team", "Several teams", "The whole company"] },
+  { key: "urgency", label: "Urgency", q: "How soon is it needed?", hint: ["Can wait", "Next quarter", "This quarter", "This month", "Now / has a deadline"] },
+  { key: "effort", label: "Effort", q: "How much work is it?", hint: ["Under a day", "A few days", "1–2 weeks", "3–4 weeks", "A month or more"] }
+];
+const NA_STATUS = ["New", "In progress", "Done", "Parked"];
+const NA_SEED = [
+  ["Billable hours don't always reach invoices", "Kristin", 5, 5, 3, false, "Taylor 115 hours over; Kebaka ~50 hours short"],
+  ["Staffing launch Jan 1: payroll, HR, systems", "Ryan, John", 5, 5, 4, true, "Hard date: January 1, 2027"],
+  ["Warning when an account runs over hours", "Kristin", 4, 4, 3, false, "AMBAC at 68 hours a week"],
+  ["Pick a new ATS", "Jeff", 5, 4, 4, false, ""],
+  ["Move to QuickBooks Online", "Kristin", 4, 4, 4, false, ""],
+  ["Which job boards actually work (Indeed +30%)", "Aaron", 4, 3, 3, false, "Indeed ~30% more next year"],
+  ["Website relaunch Jan 4", "Aaron", 3, 5, 3, false, "Hard date: January 4, 2027"],
+  ["Take over Nick's dashboard", "Aaron", 4, 3, 3, false, ""],
+  ["Request Center: roll out to everyone", "Aaron", 3, 3, 2, false, "", "In progress"],
+  ["Client Pipeline: AMs stop doing work twice", "Holly, Jeff", 4, 3, 2, false, "", "In progress"],
+  ["Second LinkedIn seat decision", "Jeff", 3, 3, 2, false, "$722/month per seat"],
+  ["Close onboarding tickets with Vector Choice", "Kristin", 2, 3, 1, false, ""],
+  ["Gilmer billing setup", "Jeff", 3, 3, 3, false, ""],
+  ["Easier access to Zoom recordings", "Aaron", 2, 2, 2, false, ""]
+];
+const naId = () => "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const naScore = (n) => (n.impact && n.urgency && n.effort) ? Math.round((n.impact * n.urgency / n.effort) * 10) / 10 : 0;
+const naFmt = (v) => (Math.round(v * 10) / 10).toFixed(1);
+function naRanked(items = NA.items) {
+  const active = items.filter((n) => n.status !== "Done").sort((a, b) => (b.deadline - a.deadline) || (naScore(b) - naScore(a)) || String(a.createdAt).localeCompare(String(b.createdAt)));
+  const done = items.filter((n) => n.status === "Done");
+  active.forEach((n, i) => { n._rank = i + 1; }); done.forEach((n) => { n._rank = null; });
+  return { active, done };
+}
+const NA_ICON = '<path d="M9 11l2 2 4-4"/><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 17h8"/>';
+
+async function naOpen() {
+  if (!state.isSuper) return;
+  NA.view = "list"; NA.edit = null;
+  openOverlay($("#na"));
+  if (!NA.loaded) {
+    NA.loading = true; naRender();
+    try { const d = await state.store.getNeeds(); NA.items = Array.isArray(d?.items) ? d.items : []; NA.loaded = true; }
+    catch (e) { console.error(e); NA.error = e?.code === "permission-denied" ? "Reading is blocked. Publish the latest firestore.rules." : "Couldn't load. Check your connection."; }
+    NA.loading = false;
+  }
+  naRender();
+}
+async function naSave(msg) {
+  try { await state.store.saveNeeds({ items: NA.items.map(({ _rank, ...n }) => n), updatedAt: new Date().toISOString(), updatedBy: state.user?.name || "" }); if (msg) toast(msg, "var(--s-done)"); return true; }
+  catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); return false; }
+}
+function naRender(dir) {
+  const body = $("#na-body"); if (!body) return;
+  body.innerHTML = NA.view === "form" ? naFormHtml() : naListHtml();
+  if (dir && !reduceMotion) { body.classList.remove("swap-fwd", "swap-back"); void body.offsetWidth; body.classList.add(dir === "back" ? "swap-back" : "swap-fwd"); }
+  $("#na .sheet").scrollTop = 0;
+  if (NA.view === "form") { naLive(); setTimeout(() => $("#na-need")?.focus({ preventScroll: true }), 260); }
+  if (NA.flash) { const row = $(`[data-na-row="${NA.flash}"]`); if (row) { row.classList.add("is-flash"); setTimeout(() => row.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" }), 120); } NA.flash = null; }
+}
+function naListHtml() {
+  const head = `<div class="modal-head na-head"><span class="type-icon">${svgI(NA_ICON, 22)}</span><div><h2 id="na-title">Needs assessment</h2><p>Type what you heard, score it, and the list ranks itself. Only you can see this.</p></div></div>`;
+  if (NA.loading) return head + `<div class="na-empty"><span class="spinner na-spin"></span></div>`;
+  if (NA.error) return head + `<div class="na-empty"><p>${esc(NA.error)}</p></div>`;
+  if (!NA.items.length) return head + `<div class="na-empty">
+      <div class="na-empty-ico">${svgI(NA_ICON, 30)}</div>
+      <h3>No needs yet</h3><p>Start with the 14 needs already gathered from Aaron's guide, or add your first one.</p>
+      <div class="na-empty-btns"><button type="button" class="btn btn-ghost" data-na-seed>Load starting list (14)</button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div></div>`;
+  const { active, done } = naRanked();
+  const max = Math.max(...active.map(naScore), 1);
+  const row = (n, i) => { const s = naScore(n); return `
+    <button type="button" class="na-row${n.status === "Parked" ? " is-parked" : ""}${n.status === "Done" ? " is-done" : ""}" data-na-row="${esc(n.id)}" style="--i:${Math.min(i, 20)}">
+      <span class="na-rank${n._rank && n._rank <= 3 ? " is-top" : ""}">${n._rank ?? "✓"}</span>
+      <span class="na-main"><strong>${esc(n.need)}</strong><small>${esc(n.by || "No one named")}${n.deadline ? ` · <em class="na-dl">Deadline</em>` : ""}</small></span>
+      <span class="na-iue" aria-label="Impact ${n.impact}, Urgency ${n.urgency}, Effort ${n.effort}"><i title="Impact">${n.impact}</i><i title="Urgency">${n.urgency}</i><i title="Effort">${n.effort}</i></span>
+      <span class="na-score"><b>${naFmt(s)}</b><span class="na-bar"><span style="width:${Math.max(6, (s / max) * 100)}%"></span></span></span>
+      <span class="na-st st-${esc(n.status.toLowerCase().replace(/\s+/g, "-"))}">${esc(n.status)}</span>
+    </button>`; };
+  return head + `
+    <div class="na-bar-top">
+      <p class="na-sum"><strong>${active.length}</strong> ranked${done.length ? ` · ${done.length} done` : ""}<span>Score = Impact × Urgency ÷ Effort. Deadline items go first.</span></p>
+      <div class="na-actions"><button type="button" class="btn btn-ghost" data-na-xlsx><span class="btn-text">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Excel</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div>
+    </div>
+    <div class="na-cols" aria-hidden="true"><span>#</span><span>Need</span><span class="na-iue"><i>I</i><i>U</i><i>E</i></span><span>Score</span><span>Status</span></div>
+    <div class="na-list">${active.map(row).join("")}${done.length ? `<div class="na-sep">Done</div>${done.map((n, i) => row(n, active.length + i)).join("")}` : ""}</div>`;
+}
+function naFormHtml() {
+  const n = NA.edit;
+  const isNew = !NA.items.some((x) => x.id === n.id);
+  const scale = (s) => `
+    <div class="na-scale" data-na-scale="${s.key}">
+      <div class="na-scale-head"><strong>${s.label}</strong><span>${s.q}</span></div>
+      <div class="na-pick" role="radiogroup" aria-label="${s.label}">${[1, 2, 3, 4, 5].map((v) => `<button type="button" role="radio" aria-checked="${n[s.key] === v}" class="${n[s.key] === v ? "is-on" : ""}" data-na-set="${s.key}:${v}">${v}</button>`).join("")}</div>
+      <small class="na-hint">${n[s.key] ? esc(s.hint[n[s.key] - 1]) : "Pick 1 to 5"}</small>
+    </div>`;
+  return `
+    <button type="button" class="back-link" data-na-back>${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}Ranked list</button>
+    <div class="modal-head"><span class="type-icon">${svgI(NA_ICON, 22)}</span><div><h2 id="na-title">${isNew ? "Add a need" : "Edit need"}</h2><p>What's the problem, who raised it, and how does it score?</p></div></div>
+    <div class="na-form">
+      <label class="field"><span class="field-label">Need</span><input id="na-need" maxlength="160" value="${esc(n.need)}" placeholder="e.g. Billable hours don't always reach invoices" /></label>
+      <div class="na-two">
+        <label class="field"><span class="field-label">Raised by</span><input id="na-by" maxlength="80" value="${esc(n.by)}" placeholder="e.g. Kristin" /></label>
+        <label class="field"><span class="field-label">Status</span><select id="na-status">${NA_STATUS.map((s) => `<option${s === n.status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+      </div>
+      <label class="field"><span class="field-label">Example and number <span class="opt">(optional)</span></span><input id="na-ex" maxlength="200" value="${esc(n.example)}" placeholder="e.g. Taylor ran 115 hours over" /></label>
+
+      <details class="na-qs"${n.answers?.some(Boolean) ? " open" : ""}><summary><span>What I heard: the 8 questions</span><small>${n.answers?.filter(Boolean).length || 0} of 8 answered · optional</small>${CHEV}</summary>
+        <div class="na-qs-list">${NA_Q.map((q, i) => `<label class="field"><span class="field-label"><b>${i + 1}</b> ${esc(q)}</span><textarea data-na-ans="${i}" rows="2" maxlength="800">${esc(n.answers?.[i] || "")}</textarea></label>`).join("")}</div>
+      </details>
+
+      <div class="na-score-box">
+        <div class="na-scales">${NA_SCALE.map(scale).join("")}</div>
+        <label class="na-deadline"><input type="checkbox" id="na-deadline"${n.deadline ? " checked" : ""} /><span class="na-sw"></span><span><strong>Has a hard deadline</strong><small>Goes to the top, whatever its score.</small></span></label>
+        <div class="na-result" id="na-result" aria-live="polite"></div>
+      </div>
+    </div>
+    <div class="modal-actions na-foot">
+      ${isNew ? "" : `<button type="button" class="btn su-danger na-del" data-na-del>Delete</button>`}
+      <button type="button" class="btn btn-ghost" data-na-back>Cancel</button>
+      <button type="button" class="btn btn-primary" data-na-save><span class="btn-text">${isNew ? "Add and rank" : "Save"}</span><span class="spinner" aria-hidden="true"></span></button>
+    </div>`;
+}
+function naReadForm() {
+  const n = NA.edit; if (!n) return;
+  n.need = $("#na-need")?.value.trim() ?? n.need;
+  n.by = $("#na-by")?.value.trim() ?? n.by;
+  n.example = $("#na-ex")?.value.trim() ?? n.example;
+  n.status = $("#na-status")?.value || n.status;
+  n.deadline = Boolean($("#na-deadline")?.checked);
+  n.answers = NA_Q.map((_, i) => $(`[data-na-ans="${i}"]`)?.value.trim() ?? n.answers?.[i] ?? "");
+}
+function naLive() {
+  const box = $("#na-result"); if (!box) return;
+  const n = NA.edit; const s = naScore(n);
+  if (!s) { box.innerHTML = `<span class="na-res-wait">Pick all three grades to see the score and where it ranks.</span>`; box.classList.remove("is-ready"); return; }
+  const others = NA.items.filter((x) => x.id !== n.id);
+  const { active } = naRanked([...others.map((x) => ({ ...x })), { ...n, status: n.status === "Done" ? "Done" : n.status }]);
+  const me = active.find((x) => x.id === n.id);
+  box.classList.add("is-ready");
+  box.innerHTML = `
+    <div class="na-res-score"><span>Score</span><b>${naFmt(s)}</b><small>${n.impact} × ${n.urgency} ÷ ${n.effort}</small></div>
+    <div class="na-res-rank"><span>Ranks</span><b>${me ? `#${me._rank}` : "Done"}</b><small>${me ? `of ${active.length}${n.deadline ? " · deadline" : ""}` : "not ranked"}</small></div>
+    <p class="na-res-say">${me ? (me._rank <= 3 ? "Top three: this is what you work on next." : me._rank <= Math.ceil(active.length / 2) ? "Upper half: worth planning soon." : "Lower half: it waits until the items above are done.") : "Marked done, so it leaves the ranking."}</p>`;
+}
+function naNew() {
+  NA.edit = { id: naId(), need: "", by: "", example: "", impact: 0, urgency: 0, effort: 0, deadline: false, status: "New", answers: NA_Q.map(() => ""), createdAt: new Date().toISOString() };
+  NA.view = "form"; naRender("fwd");
+}
+function naEditOpen(id) {
+  const n = NA.items.find((x) => x.id === id); if (!n) return;
+  NA.edit = JSON.parse(JSON.stringify({ ...n, answers: n.answers || NA_Q.map(() => "") })); delete NA.edit._rank;
+  NA.view = "form"; naRender("fwd");
+}
+async function naCommit(btn) {
+  naReadForm(); const n = NA.edit;
+  if (!n.need) { const f = $("#na-need")?.closest(".field"); f?.classList.add("is-invalid"); $("#na-need")?.focus(); setTimeout(() => f?.classList.remove("is-invalid"), 900); return; }
+  if (!naScore(n)) { const miss = NA_SCALE.find((s) => !n[s.key]); const el = $(`[data-na-scale="${miss.key}"]`); el?.classList.add("is-missing"); el?.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" }); setTimeout(() => el?.classList.remove("is-missing"), 1200); return; }
+  if (NA.items.length >= 300 && !NA.items.some((x) => x.id === n.id)) { toast("The list is full (300). Delete some done items first.", "#E2632B"); return; }
+  btn.classList.add("is-loading"); btn.disabled = true;
+  const prev = NA.items;
+  n.updatedAt = new Date().toISOString();
+  NA.items = prev.some((x) => x.id === n.id) ? prev.map((x) => x.id === n.id ? n : x) : [...prev, n];
+  const { active } = naRanked(); const me = active.find((x) => x.id === n.id);
+  const ok = await naSave(me ? `Saved: ranks #${me._rank} of ${active.length}` : "Saved as done");
+  if (!ok) { NA.items = prev; btn.classList.remove("is-loading"); btn.disabled = false; return; }
+  NA.flash = n.id; NA.edit = null; NA.view = "list"; naRender("back");
+}
+async function naDelete() {
+  const n = NA.edit; if (!n) return;
+  const yes = await confirmDialog({ title: "Delete this need?", body: `"${n.need || "Untitled"}" will be removed from the list.`, confirm: "Delete", danger: true });
+  if (!yes) return;
+  closeOverlay($("#confirm"));
+  const prev = NA.items; NA.items = prev.filter((x) => x.id !== n.id);
+  if (!(await naSave("Need deleted"))) { NA.items = prev; return; }
+  NA.edit = null; NA.view = "list"; naRender("back");
+}
+async function naSeed(btn) {
+  btn.disabled = true;
+  const now = Date.now();
+  NA.items = NA_SEED.map(([need, by, impact, urgency, effort, deadline, example, status], i) => ({ id: naId() + i, need, by, impact, urgency, effort, deadline, example, status: status || "New", answers: NA_Q.map(() => ""), createdAt: new Date(now + i).toISOString() }));
+  if (!(await naSave("Starting list loaded"))) { NA.items = []; btn.disabled = false; return; }
+  naRender();
+}
+async function naExcel(btn) {
+  btn.classList.add("is-loading"); btn.disabled = true;
+  try {
+    const ExcelJS = await loadExcel();
+    const wb = new ExcelJS.Workbook(); wb.creator = "HRA Dashboard"; wb.created = new Date();
+    const NAVY = "FF00377F", thin = { style: "thin", color: { argb: "FFD9E2EF" } }, box = { top: thin, left: thin, bottom: thin, right: thin };
+    const head = (ws, r, labels) => { const row = ws.getRow(r); labels.forEach((l, i) => { const c = row.getCell(i + 1); c.value = l; c.font = { name: "Arial", bold: true, color: { argb: "FFFFFFFF" }, size: 10 }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } }; c.alignment = { vertical: "middle", horizontal: "center", wrapText: true }; c.border = box; }); row.height = 22; };
+    const title = (ws, t, s) => { ws.getCell("A1").value = t; ws.getCell("A1").font = { name: "Arial", bold: true, size: 16, color: { argb: "FF0A1E3F" } }; ws.getCell("A2").value = s; ws.getCell("A2").font = { name: "Arial", size: 10, color: { argb: "FF62789A" } }; };
+    const { active, done } = naRanked(); const all = [...active, ...done];
+
+    const ws = wb.addWorksheet("Register", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
+    title(ws, "Register: everything we heard, ranked", `Score = Impact × Urgency ÷ Effort. Deadline items go first. Exported ${new Date().toLocaleString()} by ${state.user?.name || ""}.`);
+    head(ws, 4, ["Rank", "Need", "Raised by", "Impact", "Urgency", "Effort", "Score", "Deadline", "Status", "Example and number"]);
+    all.forEach((n, i) => {
+      const r = 5 + i; const row = ws.getRow(r);
+      row.values = [n._rank ?? "Done", n.need, n.by, n.impact, n.urgency, n.effort, { formula: `ROUND(D${r}*E${r}/F${r},1)`, result: naScore(n) }, n.deadline ? "Yes" : "", n.status, n.example || ""];
+      row.eachCell({ includeEmpty: true }, (c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 || col === 7, color: { argb: col === 7 || col === 1 ? NAVY : "FF0A1E3F" } }; c.alignment = { vertical: "middle", wrapText: col === 2 || col === 10, horizontal: [1, 4, 5, 6, 7, 8, 9].includes(col) ? "center" : "left" }; });
+      ws.getCell(`G${r}`).numFmt = "0.0";
+      [4, 5, 6].forEach((col) => { row.getCell(col).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF7CC" } }; });
+    });
+    [7, 46, 16, 9, 9, 9, 9, 10, 12, 40].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+
+    const qa = wb.addWorksheet("What I heard", { views: [{ state: "frozen", ySplit: 4, xSplit: 2, showGridLines: false }] });
+    title(qa, "What I heard: answers to the 8 questions", "One row per need, same order as the register.");
+    head(qa, 4, ["Rank", "Need", ...NA_Q.map((q, i) => `${i + 1}. ${q}`)]);
+    qa.getRow(4).height = 60;
+    all.forEach((n, i) => { const row = qa.getRow(5 + i); row.values = [n._rank ?? "Done", n.need, ...NA_Q.map((_, k) => n.answers?.[k] || "")]; row.eachCell({ includeEmpty: true }, (c) => { c.border = box; c.font = { name: "Arial", size: 10 }; c.alignment = { vertical: "top", wrapText: true }; }); });
+    qa.getColumn(1).width = 7; qa.getColumn(2).width = 34; for (let k = 3; k <= 10; k++) qa.getColumn(k).width = 30;
+
+    const sc = wb.addWorksheet("Scoring", { views: [{ showGridLines: false }] });
+    title(sc, "How the score works", "Three grades from 1 to 5. Higher score = do it first.");
+    head(sc, 4, ["Grade", "1", "3", "5"]);
+    NA_SCALE.forEach((s, i) => { const row = sc.getRow(5 + i); row.values = [`${s.label}: ${s.q.toLowerCase()}`, s.hint[0], s.hint[2], s.hint[4]]; row.eachCell((c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 }; c.alignment = { vertical: "middle", horizontal: col === 1 ? "left" : "center" }; }); });
+    sc.getCell("A9").value = "Score = Impact × Urgency ÷ Effort"; sc.getCell("A9").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
+    sc.getCell("A10").value = "Rule: anything with a hard deadline goes first, whatever its score."; sc.getCell("A10").font = { name: "Arial", size: 10 };
+    [34, 18, 18, 22].forEach((w, i) => { sc.getColumn(i + 1).width = w; });
+
+    const buf = await wb.xlsx.writeBuffer();
+    const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `HRA_Needs_Assessment_${new Date().toISOString().slice(0, 10)}.xlsx` }); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast(`Excel downloaded (${all.length} needs)`, "var(--s-done)");
+  } catch (e) { console.error(e); toast("Couldn't build the Excel file. Check your connection.", "#E2632B"); }
+  finally { btn.classList.remove("is-loading"); btn.disabled = false; }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element)) return;
+  if (t.closest("[data-na-open]")) { naOpen(); return; }
+  if (!t.closest("#na")) return;
+  if (t.closest("[data-na-new]")) { naNew(); return; }
+  if (t.closest("[data-na-seed]")) { naSeed(t.closest("[data-na-seed]")); return; }
+  if (t.closest("[data-na-xlsx]")) { naExcel(t.closest("[data-na-xlsx]")); return; }
+  const row = t.closest("[data-na-row]"); if (row) { naEditOpen(row.dataset.naRow); return; }
+  if (t.closest("[data-na-back]")) { NA.edit = null; NA.view = "list"; naRender("back"); return; }
+  if (t.closest("[data-na-save]")) { naCommit(t.closest("[data-na-save]")); return; }
+  if (t.closest("[data-na-del]")) { naDelete(); return; }
+  const set = t.closest("[data-na-set]"); if (set) {
+    const [k, v] = set.dataset.naSet.split(":"); NA.edit[k] = Number(v);
+    const wrap = set.closest("[data-na-scale]");
+    $$("[data-na-set]", wrap).forEach((b) => { const on = b === set; b.classList.toggle("is-on", on); b.setAttribute("aria-checked", String(on)); });
+    const s = NA_SCALE.find((x) => x.key === k); const h = $(".na-hint", wrap); if (h) h.textContent = s.hint[Number(v) - 1];
+    naReadForm(); naLive(); return;
+  }
+});
+document.addEventListener("change", (e) => { if (e.target instanceof Element && e.target.closest("#na .na-form") && NA.edit) { naReadForm(); naLive(); } });
+document.addEventListener("input", (e) => { if (e.target instanceof Element && e.target.matches("#na [data-na-ans]")) { const d = e.target.closest("details"); const n = $$("[data-na-ans]", d).filter((x) => x.value.trim()).length; const sm = $("summary small", d); if (sm) sm.textContent = `${n} of 8 answered · optional`; } });
