@@ -565,6 +565,7 @@ function handleUser(u) {
   showView("view-app");
   $('[data-tool="insights"]').hidden = !isAdmin;
   $('[data-tool="org"]').hidden = !isAdmin;
+  $("#rail-present").hidden = !isAdmin;
   $("#alert-btn").hidden = !isAdmin;
   $("#user-role").textContent = state.isSuper ? "Super admin" : isAdmin ? "Admin" : "Team member";
   startSettings();
@@ -2451,7 +2452,7 @@ function renderSuper() {
 
       <section class="su-present">
         <span class="su-pr-ico">${svgI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/><path d="M10 8.5v4l3.5-2-3.5-2z"/>', 22)}</span>
-        <span><strong>Presentation mode</strong><small>A guided, full-screen walkthrough of the dashboard for leadership, with jumps into the live screens. Only super admins can open it.</small></span>
+        <span><strong>Presentation mode</strong><small>A guided, full-screen walkthrough of the dashboard for leadership, with jumps into the live screens. Admins can open it too, from Presentation in the menu.</small></span>
         <button type="button" class="su-pr-btn" data-pz-open>${svgI('<path d="M8 5.5v13l10.5-6.5L8 5.5z"/>', 16)}Start presentation</button>
       </section>
 
@@ -7211,7 +7212,7 @@ function pzMount() {
 }
 
 function pzOpen(start = 0) {
-  if (!state.isSuper) return;
+  if (!state.isAdmin) return;   // admins and super admins
   pzMount();
   PZ.live = false;
   $("#pz-return").hidden = true;
