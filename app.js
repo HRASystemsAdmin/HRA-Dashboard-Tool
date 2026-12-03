@@ -6667,7 +6667,10 @@ addEventListener("resize", () => wmPill(true));
    dashboard for leadership, with animated demos and "See it live" jumps.
    Keys: ← → / Space move, R replay demo, N notes, F full screen, L live, Esc exit.
    ========================================================================== */
-const PZ = { i: 0, el: null, live: false, notes: false, timers: [], est: { req: 15, mails: 3, min: 4 } };
+const PZ = { i: 0, el: null, live: false, notes: false, timers: [], est: { req: 15, mails: 3, min: 4 },
+  speed: 1.6 };   // presentation pace: 1 = original, higher = slower (every animation and demo step stretches by this much)
+/* Slow every CSS animation/transition inside the presentation by the same factor, so it all stays smooth and in sync. */
+function pzSlow(root = PZ.el) { if (!root?.getAnimations) return; const r = 1 / PZ.speed; root.getAnimations({ subtree: true }).forEach((a) => { if (a.playbackRate !== r) a.playbackRate = r; }); }
 const PZI = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -7034,13 +7037,13 @@ function pzTiltBind(el) {
 function pzCountUp(el, to, d = 900) {
   const from = Number(el.dataset.v || 0); el.dataset.v = to;
   if (reduceMotion || from === to) { el.textContent = to.toLocaleString(); return; }
-  const t0 = performance.now();
+  const t0 = performance.now(); d *= PZ.speed;
   const step = (t) => { const p = Math.min(1, (t - t0) / d), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(from + (to - from) * e).toLocaleString(); if (p < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
 
 /* ---------- scene engine: timed steps, a fake cursor, typing ---------- */
-const pzAt = (ms, fn) => PZ.timers.push(setTimeout(() => { try { fn(); } catch (e) { console.warn(e); } }, ms));
+const pzAt = (ms, fn) => PZ.timers.push(setTimeout(() => { try { fn(); } catch (e) { console.warn(e); } requestAnimationFrame(() => pzSlow()); }, ms * PZ.speed));
 function pzStopScene() { PZ.timers.forEach(clearTimeout); PZ.timers = []; }
 function pzRel(el, box) { let x = 0, y = 0; while (el && el !== box) { x += el.offsetLeft; y += el.offsetTop; el = el.offsetParent; } return { x, y }; }
 function pzCursor(box, sel, ms = 700) {
@@ -7198,6 +7201,8 @@ function pzMount() {
   el.addEventListener("change", (e) => { if (e.target.dataset?.pzEst) e.target.blur(); });
   el.addEventListener("pointerup", (e) => { if (e.target.dataset?.pzEst) setTimeout(() => e.target.blur(), 0); });
   pzTiltBind(el);
+  el.addEventListener("transitionrun", (e) => { e.target.getAnimations?.().forEach((a) => { if (a.playbackRate !== 1 / PZ.speed) a.playbackRate = 1 / PZ.speed; }); }, true);   // new hover/state transitions also follow the pace
+  el.addEventListener("animationstart", (e) => { e.target.getAnimations?.().forEach((a) => { a.playbackRate = 1 / PZ.speed; }); }, true);
   let sx = null;
   el.addEventListener("touchstart", (e) => { sx = e.touches[0].clientX; }, { passive: true });
   el.addEventListener("touchend", (e) => { if (sx == null || e.target.closest("input")) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 60) pzGo(PZ.i + (dx < 0 ? 1 : -1)); sx = null; });
@@ -7213,6 +7218,7 @@ function pzOpen(start = 0) {
   PZ.el.classList.add("is-open");
   document.body.classList.add("pz-on");
   pzGo(start, true);
+  pzSlow();
   document.addEventListener("keydown", pzKeys, true);
 }
 function pzClose() {
@@ -7246,12 +7252,13 @@ function pzGo(n, force) {
   pzStopScene();
   PZ.i = n;
   const s = PZ_SLIDES[n], stage = PZ.el.querySelector("[data-pz-stage]");
-  stage.querySelectorAll(".pz-slide:not(.is-out)").forEach((old) => { old.classList.add("is-out"); old.style.setProperty("--dir", dir); setTimeout(() => old.remove(), reduceMotion ? 0 : 520); });
+  stage.querySelectorAll(".pz-slide:not(.is-out)").forEach((old) => { old.classList.add("is-out"); old.style.setProperty("--dir", dir); setTimeout(() => old.remove(), reduceMotion ? 0 : 520 * PZ.speed); });
   const slide = document.createElement("section");
   slide.className = `pz-slide s-${s.id}`; slide.style.setProperty("--dir", dir);
   slide.innerHTML = s.html();
   pzWords(slide);
   stage.appendChild(slide);
+  pzSlow();
   PZ.el.querySelector("[data-pz-section]").textContent = s.title || "";
   PZ.el.querySelector("[data-pz-counter]").textContent = `${n + 1} / ${PZ_SLIDES.length}`;
   PZ.el.querySelector("[data-pz-bar]").style.transform = `scaleX(${(n + 1) / PZ_SLIDES.length})`;

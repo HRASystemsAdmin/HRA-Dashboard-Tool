@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-02 (… candidate tech checks v3 + spec screenshots, request conversations)
+// RULES VERSION: 2026-12-03 (… Aaron Wynn added as admin; … candidate tech checks v3 + spec screenshots, request conversations)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -18,7 +18,8 @@ service cloud.firestore {
     function adminEmails() {
       return [
         'jrochin@hunterrecruitment.net',
-        'kcooney@hunterrecruitment.net'
+        'kcooney@hunterrecruitment.net',
+        'aaronwynn@hunterrecruitment.net'
       ];
     }
 
