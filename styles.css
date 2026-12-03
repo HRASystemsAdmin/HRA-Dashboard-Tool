@@ -4069,3 +4069,34 @@ body.pz-on { overflow: hidden; }
   .pz *, .pz *::before, .pz { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
   .pz-w { opacity: 1 !important; transform: none !important; filter: none !important; }
 }
+
+/* v3: security shield, ownership, customizable ask */
+.pz-shield { position: relative; display: grid; place-items: center; min-height: 380px; }
+.pz-shield svg { position: relative; width: clamp(160px, 18vw, 240px); filter: drop-shadow(0 0 40px rgba(52,211,166,.35)); animation: pzFloatY 6s ease-in-out infinite; }
+@keyframes pzFloatY { 50% { transform: translateY(-10px); } }
+.pz-sh-body { fill: rgba(52,211,166,.07); stroke: url(#pzsg); stroke-width: 3; stroke-linejoin: round; stroke-dasharray: 420; stroke-dashoffset: 420; animation: pzDraw 1.6s var(--pz-ease) .4s forwards; }
+.pz-sh-check { fill: none; stroke: #fff; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 90; stroke-dashoffset: 90; animation: pzDraw .8s var(--pz-ease) 1.6s forwards; }
+.pz-ring { position: absolute; width: 230px; height: 230px; border-radius: 50%; border: 1px solid rgba(52,211,166,.35); animation: pzRings 3.6s ease-out infinite; opacity: 0; }
+.pz-ring.b { animation-delay: 1.2s; } .pz-ring.c { animation-delay: 2.4s; }
+@keyframes pzRings { 0% { transform: scale(.6); opacity: .8; } 100% { transform: scale(1.9); opacity: 0; } }
+.pz-cost { display: inline-flex; align-items: center; gap: 18px; padding: 18px 24px 18px 20px; border-radius: 22px; border: 1px solid rgba(52,211,166,.3); background: linear-gradient(140deg, rgba(52,211,166,.12), rgba(255,255,255,.03)); }
+.pz-cost > strong { font-family: var(--display); font-size: 64px; line-height: 1; font-weight: 600; letter-spacing: -.05em; background: linear-gradient(160deg, #fff 30%, var(--pz-ok)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.pz-cost b { display: block; font-size: 17px; } .pz-cost small { display: block; color: var(--pz-mut); font-size: 13.5px; margin-top: 3px; font-style: italic; }
+.pz-vs { border-radius: 24px; overflow: hidden; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.035); box-shadow: 0 40px 90px rgba(0,0,0,.35); }
+.pz-vs-head, .pz-vs-row { display: grid; grid-template-columns: 1fr 1fr; }
+.pz-vs-head span { padding: 16px 18px; font-weight: 700; font-size: 15px; } .pz-vs-head small { display: block; font-weight: 500; font-size: 12px; color: var(--pz-mut); }
+.pz-vs-head span:first-child { color: var(--pz-mut); }
+.pz-vs-head span:last-child { background: linear-gradient(140deg, rgba(255,138,76,.2), rgba(255,138,76,.06)); }
+.pz-vs-row span { display: flex; align-items: center; gap: 10px; padding: 15px 18px; font-size: 14.5px; border-top: 1px solid var(--pz-line); opacity: 0; animation: pzIn .6s var(--pz-ease) forwards; animation-delay: calc(var(--k) * 160ms + .7s); }
+.pz-vs-row span.is-yes { animation-delay: calc(var(--k) * 160ms + 1s); background: rgba(255,138,76,.05); font-weight: 700; }
+.pz-vs-row .is-no { color: var(--pz-mut); } .pz-vs-row .is-no svg { color: #FF8A80; flex: none; } .pz-vs-row .is-yes svg { color: var(--pz-ok); flex: none; }
+.pz-ask.is-wide { max-width: 720px; }
+.pz-ask strong { display: block; font-size: 18px; margin-bottom: 12px; }
+.pz-ask > small { display: block; color: var(--pz-mut); font-size: 13.5px; font-weight: 500; margin-top: 12px; }
+.pz-custom { display: flex; flex-wrap: wrap; gap: 8px; }
+.pz-custom i { display: inline-flex; align-items: center; gap: 6px; font-style: normal; font-size: 13px; font-weight: 600; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--pz-line); color: var(--pz-mut); opacity: 0; animation: pzPop .45s var(--pz-ease) forwards; animation-delay: calc(var(--k, 6) * 90ms + .9s); }
+.pz-custom i.is-on { color: #fff; border-color: rgba(52,211,166,.45); background: rgba(52,211,166,.12); }
+.pz-custom i.is-on svg { color: var(--pz-ok); }
+.pz-custom i.is-add { border-style: dashed; border-color: rgba(255,138,76,.55); color: #FFC09A; animation: pzPop .45s var(--pz-ease) 1.5s forwards, pzBreath 2.4s ease-in-out 2.2s infinite; }
+@keyframes pzBreath { 50% { box-shadow: 0 0 0 6px rgba(255,138,76,.12); } }
+@media (max-width: 960px) { .pz-shield { min-height: 220px; } }

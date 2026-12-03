@@ -6852,12 +6852,12 @@ const PZ_SLIDES = [
   /* ---------- Client Pipeline: how it works ---------- */
   { id: "pl-how", title: "Client Pipeline · How it works", scene: "pipe",
     live: { label: "Open the Client Pipeline", go: () => setTool("pipeline") },
-    notes: "This is the Client Pipeline. It's connected to Workable, so it updates on its own through the day. An account manager picks a client and sees every candidate and where they are. When a candidate moves in Workable, it moves here too. They add the few things Workable doesn't have, like the start date, and download the update for the client in one click.",
+    notes: "This is the Client Pipeline. It's connected to Workable, so it updates on its own through the day. An account manager picks a client and sees every candidate and where they are. When a candidate moves in Workable, it moves here too. They add the few things Workable doesn't have, like the start date, and the status is always ready to present to the client, with confidence, in one click.",
     html: () => `
       <div class="pz-split is-demo">
         <div>
           ${pzHead("Client Pipeline · How it works", `Your clients.<br/><span class="pz-accent">Always current.</span>`)}
-          ${pzSteps([["Pick a client", "Every candidate and their stage, in one table."], ["It updates on its own", "Connected to Workable, read-only."], ["Add what Workable doesn't have", "Start date, hiring manager, requisition #."], ["Download in one click", "Ready to send to the client."]])}
+          ${pzSteps([["Pick a client", "Every candidate and their stage, in one table."], ["It updates on its own", "Connected to Workable, read-only."], ["Add what Workable doesn't have", "Start date, hiring manager, requisition #."], ["Always ready for the client", "Up-to-date status to present, in one click."]])}
         </div>
         <div class="pz-scene pz-in" style="--i:2" data-scene>
           ${pzWin("Client Pipeline", `
@@ -6879,22 +6879,22 @@ const PZ_SLIDES = [
 
   /* ---------- Client Pipeline: why it helps ---------- */
   { id: "pl-why", title: "Client Pipeline · Why it helps",
-    notes: "Before, an account manager had to open Workable, copy each candidate into a spreadsheet, clean it up and send it, every week, for every client. Now they open the client and it's already up to date. Recruiters and account managers look at the same numbers, and team notes stay with the candidate.",
+    notes: "Before, an account manager had to open Workable, copy each candidate into a spreadsheet, clean it up and prepare the status, every week, for every client. Now they open the client and it's already up to date, ready to present. Account managers can give a confident status update any time, recruiters and account managers look at the same numbers, and team notes stay with the candidate.",
     html: () => `
       <div class="pz-center is-wide">
         ${pzHead("Client Pipeline · Why it helps", `No more copying.<br/><span class="pz-muted">More time with candidates and clients.</span>`)}
         <div class="pz-ba">
           <div class="pz-ba-col is-before pz-in" style="--i:3">
             <p class="pz-ba-tag">Before · every week, every client</p>
-            ${["Open Workable", "Copy each candidate into a spreadsheet", "Fix the formatting", "Email the update"].map((t, k) => `<div class="pz-ba-item" style="--k:${k}"><span>${k + 1}</span><em>${t}</em></div>`).join("")}
+            ${["Open Workable", "Copy each candidate into a spreadsheet", "Fix the formatting", "Put the status update together"].map((t, k) => `<div class="pz-ba-item" style="--k:${k}"><span>${k + 1}</span><em>${t}</em></div>`).join("")}
           </div>
           <div class="pz-ba-mid pz-in" style="--i:4">${pzI("arrowR", 22)}</div>
           <div class="pz-ba-col is-after pz-in" style="--i:5">
             <p class="pz-ba-tag">Now</p>
-            ${["Open the client", "It's already up to date", "Download and send"].map((t, k) => `<div class="pz-ba-item" style="--k:${k}"><span>${pzI("check", 14)}</span>${t}</div>`).join("")}
+            ${["Open the client", "It's already up to date", "Ready to present the status"].map((t, k) => `<div class="pz-ba-item" style="--k:${k}"><span>${pzI("check", 14)}</span>${t}</div>`).join("")}
           </div>
         </div>
-        <div class="pz-benefits">${[["users", "One version of the truth", "Recruiters and AMs see the same data."], ["clock", "Faster client updates", "No waiting for the weekly spreadsheet."], ["chat", "Notes stay with the candidate", "Team notes, shared, not in inboxes."]].map(([i, t, d], k) => `<div class="pz-benefit pz-in" style="--i:${k + 7}"><span class="pz-ico">${pzI(i)}</span><span><strong>${t}</strong><small>${d}</small></span></div>`).join("")}</div>
+        <div class="pz-benefits">${[["users", "One version of the truth", "Recruiters and AMs see the same data."], ["clock", "Always ready for the client", "A confident status update, any time they ask."], ["chat", "Notes stay with the candidate", "Team notes, shared, not in inboxes."]].map(([i, t, d], k) => `<div class="pz-benefit pz-in" style="--i:${k + 7}"><span class="pz-ico">${pzI(i)}</span><span><strong>${t}</strong><small>${d}</small></span></div>`).join("")}</div>
       </div>` },
 
   /* ---------- Insights: how it works ---------- */
@@ -6926,7 +6926,7 @@ const PZ_SLIDES = [
   /* ---------- Insights: why it helps ---------- */
   { id: "in-why", title: "Insights · Why it helps",
     live: { label: "Open Insights", go: () => setTool("insights") },
-    notes: "Why it matters: we can see where candidates drop off and fix it, recognize what's working by recruiter and by client, and get the Monday Open Jobs report in one click, in Workable's official format. Question for you: which three numbers would you like to see every Monday?",
+    notes: "Why it matters: we can see where candidates drop off and fix it, recognize what's working by recruiter and by client, and get the Monday Open Jobs report in one click, in Workable's official format. And it's fully customizable: with one click you show only what you need, and if something isn't there, I can add it. Question for you: what data would you need every Monday?",
     html: () => `
       <div class="pz-center is-wide">
         ${pzHead("Insights · Why it helps", `Know where we stand,<br/><span class="pz-accent">every Monday.</span>`)}
@@ -6934,7 +6934,9 @@ const PZ_SLIDES = [
           ${[["funnel", "Spot where candidates drop off", "See the stage where the funnel narrows, and act on it early."], ["trend", "Recognize what's working", "Results by recruiter and by client, for any period."], ["dl", "Monday report in one click", "The Open Jobs report, in Workable's official format."]]
             .map(([i, t, d], k) => `<div class="pz-tile pz-in" style="--i:${k + 3}" data-glow><span class="pz-ico">${pzI(i, 22)}</span><strong>${t}</strong><small>${d}</small></div>`).join("")}
         </div>
-        <p class="pz-ask pz-in" style="--i:7"><span>Question for you</span>Which three numbers would you like to see every Monday?</p>
+        <div class="pz-ask is-wide pz-in" style="--i:7"><span>Question for you</span><strong>What data would you need every Monday?</strong>
+          <div class="pz-custom">${[["Submissions", 1], ["Interviews", 1], ["Hires", 1], ["Offers", 0], ["Time to hire", 0], ["By client", 1]].map(([t, on], k) => `<i class="${on ? "is-on" : ""}" style="--k:${k}">${on ? pzI("check", 12) : ""}${t}</i>`).join("")}<i class="is-add">+ Add what you need</i></div>
+          <small>Fully customizable: show only what you need with one click. If something isn't there, I can add it.</small></div>
       </div>` },
 
   { id: "running", title: "Also in the dashboard",
@@ -6948,17 +6950,38 @@ const PZ_SLIDES = [
         </div>
       </div>` },
 
-  { id: "safe", title: "Safe and free",
-    notes: "Read-only access to Workable: the dashboard can look, but it can't change anything there. Roles decide who sees what. Candidate data is cleared from the computer when someone signs out. And it costs nothing in tools.",
+  { id: "safe", title: "Safe by design",
+    notes: "Security first. The connection to Workable is read-only: the dashboard can look, but it can't change anything there. Roles decide who sees what. Candidate data is cleared from the computer when someone signs out. Every change is recorded. And it's built to be handed over: guides, training and clear settings, so in the future someone else can run it easily.",
     html: () => `
       <div class="pz-split is-even">
-        <div class="pz-zero pz-in" style="--i:1"><strong>$0</strong><small>in tools. Built on free plans.</small></div>
+        <div class="pz-shield pz-in" style="--i:1" aria-hidden="true">
+          <span class="pz-ring"></span><span class="pz-ring b"></span><span class="pz-ring c"></span>
+          <svg viewBox="0 0 120 140"><defs><linearGradient id="pzsg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9FF0D6"/><stop offset="1" stop-color="#5B9BFF"/></linearGradient></defs>
+            <path class="pz-sh-body" d="M60 8l44 16v34c0 32-19 58-44 66C35 116 16 90 16 58V24L60 8z"/>
+            <path class="pz-sh-check" d="M40 66l14 14 28-30"/></svg>
+        </div>
         <div>
-          ${pzHead("Trust", "Safe by design.")}
+          ${pzHead("Security", `Safe by design.<br/><span class="pz-muted">Easy to hand over.</span>`)}
           <ul class="pz-pains is-good">
-            ${[["eye", "Read-only connection to Workable", "It can look, never change."], ["lock", "Role-based access", "Team member, admin and super admin."], ["shield", "Private by default", "Candidate data is cleared from the computer on sign-out."], ["hist", "Everything is recorded", "Every status change, message and checklist tick."]]
+            ${[["eye", "Read-only connection to Workable", "It can look, never change."], ["lock", "Role-based access", "Team member, admin and super admin."], ["shield", "Private by default", "Candidate data is cleared from the computer on sign-out."], ["hist", "Everything is recorded", "Every status change, message and checklist tick."], ["cap", "Built to be handed over", "Guides, training and clear settings, so anyone can run it later."]]
               .map(([i, t, d], k) => `<li class="pz-in" style="--i:${k + 3}"><span class="pz-ico">${pzI(i)}</span><span><strong>${t}</strong><small>${d}</small></span></li>`).join("")}
           </ul>
+        </div>
+      </div>` },
+
+  { id: "yours", title: "This is yours",
+    notes: "One more important point: this is ours. It's not a tool we pay to use, or something we rent in someone else's backyard, like Wix or any subscription we have to keep paying for. It cost zero dollars to build and costs zero to maintain. Maybe a hamburger for Juan from time to time. And because it's ours, we shape it around what HRA needs, instead of adjusting HRA to fit the tool.",
+    html: () => `
+      <div class="pz-split is-even">
+        <div>
+          ${pzHead("Ownership", `This is yours.<br/><span class="pz-accent">Not rented.</span>`)}
+          <p class="pz-lead pz-in" style="--i:5">Not a tool we pay to use, and not living in someone else's backyard. We shape it around what HRA needs, instead of adjusting HRA to fit a tool.</p>
+          <div class="pz-cost pz-in" style="--i:6" data-glow><strong>$0</strong><span><b>to build. $0 to maintain.</b><small>Maybe a hamburger for Juan from time to time. 🍔</small></span></div>
+        </div>
+        <div class="pz-vs pz-in" style="--i:3">
+          <div class="pz-vs-head"><span>Rented tools<small>Wix, subscriptions…</small></span><span>HRA Dashboard<small>Ours</small></span></div>
+          ${[["Monthly fees, forever", "$0 to build and maintain"], ["HRA adapts to the tool", "The tool adapts to HRA"], ["Features you can't change", "Changed when our needs change"], ["Lives on someone else's platform", "Our accounts, our data"]]
+            .map(([a, b], k) => `<div class="pz-vs-row" style="--k:${k}"><span class="is-no">${pzI("x", 14)}${a}</span><span class="is-yes">${pzI("check", 14)}${b}</span></div>`).join("")}
         </div>
       </div>` },
 
