@@ -344,6 +344,7 @@ window.HRA_CONFIG = {
   // (see zoom-helper/SETUP.md), e.g. "https://hra-meetings.yourname.workers.dev".
   // Who can use it is set in Super admin → Tools → Meeting assistant (Only me by default).
   meetingAssistant: {
+    enabled: false,   // false = hidden from everyone, including super admins (paused). true = shown per Super admin → Tools.
     helperUrl: ""
   },
 

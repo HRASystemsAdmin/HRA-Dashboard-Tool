@@ -578,7 +578,7 @@ function handleUser(u) {
   if (sp) { sp.href = CFG.links?.sharepoint || "#"; sp.hidden = !CFG.links?.sharepoint; }
   let savedTool = "requests";
   try { savedTool = localStorage.getItem(TOOL_KEY) || "requests"; } catch {}
-  if (mtHandleReturn()) savedTool = "meetings";   // just came back from connecting Zoom
+  if (CFG.meetingAssistant?.enabled && mtHandleReturn()) savedTool = "meetings";   // just came back from connecting Zoom
   setTool(savedTool, true);
   hideBoot();
 
@@ -2380,6 +2380,7 @@ const SET = { tools: {}, unsub: null };
 const toolMode = (id) => { const t = TOOLS.find((x) => x.id === id); const m = SET.tools[id]; return t && t.modes.includes(m) ? m : (t?.base || "all"); };
 function toolAccess(id) {
   const t = TOOLS.find((x) => x.id === id); if (!t) return "on";
+  if (id === "meetings" && !CFG.meetingAssistant?.enabled) return "hidden";   // switched off in config.js: hidden from everyone, even super admins
   if ((id === "insights" || id === "org") && !state.isAdmin) return "hidden";
   const m = toolMode(id);
   if (state.isSuper) return "on";
@@ -2463,7 +2464,7 @@ function renderSuper() {
 
       <section class="su-card">
         <div class="su-card-head"><h2>Tools</h2><p>Choose who can see each tool. Changes apply right away for everyone who's signed in.</p></div>
-        <div class="su-tools">${TOOLS.map((t) => { const m = toolMode(t.id); return `
+        <div class="su-tools">${TOOLS.filter((t) => t.id !== "meetings" || CFG.meetingAssistant?.enabled).map((t) => { const m = toolMode(t.id); return `
           <div class="su-tool">
             <span class="su-tool-ico">${svgI(SUPER_ICONS[t.id] || "", 19)}</span>
             <span class="su-tool-text"><strong>${esc(t.label)}</strong><small>${esc(MODE_EFFECT[m])}</small></span>
@@ -7422,6 +7423,7 @@ function renderMeetings() {
           <li>${svgI(MT_I.lock, 17)}<span><strong>Nothing is saved.</strong> Meetings stay in Zoom and are read only when you ask.</span></li>
           <li>${svgI(MT_I.trash, 17)}<span><strong>Disconnect any time</strong> with one click.</span></li>
         </ul>
+        <p class="mt-notice">By connecting, you allow the HRA dashboard to read your own Zoom meetings, summaries and transcripts, and to create meetings for you. When you ask a question, the related meeting text is sent to Cloudflare's AI only to write your answer; it isn't stored and isn't used to train AI. For internal HRA business use only.</p>
         <button type="button" class="btn btn-primary mt-connect-btn" data-mt="connect">${svgI(MT_I.zoom, 18)}Connect Zoom</button></div>
     </section>`;
   } else if (s) {
