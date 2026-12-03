@@ -1745,7 +1745,6 @@ function renderDrawer() {
   const t = state.tickets.find((x) => x.id === state.openId);
   if (!t) { closeOverlay($("#drawer")); return; }
   const type = CFG.requestTypes[t.type];
-  const keepNote = $("#admin-note")?.value || "";
 
   const rows = (type?.fields || []).filter(isDataField).map((f) => {
     const v = displayValue(f, t.fields?.[f.name]);
@@ -1770,9 +1769,6 @@ function renderDrawer() {
     }[t.status];
     admin = `
       <div class="admin-box">
-        <label class="field"><span class="field-label">Note to ${esc(t.createdBy?.name?.split(" ")[0] || "requester")}<span class="opt">optional, sent with the update</span></span>
-          <textarea id="admin-note" rows="2" placeholder="e.g. Added to both queues, calls start routing tomorrow"></textarea>
-        </label>
         <div class="admin-actions">${actions}</div>
       </div>`;
   }
@@ -1798,22 +1794,17 @@ function renderDrawer() {
     <h3 class="drawer-h">Activity</h3>
     <ul class="timeline">${history}</ul>
     ${admin}`;
-  const note = $("#admin-note");
-  if (note) note.value = keepNote;
 }
 
 async function setStatus(status, btn) {
   const t = state.tickets.find((x) => x.id === state.openId);
   if (!t) return;
-  const note = ($("#admin-note")?.value || "").trim();
   btn.classList.add("is-loading");
   const patch = { status };
   if (status === "in_progress" || status === "completed") patch.assignee = t.assignee && t.status !== "open" ? t.assignee : { name: state.user.name, email: state.user.email };
   if (status === "open") patch.assignee = null;
   try {
     const entry = { status, at: new Date().toISOString(), by: state.user.name };
-    if (note) entry.note = note;
-    $("#admin-note") && ($("#admin-note").value = "");
     await state.store.update(t.id, patch, entry);
     toast(status === "completed" ? `${ref(t.id)} completed` : status === "in_progress" ? `${ref(t.id)} is in progress` : `${ref(t.id)} moved back to submitted`, STATUS[status].color);
     flashIds.add(t.id);
@@ -1917,6 +1908,7 @@ function bind() {
     if (t.closest("[data-rail-toggle]")) { toggleRail(); return; }
     const inSync = t.closest("[data-in-sync]"); if (inSync) { if (!IN.loading) loadInsightsData(inSync); return; }
     if (t.closest("[data-pl-top]")) { t.closest(".pl-scroll-box")?.querySelector("[data-pl-scroll]")?.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" }); return; }
+    if (t.closest("[data-pz-open]")) { pzOpen(0); return; }
     const suM = t.closest("[data-su-mode]"); if (suM) { const [id, mode] = suM.dataset.suMode.split(":"); if (toolMode(id) !== mode) setToolMode(id, mode, suM); return; }
     const suE = t.closest("[data-su-erase]"); if (suE) { eraseArchived(suE); return; }
     if (t.closest("[data-range-clear]")) { PL.range = { preset: "all", from: "", to: "" }; saveRange(); PL.animate = true; renderPipeline(); return; }
@@ -2456,6 +2448,12 @@ function renderSuper() {
   root.innerHTML = `
     <div class="su">
       <header class="su-head"><h1 class="hero-title">Super admin</h1><p class="hero-sub">Only you can see this page.</p></header>
+
+      <section class="su-present">
+        <span class="su-pr-ico">${svgI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/><path d="M10 8.5v4l3.5-2-3.5-2z"/>', 22)}</span>
+        <span><strong>Presentation mode</strong><small>A guided, full-screen walkthrough of the dashboard for leadership, with jumps into the live screens. Only super admins can open it.</small></span>
+        <button type="button" class="su-pr-btn" data-pz-open>${svgI('<path d="M8 5.5v13l10.5-6.5L8 5.5z"/>', 16)}Start presentation</button>
+      </section>
 
       <section class="su-card">
         <div class="su-card-head"><h2>Tools</h2><p>Choose who can see each tool. Changes apply right away for everyone who's signed in.</p></div>
@@ -6663,3 +6661,392 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("pointerover", (e) => { const li = e.target instanceof Element && e.target.closest("[data-wm-focus]"); $$(".wm-g path.is-focus").forEach((p) => p.classList.remove("is-focus")); if (li) $$(`.wm-g path[data-a2="${li.dataset.wmFocus}"]`).forEach((p) => p.classList.add("is-focus")); });
 addEventListener("resize", () => wmPill(true));
+
+/* ==========================================================================
+   Presentation mode (super admins only). A full-screen walkthrough of the
+   dashboard for leadership, with "See it live" jumps into the real screens.
+   Keys: ← → / Space move, N presenter notes, F full screen, Esc exit.
+   ========================================================================== */
+const PZ = { i: 0, el: null, live: false, notes: false, est: { req: 15, mails: 3, min: 4 }, score: { impact: 4, urgency: 3, effort: 2, confidence: 4 } };
+const PZI = {
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  form: '<rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 8.5h6M9 12h6M9 15.5h3.5"/>',
+  hist: '<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5v4h4"/><path d="M12 8v4.2l2.8 1.8"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  chat: '<path d="M20 12.5a7.5 7.5 0 0 1-11 6.6L4 20l1.1-4.3A7.5 7.5 0 1 1 20 12.5z"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/>',
+  link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
+  edit: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/>',
+  dl: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/>',
+  check: '<path d="M4 12.5l5 5L20 6.5"/>',
+  wifi: '<path d="M3.5 18a8.5 8.5 0 1 1 17 0"/><path d="M12 18l4-6"/><circle cx="12" cy="18" r="1.3"/>',
+  cap: '<path d="M3 9l9-5 9 5-9 5-9-5z"/><path d="M7 11.5V16c0 1.5 2.2 3 5 3s5-1.5 5-3v-4.5"/>',
+  org: '<rect x="9" y="3" width="6" height="5" rx="1.2"/><rect x="3" y="16" width="6" height="5" rx="1.2"/><rect x="15" y="16" width="6" height="5" rx="1.2"/><path d="M12 8v4M6 16v-2h12v2"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  users: '<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
+  wipe: '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5L8 5.5z"/>',
+  arrowR: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  arrowL: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  note: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>'
+};
+const pzI = (k, w = 20) => svgI(PZI[k] || "", w);
+
+function pzStats() {
+  const T = (state.tickets || []).filter((t) => !t.demoHidden);
+  const done = T.filter((t) => t.status === "completed");
+  const hrs = done.map((t) => {
+    const h = t.history || [], a = h.find((x) => x.status === "open"), b = [...h].reverse().find((x) => x.status === "completed");
+    return a && b ? (new Date(b.at) - new Date(a.at)) / 36e5 : null;
+  }).filter((x) => x != null && x >= 0).sort((a, b) => a - b);
+  const med = hrs.length ? hrs[Math.floor(hrs.length / 2)] : null;
+  const msgs = T.reduce((n, t) => n + (t.comments?.length || 0), 0);
+  return { total: T.length, done: done.length, med: med == null ? "—" : med < 1 ? `${Math.max(1, Math.round(med * 60))} min` : med < 48 ? `${med < 10 ? med.toFixed(1) : Math.round(med)} h` : `${Math.round(med / 24)} days`, msgs };
+}
+
+const PZ_SLIDES = [
+  { id: "cover", notes: "Thanks for the guide. I took it as coaching and I agree with the framework. Your guide says my current work counts too, so before we build the register I want to show you what already exists, and where it fits.",
+    html: () => `
+      <div class="pz-cover">
+        <img class="pz-logo pz-in" style="--i:0" src="assets/logo.png" alt="Hunter Recruitment Advisors" />
+        <p class="pz-eyebrow pz-in" style="--i:1">HRA Dashboard</p>
+        <h1 class="pz-h1 pz-in" style="--i:2">One place to <em>ask</em>, <em>track</em><br/>and <em>see</em> the work.</h1>
+        <p class="pz-lead pz-in" style="--i:3">Requests, client pipeline and Monday numbers, in one simple tool built to support the needs-assessment framework.</p>
+        <div class="pz-cover-meta pz-in" style="--i:4"><span>Presented by ${esc(state.user?.name || "Juan Rochin")}</span><span class="pz-dot"></span><span>${new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" })}</span></div>
+        <button type="button" class="pz-start pz-in" style="--i:5" data-pz-next>Begin ${pzI("arrowR", 18)}</button>
+      </div>` },
+
+  { id: "problem", title: "The problem", notes: "Today almost every request reaches us by email. Nobody can see where it stands, we go back and forth to get the details, and when it's done the history stays in someone's inbox.",
+    html: () => `
+      <div class="pz-split">
+        <div>
+          <p class="pz-eyebrow pz-in" style="--i:0">Today</p>
+          <h2 class="pz-h2 pz-in" style="--i:1">Work runs on email.<br/><span class="pz-muted">And email wasn't built for it.</span></h2>
+          <ul class="pz-pains">
+            ${[["clock", "No status", "People chase updates: “any news on this?”"], ["mail", "Missing details", "Back-and-forth just to get the basics."], ["hist", "No history", "Answers are lost in personal inboxes."], ["chart", "Nothing measured", "No way to see volume, speed or trends."]]
+              .map(([i, t, d], k) => `<li class="pz-in" style="--i:${k + 2}"><span class="pz-ico is-warn">${pzI(i)}</span><span><strong>${t}</strong><small>${d}</small></span></li>`).join("")}
+          </ul>
+        </div>
+        <div class="pz-inbox pz-in" style="--i:2" aria-hidden="true">
+          ${[["Re: Re: Fwd: phone queue", "Any update on this?", "9:14"], ["Re: new hire laptop", "Following up again…", "Yesterday"], ["QuickBooks access?", "Who handles this one?", "Mon"], ["Fwd: Fwd: Indeed credits", "Did you see my email below?", "Mon"], ["Re: offboarding", "Was everything removed?", "Fri"], ["Re: Re: printer", "Still not working", "Fri"]]
+            .map(([s, p, t], k) => `<div class="pz-mail" style="--k:${k}"><span class="pz-mail-dot"></span><span class="pz-mail-text"><strong>${s}</strong><small>${p}</small></span><time>${t}</time></div>`).join("")}
+          <div class="pz-inbox-badge"><strong>?</strong><span>Where is my request?</span></div>
+        </div>
+      </div>` },
+
+  { id: "requests", title: "Request Center", live: { label: "See the Request Center", go: () => { setTool("requests"); setTimeout(() => $("#tabs [data-board-tab]")?.click(), 60); } },
+    notes: "This solves 'requests by email with no history'. A guided form asks the right questions the first time, everyone sees the status, the conversation stays on the request, and every step is recorded. It can become the front door for the needs register.",
+    html: () => { const s = pzStats(); return `
+      <div class="pz-split">
+        <div>
+          <p class="pz-eyebrow pz-in" style="--i:0">The front door</p>
+          <h2 class="pz-h2 pz-in" style="--i:1">Every request in one place, <span class="pz-accent">with a status.</span></h2>
+          <div class="pz-feats">
+            ${[["form", "Guided forms", "The right questions, the first time."], ["bell", "Live status", "Notified when it moves. No chasing."], ["chat", "Conversation", "Questions stay on the request."], ["hist", "Full history", "Who did what, and when."]]
+              .map(([i, t, d], k) => `<div class="pz-feat pz-in" style="--i:${k + 2}"><span class="pz-ico">${pzI(i)}</span><strong>${t}</strong><small>${d}</small></div>`).join("")}
+          </div>
+          <div class="pz-stats pz-in" style="--i:6">
+            <div><strong data-pz-count="${s.total}">${s.total}</strong><small>requests logged</small></div>
+            <div><strong data-pz-count="${s.done}">${s.done}</strong><small>completed</small></div>
+            <div><strong>${s.med}</strong><small>typical time to done</small></div>
+          </div>
+        </div>
+        <div class="pz-ticket pz-in" style="--i:2" aria-hidden="true">
+          <div class="pz-tk-head"><span class="pz-tk-type">Phone queues · Add members</span><span class="pz-tk-ref">HRA-4F2A1C</span></div>
+          <div class="pz-track"><span class="pz-track-fill"></span>
+            ${["Submitted", "In progress", "Completed"].map((x, k) => `<span class="pz-step" style="--k:${k}"><i></i>${x}</span>`).join("")}
+          </div>
+          <dl class="pz-tk-rows"><div><dt>Queue</dt><dd>Client support line</dd></div><div><dt>Who should be added</dt><dd>New recruiter</dd></div><div><dt>Permissions</dt><dd>Voicemail · Call recording</dd></div></dl>
+          <div class="pz-bubbles"><span class="pz-bub is-them">Can you add SMS too?</span><span class="pz-bub is-me">Done. Added to both.</span></div>
+          <ul class="pz-tl">${[["Completed", "3:24 PM"], ["In progress", "3:22 PM"], ["Submitted", "3:12 PM"]].map(([a, b], k) => `<li style="--k:${k}"><i></i><strong>${a}</strong><time>${b}</time></li>`).join("")}</ul>
+        </div>
+      </div>`; } },
+
+  { id: "time", title: "Time saved",
+    notes: "These are adjustable estimates, not measurements. Let's put in numbers you think are fair. Once it's in use, the dashboard measures the real volume and speed for us.",
+    html: () => `
+      <div class="pz-split is-even">
+        <div>
+          <p class="pz-eyebrow pz-in" style="--i:0">What it saves</p>
+          <h2 class="pz-h2 pz-in" style="--i:1">Less chasing.<br/><span class="pz-muted">More doing.</span></h2>
+          <ul class="pz-swaps">
+            ${[["“Where's my request?”", "Status on screen, with alerts"], ["“Can you also send me…?”", "The form asks for it up front"], ["“Who did this, and when?”", "Every step is recorded"], ["“How many did we get?”", "Counted automatically"]]
+              .map(([a, b], k) => `<li class="pz-in" style="--i:${k + 2}"><span class="pz-old">${a}</span><span class="pz-arrow">${pzI("arrowR", 16)}</span><span class="pz-new">${b}</span></li>`).join("")}
+          </ul>
+        </div>
+        <div class="pz-calc pz-in" style="--i:2">
+          <p class="pz-calc-title">Estimate together ${pzI("spark", 16)}</p>
+          ${[["req", "Requests per week", 1, 60], ["mails", "Follow-up emails avoided per request", 0, 10], ["min", "Minutes per email (write, read, find)", 1, 15]]
+            .map(([k, l, a, b]) => `<label class="pz-range"><span>${l}<output data-pz-out="${k}">${PZ.est[k]}</output></span><input type="range" min="${a}" max="${b}" value="${PZ.est[k]}" data-pz-est="${k}" /></label>`).join("")}
+          <div class="pz-result"><strong data-pz-hours>0</strong><span>hours back every month</span></div>
+          <p class="pz-fine" data-pz-fine></p>
+        </div>
+      </div>` },
+
+  { id: "pipeline", title: "Client Pipeline", live: { label: "See the Client Pipeline", go: () => setTool("pipeline") },
+    notes: "Live from Workable, no re-typing. This is the fix for recruiters and account managers doing the same work twice. Each account manager sees their clients, adds what Workable doesn't have, and downloads it in one click.",
+    html: () => `
+      <div class="pz-split">
+        <div>
+          <p class="pz-eyebrow pz-in" style="--i:0">Account managers</p>
+          <h2 class="pz-h2 pz-in" style="--i:1">Connected to Workable.<br/><span class="pz-accent">No retyping.</span></h2>
+          <div class="pz-feats">
+            ${[["link", "Always current", "Candidates update through the day."], ["users", "Their clients", "Each AM sees their own list first."], ["edit", "What Workable lacks", "Start date, hiring manager, req #."], ["dl", "One-click download", "Ready to send to the client."]]
+              .map(([i, t, d], k) => `<div class="pz-feat pz-in" style="--i:${k + 2}"><span class="pz-ico">${pzI(i)}</span><strong>${t}</strong><small>${d}</small></div>`).join("")}
+          </div>
+        </div>
+        <div class="pz-table pz-in" style="--i:2" aria-hidden="true">
+          <div class="pz-tb-head"><span>Candidate</span><span>Role</span><span>Stage</span><span>Start date</span></div>
+          ${[["Candidate A", "Service Technician", "Interview", "is-int", ""], ["Candidate B", "Sewer Technician", "Offer", "is-off", ""], ["Candidate C", "Dispatcher", "Hired", "is-hire", "Jan 5"], ["Candidate D", "Plumbing Installer", "Submitted", "is-sub", ""], ["Candidate E", "HVAC Installer", "Interview", "is-int", ""]]
+            .map(([n, r, s, c, d], k) => `<div class="pz-tb-row" style="--k:${k}"><span class="pz-tb-name"><i>${n.slice(-1)}</i>${n}</span><span>${r}</span><span><b class="pz-chip ${c}">${s}</b></span><span class="pz-tb-sd">${d || `<em>+ Add</em>`}</span></div>`).join("")}
+          <div class="pz-tb-foot"><span class="pz-live-dot"></span>Updated a few minutes ago</div>
+        </div>
+      </div>` },
+
+  { id: "monday", title: "Monday numbers", live: { label: "See Insights", go: () => setTool("insights") },
+    notes: "The Monday report, in one click, in the same format as the official Workable export. Insights answers 'what number would you like every Monday'. Which three numbers would you like?",
+    html: () => `
+      <div class="pz-split">
+        <div>
+          <p class="pz-eyebrow pz-in" style="--i:0">Visibility</p>
+          <h2 class="pz-h2 pz-in" style="--i:1">The Monday report,<br/><span class="pz-accent">in one click.</span></h2>
+          <div class="pz-feats is-2">
+            ${[["dl", "Open Jobs report", "Workable's official format, plus a color-coded tab of open jobs."], ["chart", "Insights", "Submissions, interviews and hires, by person and by client."]]
+              .map(([i, t, d], k) => `<div class="pz-feat pz-in" style="--i:${k + 2}"><span class="pz-ico">${pzI(i)}</span><strong>${t}</strong><small>${d}</small></div>`).join("")}
+          </div>
+          <p class="pz-ask pz-in" style="--i:5"><span>Question for you</span>Which three numbers would you like every Monday?</p>
+        </div>
+        <div class="pz-chart pz-in" style="--i:2" aria-hidden="true">
+          <div class="pz-ch-tiles">${[["Submitted", "48"], ["Interviews", "21"], ["Hires", "7"]].map(([a, b], k) => `<div style="--k:${k}"><small>${a}</small><strong>${b}</strong></div>`).join("")}</div>
+          <div class="pz-bars">${[38, 52, 44, 66, 58, 74, 62, 86].map((h, k) => `<span style="--h:${h}%;--k:${k}"></span>`).join("")}</div>
+          <div class="pz-ch-axis"><span>8 weeks ago</span><span>This week</span></div>
+          <p class="pz-fine">Illustration. The real view uses live Workable data.</p>
+        </div>
+      </div>` },
+
+  { id: "running", title: "Keeping things running",
+    notes: "Built to be taught, and to keep things running. New hires and offboarding have a checklist where every tick is logged. Candidates' internet and computer get checked before hiring, which nobody was doing. Training makes the process teachable.",
+    html: () => `
+      <div class="pz-center">
+        <p class="pz-eyebrow pz-in" style="--i:0">Operations</p>
+        <h2 class="pz-h2 pz-in" style="--i:1">Keeping things running,<br/><span class="pz-muted">and easy to hand over.</span></h2>
+        <div class="pz-grid4">
+          ${[["users", "New hires & offboarding", "Access removed from 16 systems, with every tick logged."], ["wifi", "Candidate tech checks", "Internet and computer tested before hiring, with proof."], ["cap", "Training", "Step-by-step courses with progress. Built to be taught."], ["org", "Org chart & contacts", "Who reports to whom, and who to call for what."]]
+            .map(([i, t, d], k) => `<div class="pz-tile pz-in" style="--i:${k + 2}"><span class="pz-ico">${pzI(i, 22)}</span><strong>${t}</strong><small>${d}</small></div>`).join("")}
+        </div>
+      </div>` },
+
+  { id: "fit", title: "Your framework",
+    notes: "Next, I'd like the needs register to live in the same place: your fields, your scoring formula, one ranked list we both see. Requests from leaders would come through the Request Center, so nothing gets lost in email.",
+    html: () => `
+      <div class="pz-center is-wide">
+        <p class="pz-eyebrow pz-in" style="--i:0">How it fits</p>
+        <h2 class="pz-h2 pz-in" style="--i:1">Built around <span class="pz-accent">your framework.</span></h2>
+        <div class="pz-fit">
+          ${[["Be systematic", "Same questions, same format, every time", "Guided forms on every request", "ready"],
+             ["One needs register", "Every need is one row", "Request Center becomes the intake", "next"],
+             ["Light prioritization", "Impact × Urgency ÷ Effort × Confidence", "Score calculated automatically", "next"],
+             ["A wider lens", "Systems, upkeep, automation, reporting", "All four pillars already covered", "ready"],
+             ["Build it to be taught", "Today's work becomes the playbook", "Training, roles and guides", "ready"]]
+            .map(([a, b, c, s], k) => `<div class="pz-fit-row pz-in" style="--i:${k + 2}"><span class="pz-fit-n">${k + 1}</span><span class="pz-fit-a"><strong>${a}</strong><small>${b}</small></span><span class="pz-fit-c">${c}</span><span class="pz-badge is-${s}">${s === "ready" ? "In place" : "Next step"}</span></div>`).join("")}
+        </div>
+      </div>` },
+
+  { id: "safe", title: "Safe and free",
+    notes: "Read-only access to Workable: the dashboard can't change anything there. Admin controls decide who sees what. And it costs nothing in tools.",
+    html: () => `
+      <div class="pz-split is-even">
+        <div class="pz-zero pz-in" style="--i:1"><strong>$0</strong><small>in tools. Built on free plans.</small></div>
+        <div>
+          <p class="pz-eyebrow pz-in" style="--i:0">Trust</p>
+          <h2 class="pz-h2 pz-in" style="--i:1">Safe by design.</h2>
+          <ul class="pz-pains is-good">
+            ${[["eye", "Read-only connection to Workable", "It can look, never change."], ["lock", "Role-based access", "Team member, admin and super admin."], ["wipe", "Private by default", "Candidate data is cleared from the computer on sign-out."], ["hist", "Everything is recorded", "Every status change, note and checklist tick."]]
+              .map(([i, t, d], k) => `<li class="pz-in" style="--i:${k + 2}"><span class="pz-ico">${pzI(i)}</span><span><strong>${t}</strong><small>${d}</small></span></li>`).join("")}
+          </ul>
+        </div>
+      </div>` },
+
+  { id: "next", title: "Next steps",
+    notes: "Let's put the dashboard on the register as an entry and score it. My proposal: Impact 4, Urgency 3, Effort 2, Confidence 4. Please adjust them. Then three decisions.",
+    html: () => `
+      <div class="pz-split is-even">
+        <div>
+          <p class="pz-eyebrow pz-in" style="--i:0">Score it together</p>
+          <h2 class="pz-h2 pz-in" style="--i:1">On the register,<br/><span class="pz-muted">ranked like the rest.</span></h2>
+          <div class="pz-score pz-in" style="--i:2">
+            ${[["impact", "Impact"], ["urgency", "Urgency"], ["effort", "Effort"], ["confidence", "Confidence"]].map(([k, l], n) => `${n === 1 ? `<i>×</i>` : n === 2 ? `<i>÷</i>` : n === 3 ? `<i>×</i>` : ""}<div class="pz-sc"><small>${l}</small><div class="pz-sc-ctl"><button type="button" data-pz-sc="${k}:-1" aria-label="Lower ${l}">−</button><strong data-pz-scv="${k}">${PZ.score[k]}</strong><button type="button" data-pz-sc="${k}:1" aria-label="Raise ${l}">+</button></div></div>`).join("")}
+            <div class="pz-sc-res"><i>÷ 5 =</i><div class="pz-sc is-total"><small>Score</small><strong data-pz-total>0</strong></div><small class="pz-sc-hint">My proposal: 4 · 3 · 2 · 4.<br/>Adjust it together.</small></div>
+          </div>
+        </div>
+        <div class="pz-decide">
+          <p class="pz-calc-title pz-in" style="--i:2">Three decisions today</p>
+          ${["Where the needs register lives: in the dashboard, or a spreadsheet first", "When to open the Client Pipeline to all account managers", "Whether leaders' requests go through the Request Center from January"]
+            .map((d, k) => `<div class="pz-dec pz-in" style="--i:${k + 3}"><span>${k + 1}</span>${d}</div>`).join("")}
+          <p class="pz-thanks pz-in" style="--i:6">Thank you.</p>
+        </div>
+      </div>` }
+];
+
+function pzMount() {
+  if (PZ.el) return PZ.el;
+  const el = document.createElement("div");
+  el.className = "pz"; el.id = "pz"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Presentation");
+  el.innerHTML = `
+    <div class="pz-bg" aria-hidden="true"><span class="pz-orb a"></span><span class="pz-orb b"></span><span class="pz-orb c"></span><span class="pz-grid"></span></div>
+    <header class="pz-top">
+      <span class="pz-brand"><span class="pz-brand-mark"></span>HRA Dashboard</span>
+      <span class="pz-section" data-pz-section></span>
+      <span class="pz-top-actions">
+        <button type="button" class="pz-icon" data-pz-notes title="Presenter notes (N)" aria-label="Presenter notes">${pzI("note", 18)}</button>
+        <button type="button" class="pz-icon" data-pz-full title="Full screen (F)" aria-label="Full screen">${pzI("full", 18)}</button>
+        <button type="button" class="pz-icon" data-pz-close title="Exit (Esc)" aria-label="Exit presentation">${pzI("x", 18)}</button>
+      </span>
+    </header>
+    <main class="pz-stage" data-pz-stage></main>
+    <aside class="pz-notes" data-pz-notepanel hidden><small>Presenter notes</small><p data-pz-notetext></p></aside>
+    <footer class="pz-foot">
+      <button type="button" class="pz-nav" data-pz-prev aria-label="Previous">${pzI("arrowL", 18)}</button>
+      <div class="pz-dots" data-pz-dots>${PZ_SLIDES.map((s, k) => `<button type="button" data-pz-go="${k}" aria-label="Slide ${k + 1}${s.title ? ": " + s.title : ""}"></button>`).join("")}</div>
+      <span class="pz-count" data-pz-counter></span>
+      <span class="pz-live-slot" data-pz-live></span>
+      <button type="button" class="pz-nav is-next" data-pz-next aria-label="Next">${pzI("arrowR", 18)}</button>
+    </footer>
+    <div class="pz-progress"><span data-pz-bar></span></div>`;
+  document.body.appendChild(el);
+  const pill = document.createElement("button");
+  pill.type = "button"; pill.className = "pz-return"; pill.id = "pz-return"; pill.hidden = true;
+  pill.innerHTML = `${pzI("play", 16)}<span>Back to presentation</span><small data-pz-retn></small>`;
+  pill.addEventListener("click", () => pzResume());
+  document.body.appendChild(pill);
+
+  el.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.closest("[data-pz-next]")) return pzGo(PZ.i + 1);
+    if (t.closest("[data-pz-prev]")) return pzGo(PZ.i - 1);
+    const g = t.closest("[data-pz-go]"); if (g) return pzGo(Number(g.dataset.pzGo));
+    if (t.closest("[data-pz-close]")) return pzClose();
+    if (t.closest("[data-pz-notes]")) return pzToggleNotes();
+    if (t.closest("[data-pz-full]")) return pzFull();
+    if (t.closest("[data-pz-live-go]")) return pzLive();
+    const sc = t.closest("[data-pz-sc]"); if (sc) { const [k, d] = sc.dataset.pzSc.split(":"); PZ.score[k] = Math.min(5, Math.max(1, PZ.score[k] + Number(d))); pzScore(); }
+  });
+  el.addEventListener("input", (e) => {
+    const k = e.target.dataset?.pzEst; if (!k) return;
+    PZ.est[k] = Number(e.target.value); pzCalc();
+  });
+  el.addEventListener("change", (e) => { if (e.target.dataset?.pzEst) e.target.blur(); });   // arrow keys go back to moving slides
+  el.addEventListener("pointerup", (e) => { if (e.target.dataset?.pzEst) setTimeout(() => e.target.blur(), 0); });
+  let sx = null;
+  el.addEventListener("touchstart", (e) => { sx = e.touches[0].clientX; }, { passive: true });
+  el.addEventListener("touchend", (e) => { if (sx == null || e.target.closest("input")) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 60) pzGo(PZ.i + (dx < 0 ? 1 : -1)); sx = null; });
+  PZ.el = el;
+  return el;
+}
+
+function pzOpen(start = 0) {
+  if (!state.isSuper) return;
+  pzMount();
+  PZ.live = false;
+  $("#pz-return").hidden = true;
+  PZ.el.classList.add("is-open");
+  document.body.classList.add("pz-on");
+  pzGo(start, true);
+  document.addEventListener("keydown", pzKeys, true);
+}
+function pzClose() {
+  if (!PZ.el) return;
+  PZ.el.classList.remove("is-open");
+  document.body.classList.remove("pz-on");
+  $("#pz-return").hidden = true; PZ.live = false;
+  document.removeEventListener("keydown", pzKeys, true);
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+function pzKeys(e) {
+  if (!PZ.el?.classList.contains("is-open")) return;
+  if (e.target.matches?.("input, textarea")) { if (e.key === "Escape") e.target.blur(); return; }
+  const k = e.key;
+  if (["ArrowRight", "ArrowLeft", "PageDown", "PageUp", " ", "Home", "End"].includes(k)) e.stopPropagation();
+  if (k === "ArrowRight" || k === "PageDown" || k === " ") { e.preventDefault(); pzGo(PZ.i + 1); }
+  else if (k === "ArrowLeft" || k === "PageUp") { e.preventDefault(); pzGo(PZ.i - 1); }
+  else if (k === "Home") pzGo(0);
+  else if (k === "End") pzGo(PZ_SLIDES.length - 1);
+  else if (k === "Escape") { e.preventDefault(); e.stopPropagation(); pzClose(); }
+  else if (k === "n" || k === "N") pzToggleNotes();
+  else if (k === "f" || k === "F") pzFull();
+  else if ((k === "l" || k === "L") && PZ_SLIDES[PZ.i].live) pzLive();
+}
+function pzGo(n, first) {
+  n = Math.max(0, Math.min(PZ_SLIDES.length - 1, n));
+  const dir = n >= PZ.i ? 1 : -1;
+  if (n === PZ.i && !first && PZ.el.querySelector(".pz-slide")) return;
+  PZ.i = n;
+  const s = PZ_SLIDES[n], stage = PZ.el.querySelector("[data-pz-stage]");
+  const old = stage.querySelector(".pz-slide:not(.is-out)");
+  if (old) { old.classList.add("is-out"); old.style.setProperty("--dir", dir); setTimeout(() => old.remove(), reduceMotion ? 0 : 420); }
+  const slide = document.createElement("section");
+  slide.className = `pz-slide s-${s.id}`; slide.style.setProperty("--dir", dir);
+  slide.innerHTML = s.html();
+  stage.appendChild(slide);
+  PZ.el.querySelector("[data-pz-section]").textContent = s.title || "";
+  PZ.el.querySelector("[data-pz-counter]").textContent = `${n + 1} / ${PZ_SLIDES.length}`;
+  PZ.el.querySelector("[data-pz-bar]").style.transform = `scaleX(${(n + 1) / PZ_SLIDES.length})`;
+  PZ.el.querySelectorAll("[data-pz-go]").forEach((d, k) => { d.classList.toggle("is-on", k === n); d.classList.toggle("is-past", k < n); });
+  PZ.el.querySelector("[data-pz-prev]").disabled = n === 0;
+  PZ.el.querySelector(".pz-foot [data-pz-next]").disabled = n === PZ_SLIDES.length - 1;
+  PZ.el.querySelector("[data-pz-live]").innerHTML = s.live ? `<button type="button" class="pz-live" data-pz-live-go title="Open the real screen (L)">${pzI("play", 14)}${esc(s.live.label)}</button>` : "";
+  PZ.el.querySelector("[data-pz-notetext]").textContent = s.notes || "";
+  PZ.el.classList.toggle("is-cover", s.id === "cover");
+  if (s.id === "time") pzCalc();
+  if (s.id === "next") pzScore();
+  slide.querySelectorAll("[data-pz-count]").forEach((x) => pzCountUp(x, Number(x.dataset.pzCount)));
+}
+function pzCountUp(el, to) {
+  if (reduceMotion || !to) { el.textContent = to; return; }
+  const t0 = performance.now(), d = 900;
+  const step = (t) => { const p = Math.min(1, (t - t0) / d), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(to * e); if (p < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+function pzCalc() {
+  const { req, mails, min } = PZ.est;
+  const hours = (req * 52 / 12) * mails * min / 60;
+  PZ.el.querySelectorAll("[data-pz-out]").forEach((o) => { o.textContent = PZ.est[o.dataset.pzOut]; });
+  PZ.el.querySelectorAll("[data-pz-est]").forEach((r) => { const p = (r.value - r.min) / (r.max - r.min) * 100; r.style.setProperty("--p", p + "%"); });
+  const h = PZ.el.querySelector("[data-pz-hours]"); if (h) h.textContent = hours < 10 ? hours.toFixed(1) : Math.round(hours);
+  const f = PZ.el.querySelector("[data-pz-fine]"); if (f) f.textContent = `${req} requests a week × ${mails} emails × ${min} min, about ${Math.round(hours * 12)} hours a year. An estimate from the numbers above, not a measurement.`;
+}
+function pzScore() {
+  const s = PZ.score, total = (s.impact * s.urgency / s.effort) * s.confidence / 5;
+  PZ.el.querySelectorAll("[data-pz-scv]").forEach((x) => { x.textContent = s[x.dataset.pzScv]; });
+  const t = PZ.el.querySelector("[data-pz-total]"); if (t) { t.textContent = Number.isInteger(total) ? total : total.toFixed(1); t.classList.remove("is-pop"); void t.offsetWidth; t.classList.add("is-pop"); }
+}
+function pzToggleNotes() {
+  PZ.notes = !PZ.notes;
+  PZ.el.querySelector("[data-pz-notepanel]").hidden = !PZ.notes;
+  PZ.el.querySelector("[data-pz-notes]").classList.toggle("is-on", PZ.notes);
+}
+function pzFull() {
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+function pzLive() {
+  const s = PZ_SLIDES[PZ.i]; if (!s.live) return;
+  PZ.live = true;
+  PZ.el.classList.remove("is-open");
+  document.body.classList.remove("pz-on");
+  try { s.live.go(); } catch (e) { console.error(e); }
+  const pill = $("#pz-return"); pill.querySelector("[data-pz-retn]").textContent = `${PZ.i + 1} / ${PZ_SLIDES.length}`;
+  pill.hidden = false; pill.classList.remove("is-in"); void pill.offsetWidth; pill.classList.add("is-in");
+}
+function pzResume() {
+  PZ.live = false;
+  $("#pz-return").hidden = true;
+  PZ.el.classList.add("is-open");
+  document.body.classList.add("pz-on");
+  const cur = PZ.i; PZ.i = -1; pzGo(cur, true);
+}

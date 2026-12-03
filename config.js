@@ -28,7 +28,8 @@ window.HRA_CONFIG = {
         the rules are what actually protect the data. */
   admins: [
     "jrochin@hunterrecruitment.net",
-    "kcooney@hunterrecruitment.net"
+    "kcooney@hunterrecruitment.net",
+    "aaronwynn@hunterrecruitment.net"
   ],
   // Super admins (must also be in admins): get the Super admin page to turn tools on/off,
   // see everyone's access and erase archived requests. Keep in sync with firestore.rules → superAdminEmails().
