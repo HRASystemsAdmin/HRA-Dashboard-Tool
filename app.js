@@ -207,6 +207,7 @@ function createDemoStore() {
       addEventListener("storage", fn); setListeners.add(fn); setTimeout(() => fn(), 0);
       return () => { removeEventListener("storage", fn); setListeners.delete(fn); };
     },
+    idToken: async () => "demo",
     async saveSettings(data) {
       const cur = JSON.parse(localStorage.getItem("hra_demo_settings") || "{}");
       localStorage.setItem("hra_demo_settings", JSON.stringify({ ...cur, ...data, tools: { ...(cur.tools || {}), ...(data.tools || {}) } }));
@@ -350,6 +351,7 @@ async function createFirebaseStore() {
       location.reload();
     },
     reset: (email) => authMod.sendPasswordResetEmail(auth, email),
+    idToken: () => auth.currentUser.getIdToken(),   // proof of sign-in for the meeting assistant helper
     async create(t) {
       const r = await fsMod.addDoc(col, { ...t, createdAt: fsMod.serverTimestamp(), updatedAt: fsMod.serverTimestamp() });
       return r.id;
@@ -576,6 +578,7 @@ function handleUser(u) {
   if (sp) { sp.href = CFG.links?.sharepoint || "#"; sp.hidden = !CFG.links?.sharepoint; }
   let savedTool = "requests";
   try { savedTool = localStorage.getItem(TOOL_KEY) || "requests"; } catch {}
+  if (mtHandleReturn()) savedTool = "meetings";   // just came back from connecting Zoom
   setTool(savedTool, true);
   hideBoot();
 
@@ -2368,7 +2371,8 @@ const TOOLS = [
   { id: "contacts", label: "Who to contact", desc: "The contact directory", modes: ["all", "admins", "off", "maint"] },
   { id: "techcheck", label: "Tech checks", desc: "Candidate internet & computer results", modes: ["all", "admins", "off", "maint"] },
   { id: "sharepoint", label: "SharePoint link", desc: "Link to the team site", modes: ["all", "admins", "off"] },
-  { id: "helper", label: "HRA Helper", desc: "The chat bubble", modes: ["all", "admins", "off"] }
+  { id: "helper", label: "HRA Helper", desc: "The chat bubble", modes: ["all", "admins", "off"] },
+  { id: "meetings", label: "Meeting assistant", desc: "Ask about your Zoom meetings (free AI)", modes: ["all", "admins", "off"], base: "off" }
 ];
 const MODE_LABEL = { all: "Everyone", admins: "Admins only", off: "Only me", maint: "Maintenance" };
 const MODE_EFFECT = { all: "Visible to everyone", admins: "Hidden from members", off: "Hidden from everyone except you", maint: "Others see a maintenance screen" };
@@ -2422,6 +2426,7 @@ function startSettings() {
 function stopSettings() { SET.unsub?.(); SET.unsub = null; SET.tools = {}; }
 
 const SUPER_ICONS = {
+  meetings: '<rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l5-3v9l-5-3"/>',
   requests: '<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/>',
   pipeline: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M9 9.5V20"/>',
   insights: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
@@ -2653,6 +2658,7 @@ function setTool(id, silent) {
   if (id === "insights") { IN.animate = true; startInsights(); }
   if (id === "training") { renderTraining(); } else { document.body.classList.remove("in-course"); stopTeamWatch(); }
   if (id === "super") renderSuper();
+  if (id === "meetings") mtLoad();
   if (id === "org") startOrg();
   if (id === "contacts") { renderContacts(); if (!silent && matchMedia("(pointer: fine)").matches) setTimeout(() => $("#ct-q")?.focus({ preventScroll: true }), 350); }
   if (id === "requests") requestAnimationFrame(() => $$(".tabs, .seg").forEach(moveIndicator));
@@ -7310,3 +7316,209 @@ function pzResume() {
   document.body.classList.add("pz-on");
   const cur = PZ.i; PZ.i = -1; pzGo(cur, true);
 }
+
+/* ==========================================================================
+   Meeting assistant (Zoom + free AI). Talks to the Cloudflare helper in
+   zoom-helper/worker.js. Nothing about meetings is stored by the dashboard:
+   questions and answers live only on this screen until you leave it.
+   Who can see it: Super admin → Tools → Meeting assistant (Only me by default).
+   ========================================================================== */
+const MT = { status: null, loading: false, error: "", qa: [], busy: false, created: null, log: null, demoConnected: false, demoAsked: 0 };
+const MT_URL = () => (CFG.meetingAssistant?.helperUrl || "").replace(/\/+$/, "");
+const MT_I = {
+  zoom: '<rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l5-3v9l-5-3"/>',
+  send: '<path d="M4 12l16-8-6 16-2.5-6.5L4 12z"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  trash: '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/>',
+  cal: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  next: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'
+};
+const MT_SUGGEST = ["Summarize my last meeting", "What are the next steps from my last meeting?", "Prepare me for my next meeting", "What did we agree with "];
+
+async function mtApi(path, body) {
+  if (state.store.demo) return mtDemo(path, body);
+  const token = await state.store.idToken();
+  const r = await fetch(MT_URL() + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body || {}) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d.message || "Something went wrong. Please try again."); e.code = d.error; e.status = r.status; throw e; }
+  return d;
+}
+async function mtDemo(path, body) {
+  await new Promise((res) => setTimeout(res, path === "/api/ask" ? 1600 : 500));
+  const usage = { asked: MT.demoAsked, cap: 20, team: MT.demoAsked + 4, teamCap: 150, created: 0, createCap: 20 };
+  if (path === "/api/status") return { connected: MT.demoConnected, zoomEmail: state.user.email, mode: toolMode("meetings"), isSuper: state.isSuper, usage };
+  if (path === "/api/connect") { MT.demoConnected = true; return { url: location.pathname + "?zoom=connected" }; }
+  if (path === "/api/disconnect") { MT.demoConnected = false; return { ok: true }; }
+  if (path === "/api/ask") {
+    MT.demoAsked++; usage.asked = MT.demoAsked;
+    const next = /next|prep/i.test(body.question);
+    return { usage, answer: next
+      ? "Your next meeting is **Brightline HVAC weekly** (Dec 8).\n\nWhat happened last time (Dec 1):\n- Reviewed the two open HVAC technician roles\n- Client asked for candidates with commercial experience\n\nOpen items:\n- Send 2 candidates by Friday\n\nSuggested talking points:\n- Confirm the start date for Candidate C\n- Ask about a third opening for the spring"
+      : "**Brightline HVAC weekly** (Dec 1):\n- Reviewed the two open HVAC technician roles\n- Client wants commercial experience\n- **Next step:** send 2 candidates by Friday",
+      sources: next ? [{ topic: "Brightline HVAC weekly", date: "2026-12-08", kind: "upcoming" }, { topic: "Brightline HVAC weekly", date: "2026-12-01", kind: "summary" }] : [{ topic: "Brightline HVAC weekly", date: "2026-12-01", kind: "summary" }] };
+  }
+  if (path === "/api/create") return { topic: body.topic, start: body.start, timezone: body.timezone, duration: body.duration, joinUrl: "https://zoom.us/j/0000000000", usage };
+  if (path === "/api/log") return { days: [0, 1, 2, 3, 4, 5, 6].map((i) => ({ day: new Date(Date.now() - i * 864e5).toISOString().slice(0, 10), asks: i ? Math.round(Math.random() * 8) : MT.demoAsked, creates: i % 3, people: i ? 2 : 1 })) };
+  return {};
+}
+
+function mtFormat(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  let html = "", inList = false;
+  for (const raw of lines) {
+    const l = raw.trim();
+    const item = l.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (item) { if (!inList) { html += "<ul>"; inList = true; } html += `<li>${mtInline(item[1])}</li>`; continue; }
+    if (inList) { html += "</ul>"; inList = false; }
+    if (l) html += `<p>${mtInline(l)}</p>`;
+  }
+  if (inList) html += "</ul>";
+  return html;
+}
+const mtInline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/#{1,4}\s*/g, "");
+const mtDay = (d) => { if (!d) return ""; const x = new Date(d + "T12:00:00"); return isNaN(x) ? d : x.toLocaleDateString(undefined, { month: "short", day: "numeric" }); };
+
+async function mtLoad() {
+  if (!MT_URL() && !state.store.demo) { MT.status = null; renderMeetings(); return; }
+  MT.loading = true; MT.error = ""; renderMeetings();
+  try { MT.status = await mtApi("/api/status"); }
+  catch (e) { MT.error = e.status === 403 ? "access" : e.message; MT.status = null; }
+  MT.loading = false; renderMeetings();
+}
+function mtHandleReturn() {
+  const p = new URLSearchParams(location.search), z = p.get("zoom");
+  if (!z) return false;
+  p.delete("zoom");
+  history.replaceState(null, "", location.pathname + (p.toString() ? "?" + p : "") + location.hash);
+  const msg = { connected: ["Zoom connected", "var(--s-done)"], cancelled: ["Zoom connection cancelled", "#E2632B"], mismatch: ["That Zoom account doesn't match your dashboard email. Sign in to Zoom with your work account and try again.", "#E2632B"], expired: ["That took too long. Please connect Zoom again.", "#E2632B"], error: ["Zoom couldn't be connected. Please try again.", "#E2632B"] }[z] || ["Zoom couldn't be connected.", "#E2632B"];
+  setTimeout(() => toast(msg[0], msg[1]), 400);
+  return true;
+}
+
+function renderMeetings() {
+  const root = $("#mt-root"); if (!root) return;
+  const s = MT.status, configured = MT_URL() || state.store.demo;
+  const head = `<header class="mt-head"><span class="mt-badge">${svgI(MT_I.spark, 14)}New</span><h1 class="hero-title">Meeting assistant</h1>
+    <p class="hero-sub">Ask about your own Zoom meetings, or set up a new one. Answers are read from Zoom when you ask; nothing is saved.</p></header>`;
+  let body = "";
+  if (!configured) {
+    body = `<section class="mt-card mt-empty"><span class="mt-hero-ico">${svgI(MT_I.zoom, 30)}</span><h2>Almost ready</h2>
+      <p>${state.isSuper ? "The Zoom helper isn't connected to the dashboard yet. Follow <strong>zoom-helper/SETUP.md</strong>, then paste the helper link into <code>config.js</code> under <code>meetingAssistant.helperUrl</code>." : "The meeting assistant is being set up. Check back soon."}</p></section>`;
+  } else if (MT.loading && !s) {
+    body = `<section class="mt-card mt-skel"><span></span><span></span><span></span></section>`;
+  } else if (MT.error) {
+    body = `<section class="mt-card mt-empty"><span class="mt-hero-ico">${svgI(MT_I.lock, 28)}</span><h2>${MT.error === "access" ? "Not available yet" : "Couldn't reach the assistant"}</h2>
+      <p>${MT.error === "access" ? "The meeting assistant isn't turned on for your account yet." : esc(MT.error)}</p>${MT.error === "access" ? "" : `<button type="button" class="btn btn-ghost" data-mt="retry">Try again</button>`}</section>`;
+  } else if (s && !s.connected) {
+    body = `<section class="mt-card mt-connect">
+      <div class="mt-connect-art" aria-hidden="true"><span class="mt-orb"></span>${svgI(MT_I.zoom, 44)}</div>
+      <div class="mt-connect-text"><h2>Connect your Zoom</h2><p>One time only. After that, just ask.</p>
+        <ul class="mt-points">
+          <li>${svgI(MT_I.eye, 17)}<span><strong>Only your meetings.</strong> Zoom itself limits it to what you can see.</span></li>
+          <li>${svgI(MT_I.lock, 17)}<span><strong>Nothing is saved.</strong> Meetings stay in Zoom and are read only when you ask.</span></li>
+          <li>${svgI(MT_I.trash, 17)}<span><strong>Disconnect any time</strong> with one click.</span></li>
+        </ul>
+        <button type="button" class="btn btn-primary mt-connect-btn" data-mt="connect">${svgI(MT_I.zoom, 18)}Connect Zoom</button></div>
+    </section>`;
+  } else if (s) {
+    const u = s.usage || {}, left = Math.max(0, (u.cap || 20) - (u.asked || 0));
+    const qa = MT.qa.map((x) => `
+      <article class="mt-qa${x.pending ? " is-pending" : ""}${x.error ? " is-error" : ""}">
+        <p class="mt-q">${esc(x.q)}</p>
+        ${x.pending ? `<div class="mt-thinking"><i></i><i></i><i></i><span>Reading your meetings…</span></div>`
+          : x.error ? `<p class="mt-err">${esc(x.error)}</p>`
+          : `<div class="mt-a">${mtFormat(x.answer)}</div>
+             ${x.sources?.length ? `<div class="mt-src">${x.sources.map((so) => `<span class="mt-chip is-${so.kind}">${svgI(so.kind === "upcoming" ? MT_I.next : so.kind === "transcript" ? MT_I.doc : MT_I.spark, 13)}${esc(so.topic || "Meeting")}<em>${esc(mtDay(so.date))}${so.kind === "upcoming" ? " · next" : so.kind === "transcript" ? " · transcript" : so.kind === "none" ? " · no notes" : ""}</em></span>`).join("")}</div>` : ""}
+             <p class="mt-fine">AI answer from your Zoom meetings. Check the original meeting for anything important.</p>`}
+      </article>`).join("");
+    const c = MT.created;
+    body = `
+      <div class="mt-grid">
+        <section class="mt-card mt-ask">
+          <form class="mt-box" data-mt-form="ask">
+            <textarea id="mt-q" rows="1" maxlength="500" placeholder="Ask about your meetings…" aria-label="Ask about your meetings"></textarea>
+            <button type="submit" class="mt-send" aria-label="Ask" ${MT.busy || !left ? "disabled" : ""}>${svgI(MT_I.send, 18)}</button>
+          </form>
+          <div class="mt-sugg">${MT_SUGGEST.map((t) => `<button type="button" class="mt-sug" data-mt-sug="${esc(t)}">${esc(t.endsWith(" ") ? t + "…" : t)}</button>`).join("")}</div>
+          <div class="mt-list">${qa || `<div class="mt-hint">${svgI(MT_I.spark, 22)}<p>Try <strong>“Summarize my last meeting”</strong> or <strong>“Prepare me for my next meeting”</strong>.</p></div>`}</div>
+        </section>
+        <aside class="mt-side">
+          <section class="mt-card mt-new">
+            <h2>${svgI(MT_I.cal, 18)}New Zoom meeting</h2>
+            ${c ? `<div class="mt-made"><strong>${esc(c.topic)}</strong><small>${esc(new Date(c.start).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))} · ${esc(String(c.duration))} min</small>
+                <div class="mt-link"><input type="text" readonly value="${esc(c.joinUrl)}" aria-label="Join link"/><button type="button" class="btn btn-ghost" data-mt="copy">${svgI(MT_I.copy, 15)}Copy</button></div>
+                <button type="button" class="mt-again" data-mt="again">Create another</button></div>`
+            : `<form class="mt-form" data-mt-form="create">
+                <label><span>Title</span><input name="topic" required maxlength="200" placeholder="e.g. Brightline HVAC check-in"/></label>
+                <div class="mt-row"><label><span>Date</span><input name="date" type="date" required/></label><label><span>Time</span><input name="time" type="time" required/></label></div>
+                <label><span>Length</span><select name="duration">${[15, 30, 45, 60, 90].map((m) => `<option value="${m}"${m === 30 ? " selected" : ""}>${m} minutes</option>`).join("")}</select></label>
+                <label><span>Invite <em>optional, separate with commas</em></span><input name="invitees" placeholder="name@company.com"/></label>
+                <button type="submit" class="btn btn-primary" ${MT.busy ? "disabled" : ""}>Create meeting</button>
+              </form>`}
+          </section>
+          <section class="mt-card mt-me">
+            <div class="mt-use"><span>Questions today</span><strong>${u.asked || 0}<em> / ${u.cap || 20}</em></strong></div>
+            <div class="mt-bar"><span style="width:${Math.min(100, ((u.asked || 0) / (u.cap || 20)) * 100)}%"></span></div>
+            <p class="mt-who">${svgI(MT_I.zoom, 15)}Connected as <strong>${esc(s.zoomEmail || state.user.email)}</strong></p>
+            <button type="button" class="mt-disc" data-mt="disconnect">Disconnect Zoom</button>
+          </section>
+          ${state.isSuper ? `<section class="mt-card mt-admin"><h2>Team usage</h2>
+            ${MT.log ? `<div class="mt-log">${MT.log.days.map((d) => `<div><span>${esc(mtDay(d.day))}</span><b style="--w:${Math.min(100, d.asks * 5)}%"></b><em>${d.asks} question${d.asks === 1 ? "" : "s"} · ${d.creates} meeting${d.creates === 1 ? "" : "s"}</em></div>`).join("")}</div>
+              <p class="mt-fine">Only who and when is logged, never questions or answers. Change who can use it in Super admin → Tools.</p>`
+              : `<button type="button" class="btn btn-ghost" data-mt="log">Show this week</button>`}</section>` : ""}
+        </aside>
+      </div>`;
+  }
+  root.innerHTML = head + body;
+  const ta = $("#mt-q");
+  if (ta) { ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(140, ta.scrollHeight) + "px"; }); ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ta.form.requestSubmit(); } }); }
+  const f = $('[data-mt-form="create"]');
+  if (f && !f.date.value) { const d = new Date(Date.now() + 864e5); f.date.value = d.toISOString().slice(0, 10); f.time.value = "10:00"; }
+}
+
+async function mtAsk(q) {
+  q = String(q || "").trim(); if (!q || MT.busy) return;
+  MT.busy = true;
+  const item = { q, pending: true }; MT.qa.unshift(item); renderMeetings();
+  try { const d = await mtApi("/api/ask", { question: q }); Object.assign(item, { pending: false, answer: d.answer, sources: d.sources }); if (d.usage) MT.status.usage = d.usage; }
+  catch (e) { Object.assign(item, { pending: false, error: e.message }); if (e.code === "not_connected") { MT.status.connected = false; } }
+  MT.busy = false; renderMeetings();
+}
+async function mtCreate(form) {
+  const fd = new FormData(form);
+  const body = { topic: fd.get("topic"), start: `${fd.get("date")}T${fd.get("time")}`, duration: Number(fd.get("duration")), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", invitees: String(fd.get("invitees") || "").split(/[,;\s]+/).filter(Boolean) };
+  MT.busy = true; renderMeetings();
+  try { MT.created = await mtApi("/api/create", body); if (MT.created.usage) MT.status.usage = MT.created.usage; toast("Zoom meeting created", "var(--s-done)"); }
+  catch (e) { toast(e.message, "#E2632B"); }
+  MT.busy = false; renderMeetings();
+}
+document.addEventListener("submit", (e) => {
+  const f = e.target.closest?.("[data-mt-form]"); if (!f) return;
+  e.preventDefault();
+  if (f.dataset.mtForm === "ask") { const v = $("#mt-q").value; mtAsk(v); }
+  else mtCreate(f);
+});
+document.addEventListener("click", async (e) => {
+  const sug = e.target.closest?.("[data-mt-sug]");
+  if (sug) { const t = sug.dataset.mtSug; if (t.endsWith(" ")) { const ta = $("#mt-q"); ta.value = t; ta.focus(); } else mtAsk(t); return; }
+  const b = e.target.closest?.("[data-mt]"); if (!b) return;
+  const a = b.dataset.mt;
+  if (a === "retry") mtLoad();
+  else if (a === "connect") {
+    b.classList.add("is-loading"); b.disabled = true;
+    try { const d = await mtApi("/api/connect"); if (state.store.demo) { toast("Zoom connected (demo)", "var(--s-done)"); mtLoad(); } else location.href = d.url; }
+    catch (err) { toast(err.message, "#E2632B"); b.classList.remove("is-loading"); b.disabled = false; }
+  }
+  else if (a === "disconnect") {
+    const yes = await confirmDialog({ title: "Disconnect Zoom?", body: "The dashboard will no longer be able to read your meetings. You can connect again any time.", confirm: "Disconnect", danger: true });
+    if (!yes) return; closeOverlay($("#confirm"));
+    try { await mtApi("/api/disconnect"); MT.qa = []; MT.created = null; toast("Zoom disconnected", "var(--s-done)"); mtLoad(); } catch (err) { toast(err.message, "#E2632B"); }
+  }
+  else if (a === "copy") { const v = b.parentElement.querySelector("input").value; try { await navigator.clipboard.writeText(v); toast("Link copied", "var(--s-done)"); } catch { b.parentElement.querySelector("input").select(); } }
+  else if (a === "again") { MT.created = null; renderMeetings(); }
+  else if (a === "log") { try { MT.log = await mtApi("/api/log"); renderMeetings(); } catch (err) { toast(err.message, "#E2632B"); } }
+});

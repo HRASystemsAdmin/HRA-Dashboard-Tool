@@ -340,6 +340,13 @@ window.HRA_CONFIG = {
     sharepoint: "https://hunterrecruitmentnet.sharepoint.com/sites/TeamSite"
   },
 
+  // Meeting assistant (Zoom + free AI). Paste the Cloudflare helper link here after setup
+  // (see zoom-helper/SETUP.md), e.g. "https://hra-meetings.yourname.workers.dev".
+  // Who can use it is set in Super admin → Tools → Meeting assistant (Only me by default).
+  meetingAssistant: {
+    helperUrl: ""
+  },
+
   /* 9) "Who to contact" directory. Each person lists what they help with and how to reach them.
         how: list of contact options, any of:
           { type: "request" }                          opens a General help request in the Request Center
