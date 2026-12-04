@@ -229,6 +229,18 @@ function createDemoStore() {
       try { localStorage.setItem("hra_demo_profiles", JSON.stringify(all)); } catch { throw { code: "demo-quota" }; }
       profListeners.forEach((fn) => fn());
     },
+    // Course assignments (demo)
+    watchAssign(cb) {
+      const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_assign_v1")) || {}; } catch { return {}; } };
+      const fn = (e) => { if (!e || e.key === "hra_demo_assign_v1") cb(read()); };
+      addEventListener("storage", fn); setTimeout(() => cb(read()), 0);
+      return () => removeEventListener("storage", fn);
+    },
+    async saveAssign(cid, rec, by) {
+      let d = {}; try { d = JSON.parse(localStorage.getItem("hra_demo_assign_v1")) || {}; } catch {}
+      d.courses = { ...(d.courses || {}), [cid]: rec }; d.updatedAt = new Date().toISOString(); d.by = by;
+      localStorage.setItem("hra_demo_assign_v1", JSON.stringify(d)); dispatchEvent(new StorageEvent("storage", { key: "hra_demo_assign_v1" }));
+    },
     // Training (demo: shared between tabs of this browser)
     watchTraining(uid, all, cb) {
       const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_training_v1")) || null; } catch { return null; } };
@@ -409,6 +421,9 @@ async function createFirebaseStore() {
       return fsMod.onSnapshot(q, (s) => cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => trDbError(e, "questions"));
     },
     replyNote(id, reply, patch) { return fsMod.updateDoc(fsMod.doc(db, "training_notes", id), { ...patch, replies: fsMod.arrayUnion(reply) }); },
+    // Course assignments: one document, training_assign/main. Everyone reads it; admins change it.
+    watchAssign(cb) { return fsMod.onSnapshot(fsMod.doc(db, "training_assign", "main"), (s) => cb(s.exists() ? s.data() : {}), (e) => { console.warn("Course assignments unavailable", e); cb({ error: e?.code || "error" }); }); },
+    saveAssign(cid, rec, by) { return fsMod.setDoc(fsMod.doc(db, "training_assign", "main"), { courses: { [cid]: rec }, updatedAt: new Date().toISOString(), by }, { merge: true }); },
     addTeamNote(clientId, candId, note) { return fsMod.setDoc(fsMod.doc(db, "pipeline_edits", clientId), { notes: { [candId]: fsMod.arrayUnion(note) }, updatedAt: new Date().toISOString() }, { merge: true }); },
     removeTeamNote(clientId, candId, note) { return fsMod.setDoc(fsMod.doc(db, "pipeline_edits", clientId), { notes: { [candId]: fsMod.arrayRemove(note) }, updatedAt: new Date().toISOString() }, { merge: true }); },
     watchTech(cb) { return fsMod.onSnapshot(fsMod.query(fsMod.collection(db, "techchecks"), fsMod.orderBy("createdAt", "desc"), fsMod.limit(300)), (q) => cb(q.docs.map((d) => ({ id: d.id, ...d.data(), createdAt: d.data().createdAt?.toDate?.()?.toISOString() || "" }))), (e) => { console.warn("Tech checks unavailable", e); cb([], e); }); },
@@ -5275,12 +5290,45 @@ const TR_ICONS = {
   chat: svgI('<path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z"/>', 18),
   ext: svgI('<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>', 16),
   back: svgI('<path d="M15 6l-6 6 6 6"/>', 18),
-  next: svgI('<path d="M5 12h14M13 6l6 6-6 6"/>', 18)
+  next: svgI('<path d="M5 12h14M13 6l6 6-6 6"/>', 18),
+  monitor: svgI('<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16v4"/>'),
+  key: svgI('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>')
 };
 const trColor = (c) => CT_COLORS[c] || CT_COLORS.navy;
 const linkUrl = (key) => (TR.links || {})[key] || "";
 const courseById = (id) => (TR.courses || []).find((c) => c.id === id && !c.hidden);
 const visibleCourses = () => (TR.courses || []).filter((c) => !c.hidden);
+/* Who sees which course. Admins pick in "Assign courses"; saved in training_assign/main.
+   Without a saved choice, a course is only for assigned people (nobody yet), unless training.js says assign: "everyone". */
+const TRA = { data: null, unsub: null, known: null };
+const isGuide = (c) => c?.kind === "guide";
+function assignFor(c) {
+  if (isGuide(c)) return { mode: "everyone", emails: [] };   // setup guides are for everyone, always
+  const r = TRA.data?.courses?.[c.id];
+  if (r && (r.mode === "everyone" || r.mode === "selected")) return { mode: r.mode, emails: (r.emails || []).map(lower) };
+  return { mode: c.assign === "everyone" ? "everyone" : "selected", emails: [] };
+}
+const assignedTo = (c, email) => { const a = assignFor(c); return a.mode === "everyone" || a.emails.includes(lower(email || "")); };
+const assignedToMe = (c) => Boolean(state.user) && assignedTo(c, state.user.email);
+// What this person sees in Training. Admins see every course (to preview and assign), with a tag on the ones not assigned to them.
+const myCourses = () => visibleCourses().filter((c) => state.isAdmin || assignedToMe(c));
+const myCourseById = (id) => myCourses().find((c) => c.id === id);
+function startAssignWatch() {
+  if (TRA.unsub || !state.user) return;
+  TRA.unsub = state.store.watchAssign((d) => {
+    if (d?.error) { if (!TRA.data) TRA.data = {}; return; }
+    TRA.data = d || {};
+    const mine = new Set(visibleCourses().filter(assignedToMe).map((c) => c.id));
+    if (TRA.known) for (const id of mine) if (!TRA.known.has(id)) { const c = courseById(id); if (c && !c.soon) notify({ kind: "info", title: "New course for you", body: c.title, action: () => { setTool("training"); openCourse(id); } }); }
+    TRA.known = mine;
+    if (currentTool === "training") {
+      if (TRS.view === "player" && TRS.course && !myCourseById(TRS.course.id)) { TRS.view = "home"; TRS.course = null; toast("That course is no longer assigned to you"); }
+      if (TRS.view !== "player") renderTraining();
+    }
+    if ($("#ta-root")) renderAssign();
+  });
+}
+function stopAssignWatch() { TRA.unsub?.(); TRA.unsub = null; TRA.data = null; TRA.known = null; }
 function courseSteps(c) {
   const out = [];
   (c?.modules || []).forEach((m, mi) => (m.steps || []).forEach((st, si) => out.push({ ...st, moduleId: m.id, moduleTitle: m.title, mi, si })));
@@ -5334,6 +5382,7 @@ function trDbError(e, what) {
 
 /* ---------- data ---------- */
 function startTraining() {
+  startAssignWatch();
   if (TRS.started) return;
   TRS.started = true;
   TRS.unsub = state.store.watchTraining(state.user.uid, false, onTrainingData);
@@ -5344,6 +5393,7 @@ function startTraining() {
   });
 }
 function stopTraining() {
+  stopAssignWatch();
   TRS.unsub?.(); TRS.unsubPriv?.(); TRS.unsubQ?.(); stopTeamWatch(); Object.assign(TRS, { openQ: [], unsubQ: null, knownQ: null, priv: {}, unsubPriv: null, started: false, unsub: null, progress: [], notes: [], view: "home", course: null, idx: 0, local: {}, knownNotes: null, askOpen: false, panel: false });
   const r = $("#training-root"); if (r) r.innerHTML = "";
 }
@@ -5427,7 +5477,7 @@ function renderTraining() {
   stopTeamWatch();
   if (TRS.view === "player" && TRS.course) return renderPlayer(true);
   TRS.view = "home";
-  const avail = visibleCourses().filter((c) => !c.soon && c.modules);
+  const avail = myCourses().filter((c) => !c.soon && c.modules && assignedToMe(c) && !isGuide(c));
   const mine = avail.map((c) => ({ c, p: progFor(state.user.uid, c.id) }));
   const resume = mine.filter((x) => x.p.startedAt && !x.p.completedAt).sort((a, b) => (b.p.lastAt || "").localeCompare(a.p.lastAt || ""))[0] || mine.find((x) => !x.p.startedAt) || mine[0] || null;
   const overall = mine.length ? Math.round(mine.reduce((t, x) => t + pctFor(x.c, x.p), 0) / mine.length) : 0;
@@ -5437,16 +5487,23 @@ function renderTraining() {
     <div class="tr-hero">
       <div><h1 class="hero-title">Training</h1><p class="hero-sub">Go at your own pace. Your progress saves automatically.</p></div>
       <div class="tr-hero-side">
+        ${state.isAdmin ? `<button type="button" class="tr-assign-btn" data-ta-open>${svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M19 8v6M16 11h6"/>', 17)}Assign courses</button>` : ""}
         ${isTrainerMe() ? `<div class="seg tr-seg"><button class="seg-btn is-active" data-tr-view="home">My training</button><button class="seg-btn" data-tr-view="team">Team progress${openQ ? `<span class="tab-count">${openQ}</span>` : ""}</button><span class="seg-indicator"></span></div>` : ""}
       </div>
     </div>
     ${resume ? continueCard(resume.c, resume.p) : ""}
     ${TRS.notes.some((n) => n.traineeUid === state.user.uid) ? `<button type="button" class="tr-myq" data-tr-questions>${TR_ICONS.chat}My questions and notes<span>${TRS.notes.filter((n) => n.traineeUid === state.user.uid).length}</span></button>` : ""}
     ${(() => {
-      const cats = (TR.categories || []).map((cat) => ({ cat, list: visibleCourses().filter((c) => c.category === cat.id) })).filter((x) => x.list.length);
+      const courses = myCourses().filter((c) => !isGuide(c));
+      const guides = visibleCourses().filter((c) => isGuide(c));
+      const cats = (TR.categories || []).map((cat) => ({ cat, list: courses.filter((c) => c.category === cat.id) })).filter((x) => x.list.length);
       const total = cats.reduce((t, x) => t + x.list.length, 0);
-      if (total <= 1) return "";  // the big card above already covers a single course
-      return cats.map(({ cat, list }) => `<section class="tr-cat">${cats.length > 1 ? `<h2>${esc(cat.label)}</h2>` : `<h2>All courses</h2>`}<div class="tr-grid">${list.map((c, i) => courseCard(c, i)).join("")}</div></section>`).join("");
+      const setupCat = (TR.categories || []).find((x) => x.id === "setup") || { label: "Account setup" };
+      const guideHtml = guides.length ? `<section class="tr-cat is-setup"><div class="tr-cat-head"><span class="tr-cat-ico">${TR_ICONS.key}</span><div><h2>${esc(setupCat.label)}</h2><p>${esc(setupCat.sub || "Step-by-step guides to set up your accounts and apps.")}</p></div></div><div class="tr-grid">${guides.map((c, i) => courseCard(c, i)).join("")}</div></section>` : "";
+      let courseHtml = "";
+      if (!total) courseHtml = `<div class="tr-none">${TR_ICONS.cap}<strong>No courses assigned yet</strong><span>When your manager assigns you a course, it will show up here.</span></div>`;
+      else if (total > 1 || state.isAdmin) courseHtml = cats.map(({ cat, list }) => `<section class="tr-cat"><div class="tr-cat-head"><div><h2>${cats.length > 1 ? esc(cat.label) : "Courses"}</h2></div></div><div class="tr-grid">${list.map((c, i) => courseCard(c, i)).join("")}</div></section>`).join("");
+      return courseHtml + guideHtml;
     })()}`;
   requestAnimationFrame(() => $$(".tr-seg").forEach(moveIndicator));
 }
@@ -5472,13 +5529,14 @@ function courseCard(c, i) {
     <strong class="tr-card-title">${esc(c.title)}</strong>
     <span class="tr-card-sum">${esc(c.summary || "")}</span>
     <span class="tr-card-meta">${c.soon ? "" : `<span>${steps} steps</span><span>~${c.minutes || 15} min</span>`}${p.completedAt ? `<span class="tr-done-tag">${TR_ICONS.check}Completed</span>` : ""}</span>
+    ${isGuide(c) ? `<span class="tr-aud is-guide">${TR_ICONS.key}Setup guide · everyone</span>` : state.isAdmin ? `<span class="tr-aud${assignedToMe(c) ? "" : " is-preview"}">${svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>', 13)}${esc(audienceText(c))}${assignedToMe(c) ? "" : " · you're previewing"}</span>` : ""}
     ${c.soon ? "" : `<span class="tr-card-go">${label} ${TR_ICONS.next}</span>`}
   </button>`;
 }
 
 /* ---------- player ---------- */
 function openCourse(id, fromStart) {
-  const c = courseById(id); if (!c || c.soon) return;
+  const c = myCourseById(id); if (!c || c.soon) return;
   const p = progFor(state.user.uid, id), steps = courseSteps(c);
   TRS.course = c; TRS.view = "player"; TRS.local = {}; TRS.askOpen = false; TRS.panel = false;
   TRS.idx = fromStart || p.completedAt ? 0 : Math.min(p.current || 0, steps.length - 1);
@@ -5565,11 +5623,13 @@ function stepHTML(c, st) {
   const head = `<div class="tp-head"><span class="tp-kicker">${esc(st.moduleTitle)}</span><h2>${esc(st.title)}</h2>${st.text ? `<p class="tp-text">${esc(st.text)}</p>` : ""}</div>`;
   const vis = st.visual ? `<div class="tp-visual">${trVisual(st.visual)}</div>` : "";
   const bullets = st.bullets ? `<ul class="tp-bullets">${st.bullets.map((b, i) => `<li style="--i:${i}">${esc(b)}</li>`).join("")}</ul>` : "";
+  const shotList = st.images || (st.image ? [st.image] : []);
+  const shots = shotList.length ? `<div class="tp-shots${shotList.length > 1 ? " is-two" : ""}">${shotList.map((im, i) => `<button type="button" class="tp-shot" data-tr-zoom="${esc(im.src)}" data-alt="${esc(im.alt || "")}" style="--i:${i}" aria-label="Enlarge screenshot: ${esc(im.alt || "")}"><img src="${esc(im.src)}" alt="${esc(im.alt || "")}" loading="lazy" decoding="async"/><span class="tp-shot-zoom">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4M11 8v6M8 11h6"/>', 16)}</span></button>`).join("")}</div>` : "";
   const chips = st.chips ? `<div class="tp-chips">${st.chips.map((x, i) => `<span style="--i:${i}"><b>${i + 1}</b>${esc(x)}</span>`).join("")}</div>` : "";
-  if (st.type === "content") return `${vis}${head}${bullets}${chips}${callout(st.callout)}${st.link ? `<div class="tp-links">${linkBtn(st.link, true)}</div>` : ""}`;
+  if (st.type === "content") return `${vis}${head}${shots}${bullets}${chips}${callout(st.callout)}${st.link ? `<div class="tp-links">${linkBtn(st.link, true)}</div>` : ""}`;
   if (st.type === "action") {
     const on = L.confirmed || done;
-    return `${vis}${head}${bullets}${callout(st.callout)}
+    return `${vis}${head}${shots}${bullets}${callout(st.callout)}
       <div class="tp-links">${st.link ? linkBtn(st.link, true) : ""}${(st.links || []).map((l) => linkBtn(l)).join("")}</div>
       <button type="button" class="tp-confirm${on ? " is-on" : ""}" data-tr-confirm aria-pressed="${on}"><span class="tp-check">${TR_ICONS.check}</span>${esc(st.confirm || "I've done this")}</button>`;
   }
@@ -5866,6 +5926,14 @@ async function downloadCoursePptx(cid, btn) {
     pres.theme = { headFontFace: "Calibri", bodyFontFace: "Calibri" };
     const O = "F26A26", N = "00377F", INK = "0A1E3F", MU = "62789A", LI = "F4F7FB", G = "0E9F7E", W = 13.333, H = 7.5;
     const steps = courseSteps(c), p = progFor(state.user.uid, c.id);
+    // Screenshots used by the course (Account setup guides): load once, keep their proportions.
+    const shotData = {};
+    for (const st of steps) for (const im of (st.images || (st.image ? [st.image] : []))) {
+      if (shotData[im.src]) continue;
+      const d = await imgData(im.src); if (!d) continue;
+      const dims = await new Promise((res) => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => res(null); i.src = d; });
+      if (dims) shotData[im.src] = { d, ...dims };
+    }
     const tb = (o) => ({ isTextBox: true, margin: 0, fontFace: "Calibri", ...o });
     const estH = (text, pt, w) => { const per = Math.max(10, Math.floor(w * 72 / (pt * 0.47))); const lines = String(text || "").split("\n").reduce((t, l) => t + Math.max(1, Math.ceil(l.length / per)), 0); return lines * pt * 1.3 / 72 + 0.05; };
     pres.defineSlideMaster({ title: "HRA Content", background: { color: "FFFFFF" },
@@ -5915,6 +5983,14 @@ async function downloadCoursePptx(cid, btn) {
         s1.addText(m.title.toUpperCase(), tb({ x: 0.6, y, w: cw, h: 0.3, fontSize: 12, bold: true, color: O, charSpacing: 2 })); y += 0.38;
         const th = estH(st.title, 30, cw); s1.addText(st.title, tb({ x: 0.6, y, w: cw, h: th, fontSize: 30, bold: true, color: INK, valign: "top" })); y += th + 0.15;
         if (st.text) { const h = estH(st.text, 17, cw); s1.addText(st.text, tb({ x: 0.6, y, w: cw, h, fontSize: 17, color: "34455F", valign: "top" })); y += h + 0.2; }
+        const shotsP = (st.images || (st.image ? [st.image] : [])).map((im) => shotData[im.src]).filter(Boolean);
+        if (shotsP.length) {
+          const reserve = (st.type === "action" ? 0.8 : 0) + (st.callout ? 0.8 : 0) + (st.bullets ? 0.4 * st.bullets.length : 0);
+          const availH = H - 0.85 - y - reserve, gap = 0.3, eachW = (cw - gap * (shotsP.length - 1)) / shotsP.length;
+          let maxH = 0;
+          shotsP.forEach((im, k) => { let w = eachW, h = w * im.h / im.w; if (h > availH) { h = availH; w = h * im.w / im.h; } if (h > 0.5) { s1.addImage({ data: im.d, x: 0.6 + k * (eachW + gap), y, w, h }); maxH = Math.max(maxH, h); } });
+          y += maxH + 0.25;
+        }
         if (st.bullets?.length) {
           const items = st.bullets.map((b, i) => ({ text: b, options: { bullet: { indent: 18 }, breakLine: i < st.bullets.length - 1, paraSpaceAfter: 6 } }));
           const h = st.bullets.reduce((t, b) => t + estH(b, 16, cw - 0.3) + 0.08, 0.05);
@@ -7797,3 +7873,141 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("change", (e) => { if (e.target instanceof Element && e.target.closest("#na .na-form") && NA.edit) { naReadForm(); naLive(); } });
 document.addEventListener("input", (e) => { if (e.target instanceof Element && e.target.matches("#na [data-na-ans]")) { const d = e.target.closest("details"); const n = $$("[data-na-ans]", d).filter((x) => x.value.trim()).length; const sm = $("summary small", d); if (sm) sm.textContent = `${n} of ${NA_Q.length} answered · optional`; } });
+
+/* ==========================================================================
+   Assign courses (admins). Choose who sees each course: everyone, or selected people.
+   Saved in Firestore training_assign/main. People only see courses assigned to them.
+   ========================================================================== */
+const TA = { course: null, draft: null, q: "", saving: false };
+function audienceText(c) {
+  const a = assignFor(c);
+  if (a.mode === "everyone") return "Everyone";
+  const n = a.emails.length;
+  return n ? `${n} ${n === 1 ? "person" : "people"}` : "No one yet";
+}
+function taPeople() {
+  const set = new Set([...ADMINS, ...MEMBERS].filter(Boolean));
+  const known = (email) => PROF.byEmail?.get(email)?.name || TRS.team.progress.find((x) => lower(x.email || "") === email)?.name || (lower(state.user?.email || "") === email ? state.user.name : "") || "";
+  return [...set].map((email) => ({ email, name: known(email) || nameFromEmail(email), uid: PROF.byEmail?.get(email)?.uid || "" }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+function openAssign() {
+  if (!state.isAdmin) return;
+  TA.course = null; TA.draft = null; TA.q = "";
+  swapModal(`<div id="ta-root" class="ta"></div>`);
+  renderAssign();
+}
+function renderAssign(dir) {
+  const root = $("#ta-root"); if (!root) return;
+  const people = taPeople();
+  if (!TA.course) {
+    const cats = (TR.categories || []).map((cat) => ({ cat, list: visibleCourses().filter((c) => c.category === cat.id && !c.soon && !isGuide(c)) })).filter((x) => x.list.length);
+    root.innerHTML = `
+      <div class="modal-head"><span class="type-icon">${svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M19 8v6M16 11h6"/>', 22)}</span>
+        <div><h2 id="modal-title">Assign courses</h2><p>Choose who sees each course. People only see the courses assigned to them. Account setup guides are always available to everyone.</p></div></div>
+      ${cats.map(({ cat, list }) => `<div class="ta-group"><small>${esc(cat.label)}</small>${list.map((c, i) => {
+        const [c1, c2] = trColor(c.color); const a = assignFor(c);
+        return `<button type="button" class="ta-course" data-ta-course="${esc(c.id)}" style="--c1:${c1};--c2:${c2};--i:${i}">
+          <span class="ta-ico">${TR_ICONS[c.icon] || TR_ICONS.book}</span>
+          <span class="ta-main"><strong>${esc(c.title)}</strong><small>${courseSteps(c).length} steps · ~${c.minutes || 15} min</small></span>
+          <span class="ta-pill ${a.mode === "everyone" ? "is-all" : a.emails.length ? "is-some" : "is-none"}">${esc(audienceText(c))}</span>
+          <span class="ta-chev">${TR_ICONS.next}</span></button>`; }).join("")}</div>`).join("")}
+      <div class="modal-actions"><button type="button" class="btn btn-primary" data-close>Done</button></div>`;
+  } else {
+    const c = courseById(TA.course); if (!c) { TA.course = null; return renderAssign(); }
+    const [c1, c2] = trColor(c.color);
+    const d = TA.draft;
+    const q = lower(TA.q.trim());
+    const list = people.filter((p) => !q || lower(p.name).includes(q) || p.email.includes(q));
+    const progress = (email) => { const doc = TRS.team.progress.find((x) => lower(x.email || "") === email) || (lower(state.user.email) === email ? progDoc(state.user.uid) : null); const pc = doc?.courses?.[c.id]; return pc?.completedAt ? "Completed" : pc?.startedAt ? "In progress" : ""; };
+    const n = d.emails.size;
+    root.innerHTML = `
+      <button type="button" class="back-link" data-ta-back>${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}All courses</button>
+      <div class="modal-head ta-head" style="--c1:${c1};--c2:${c2}"><span class="ta-ico is-big">${TR_ICONS[c.icon] || TR_ICONS.book}</span>
+        <div><h2 id="modal-title">${esc(c.title)}</h2><p>Who should see this course?</p></div></div>
+      <div class="ta-modes" role="radiogroup" aria-label="Who sees this course">
+        <button type="button" role="radio" aria-checked="${d.mode === "everyone"}" class="ta-mode${d.mode === "everyone" ? " is-on" : ""}" data-ta-mode="everyone">
+          <span class="ta-radio"></span><span><strong>Everyone</strong><small>All ${people.length} people, plus anyone added later</small></span></button>
+        <button type="button" role="radio" aria-checked="${d.mode === "selected"}" class="ta-mode${d.mode === "selected" ? " is-on" : ""}" data-ta-mode="selected">
+          <span class="ta-radio"></span><span><strong>Only selected people</strong><small>${n ? `${n} selected` : "Pick people below"}</small></span></button>
+      </div>
+      <div class="ta-people${d.mode === "selected" ? " is-open" : ""}">
+        <div class="ta-tools">
+          <label class="ta-search">${TR_ICONS.search}<input id="ta-q" type="search" placeholder="Search people" value="${esc(TA.q)}" autocomplete="off"/></label>
+          <button type="button" class="ta-link" data-ta-all>Select all</button><button type="button" class="ta-link" data-ta-none>Clear</button>
+        </div>
+        <div class="ta-list" id="ta-list">${list.length ? list.map((p, i) => { const on = d.emails.has(p.email); const pr = progress(p.email); return `
+          <button type="button" role="checkbox" aria-checked="${on}" class="ta-person${on ? " is-on" : ""}" data-ta-person="${esc(p.email)}" style="--i:${Math.min(i, 16)}">
+            <span class="ta-check">${TR_ICONS.check}</span>
+            <span class="ta-av">${avatarInner(p.name, p.uid, p.email)}</span>
+            <span class="ta-main"><strong>${esc(p.name)}${lower(state.user.email) === p.email ? " <em>(you)</em>" : ""}</strong><small>${esc(p.email)}</small></span>
+            ${pr ? `<span class="ta-prog${pr === "Completed" ? " is-done" : ""}">${pr}</span>` : ""}
+          </button>`; }).join("") : `<p class="ta-empty">No one matches “${esc(TA.q)}”.</p>`}</div>
+      </div>
+      <p class="ta-foot-note">${d.mode === "everyone" ? "Everyone on the dashboard will see this course." : n ? `Only the ${n} ${n === 1 ? "person" : "people"} you picked will see it. Admins can always preview it.` : "No one will see this course until you pick people."}</p>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-ta-back>Cancel</button>
+        <button type="button" class="btn btn-primary" data-ta-save><span class="btn-text">Save</span><span class="spinner" aria-hidden="true"></span></button></div>`;
+  }
+  if (dir && !reduceMotion) { root.classList.remove("swap-fwd", "swap-back"); void root.offsetWidth; root.classList.add(dir === "back" ? "swap-back" : "swap-fwd"); }
+}
+function taRenderList() {
+  // re-render only the people part while typing, so the search box keeps focus
+  const pos = $("#ta-q")?.selectionStart; renderAssign(); const i = $("#ta-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} }
+}
+async function taSave(btn) {
+  const c = courseById(TA.course); if (!c || TA.saving) return;
+  const d = TA.draft;
+  const rec = { mode: d.mode, emails: d.mode === "selected" ? [...d.emails].sort() : [], at: new Date().toISOString(), by: state.user.email };
+  TA.saving = true; btn.classList.add("is-loading"); btn.disabled = true;
+  try {
+    await state.store.saveAssign(c.id, rec, state.user.email);
+    TRA.data = { ...(TRA.data || {}), courses: { ...(TRA.data?.courses || {}), [c.id]: rec } };
+    toast(`${c.title}: ${d.mode === "everyone" ? "everyone can see it" : rec.emails.length ? `assigned to ${rec.emails.length} ${rec.emails.length === 1 ? "person" : "people"}` : "hidden from everyone"}`, "var(--s-done)");
+    TA.course = null; TA.draft = null; renderAssign("back");
+    if (currentTool === "training" && TRS.view !== "player") renderTraining();
+  } catch (e) {
+    console.error(e);
+    toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules in Firebase." : "That didn't save. Check your connection.", "#E2632B");
+  } finally { TA.saving = false; btn.classList.remove("is-loading"); btn.disabled = false; }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element)) return;
+  if (t.closest("[data-ta-open]")) { openAssign(); return; }
+  const zoom = t.closest("[data-tr-zoom]"); if (zoom) { trZoom(zoom.dataset.trZoom, zoom.dataset.alt || ""); return; }
+  if (!t.closest("#ta-root")) return;
+  const course = t.closest("[data-ta-course]"); if (course) {
+    const c = courseById(course.dataset.taCourse); if (!c) return;
+    const a = assignFor(c); TA.course = c.id; TA.q = ""; TA.draft = { mode: a.mode, emails: new Set(a.emails) };
+    renderAssign("fwd"); return;
+  }
+  if (t.closest("[data-ta-back]")) { TA.course = null; TA.draft = null; renderAssign("back"); return; }
+  const mode = t.closest("[data-ta-mode]"); if (mode) { TA.draft.mode = mode.dataset.taMode; renderAssign(); return; }
+  const person = t.closest("[data-ta-person]"); if (person) {
+    const em = person.dataset.taPerson; const on = !TA.draft.emails.has(em);
+    on ? TA.draft.emails.add(em) : TA.draft.emails.delete(em);
+    person.classList.toggle("is-on", on); person.setAttribute("aria-checked", String(on));
+    const n = TA.draft.emails.size; const sm = $('[data-ta-mode="selected"] small'); if (sm) sm.textContent = n ? `${n} selected` : "Pick people below";
+    const fn = $(".ta-foot-note"); if (fn) fn.textContent = n ? `Only the ${n} ${n === 1 ? "person" : "people"} you picked will see it. Admins can always preview it.` : "No one will see this course until you pick people.";
+    return;
+  }
+  if (t.closest("[data-ta-all]")) { const q = lower(TA.q.trim()); taPeople().filter((p) => !q || lower(p.name).includes(q) || p.email.includes(q)).forEach((p) => TA.draft.emails.add(p.email)); taRenderList(); return; }
+  if (t.closest("[data-ta-none]")) { TA.draft.emails.clear(); taRenderList(); return; }
+  if (t.closest("[data-ta-save]")) { taSave(t.closest("[data-ta-save]")); return; }
+});
+document.addEventListener("input", (e) => { if (e.target instanceof Element && e.target.id === "ta-q") { TA.q = e.target.value; taRenderList(); } });
+
+/* Screenshot zoom (training steps) */
+function trZoom(src, alt) {
+  if (!src) return;
+  $(".tp-lightbox")?.remove();
+  const box = document.createElement("div");
+  box.className = "tp-lightbox"; box.setAttribute("role", "dialog"); box.setAttribute("aria-modal", "true"); box.setAttribute("aria-label", alt || "Screenshot");
+  box.innerHTML = `<figure><img src="${esc(src)}" alt="${esc(alt)}"/>${alt ? `<figcaption>${esc(alt)}</figcaption>` : ""}</figure><button type="button" class="tp-lb-close" aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 20)}</button>`;
+  document.body.appendChild(box);
+  requestAnimationFrame(() => box.classList.add("is-open"));
+  const close = () => { box.classList.remove("is-open"); document.removeEventListener("keydown", key, true); setTimeout(() => box.remove(), 220); };
+  const key = (ev) => { if (ev.key === "Escape" || ev.key.startsWith("Arrow")) { ev.preventDefault(); ev.stopImmediatePropagation(); if (ev.key === "Escape") close(); } };
+  document.addEventListener("keydown", key, true);
+  box.addEventListener("click", close);
+  box.querySelector(".tp-lb-close").focus({ preventScroll: true });
+}

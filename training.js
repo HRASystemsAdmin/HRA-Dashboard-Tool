@@ -15,6 +15,11 @@
      steps      a short walkthrough revealed one step at a time
      resources  a list of videos/documents; tap each one (optional: true lets people continue anyway)
      complete   the finish line
+   Screenshots:  image: { src, alt }  or  images: [ ... ]  on a content/action step (tap to enlarge).
+   Who sees a course: admins choose in Training → "Assign courses". Until then a course is
+                      only for assigned people, unless it has  assign: "everyone"  below.
+   Setup guides:      kind: "guide"  (category "setup"). Guides are not courses: they're for
+                      everyone, always, and show in the Account setup section.
    Links: { label, key } uses links below · { label, url } a direct address · { label, course } opens another course.
    ========================================================================== */
 
@@ -194,6 +199,7 @@
 
     categories: [
       { id: "onboarding", label: "Onboarding" },
+      { id: "setup", label: "Account setup", sub: "Step-by-step guides to set up your accounts and apps. Available to everyone." },
       { id: "guides", label: "Training guides" },
       { id: "tools", label: "Tools and systems" },
       { id: "industry", label: "Industry knowledge" },
@@ -205,7 +211,7 @@
 
     courses: [
       {
-        id: "onboarding-contractor", category: "onboarding", icon: "rocket", color: "orange",
+        id: "onboarding-contractor", category: "onboarding", icon: "rocket", color: "orange", assign: "everyone",
         title: "Onboarding - Contractor", minutes: 20,
         summary: "Your first steps at HRA: our values, the Team Site, email, Zoom, Workable and where to get help.",
         modules: [
@@ -335,6 +341,80 @@
             { id: "done", type: "complete",
               title: "You're all set!",
               text: "You've finished your contractor onboarding. Welcome to the team. We're glad you're here!" }
+          ] }
+        ]
+      },
+      /* ---------------- ACCOUNT SETUP GUIDES (not courses: everyone can open them) ---------------- */
+      {
+        id: "setup-windows365", kind: "guide", category: "setup", icon: "monitor", color: "navy",
+        title: "Windows 365 Setup", minutes: 10,
+        summary: "Install Windows 365 and connect to the shared BlueAgent cloud PC. Ten simple steps, once per computer.",
+        modules: [
+          { id: "before", title: "Before you begin", steps: [
+            { id: "intro", type: "content", visual: "hello:navy",
+              title: "Windows 365 Setup",
+              text: "Ten simple steps, about ten minutes, and you only do it once per computer. Every screen has a screenshot, so you always know where to click.",
+              chips: ["Install", "Sign in", "Pin it", "Every day"] },
+            { id: "account", type: "action",
+              title: "Which account to use",
+              text: "You'll sign in only with the shared account blueagent@hunterrecruitment.net. Never use your own account.",
+              bullets: ["Message Juan Rochin before you start", "He'll send you the password, then a text code when you sign in"],
+              callout: { tone: "warn", text: "Never share the password or the code with anyone, and never save the password in a document." },
+              confirm: "I messaged Juan and I'm ready" },
+            { id: "account-quiz", type: "quiz",
+              title: "Quick check",
+              question: "Which account do you use to sign in to Windows 365?",
+              options: ["My own HRA email", "blueagent@hunterrecruitment.net", "Any account that's already signed in"], answer: 1,
+              explain: "Always the shared BlueAgent account. Never your own." }
+          ] },
+          { id: "install", title: "Install", steps: [
+            { id: "s01", type: "content", title: "Click the Start button",
+              text: "It's the Windows logo at the bottom of your screen.",
+              image: { src: "assets/training/w365/w365-01.jpg", alt: "Windows taskbar with the Start button highlighted" } },
+            { id: "s02", type: "content", title: "Open the Microsoft Store",
+              text: "Type Microsoft Store in the search box and open it.",
+              image: { src: "assets/training/w365/w365-02.jpg", alt: "Start search showing Microsoft Store" } },
+            { id: "s03", type: "content", title: "Click the Store's search bar",
+              text: "It's at the top of the Microsoft Store window.",
+              image: { src: "assets/training/w365/w365-03.jpg", alt: "Search bar at the top of the Microsoft Store" } },
+            { id: "s04", type: "content", title: "Search Windows 365",
+              text: "Type Windows 365 and select Windows 365 – App.",
+              image: { src: "assets/training/w365/w365-04.jpg", alt: "Store search results with Windows 365 App highlighted" } },
+            { id: "s05", type: "action", title: "Get, then Open",
+              text: "Click Get. When it finishes installing, click Open.",
+              image: { src: "assets/training/w365/w365-05.jpg", alt: "Windows 365 install screen with the Open button" },
+              confirm: "Windows 365 is installed and open" }
+          ] },
+          { id: "signin", title: "Sign in", steps: [
+            { id: "s06", type: "content", title: "Use another account",
+              text: "Click Use another account. Don't pick your own name, even if it shows up.",
+              image: { src: "assets/training/w365/w365-06.jpg", alt: "Pick an account screen with Use another account highlighted" } },
+            { id: "s07", type: "content", title: "Enter the BlueAgent email and password",
+              text: "Enter blueagent@hunterrecruitment.net and the password Juan sent you. When it asks you to verify, choose Text, then let Juan know.",
+              images: [
+                { src: "assets/training/w365/w365-07a.jpg", alt: "Microsoft sign-in screen asking for the email address" },
+                { src: "assets/training/w365/w365-07b.jpg", alt: "Verify your identity screen with the Text option highlighted" }
+              ] },
+            { id: "s08", type: "action", title: "Enter the code",
+              text: "Type the code Juan sends you and click Verify.",
+              image: { src: "assets/training/w365/w365-08.jpg", alt: "Enter code screen with the code box highlighted" },
+              confirm: "I'm signed in" }
+          ] },
+          { id: "pin", title: "Pin it", steps: [
+            { id: "s09", type: "action", title: "Pin it to the taskbar",
+              text: "In Start, right-click Windows 365 and choose Pin to taskbar, so it's always one click away.",
+              image: { src: "assets/training/w365/w365-09.jpg", alt: "Start menu right-click options for Windows 365" },
+              callout: { tone: "info", text: "Choose Pin to taskbar (not Pin to Start)." },
+              confirm: "Windows 365 is pinned to my taskbar" }
+          ] },
+          { id: "daily", title: "Every day", steps: [
+            { id: "s10", type: "action", title: "Connect every day",
+              text: "Open Windows 365 and click Connect. Enter the BlueAgent email and password, check Remember me, and click OK.",
+              image: { src: "assets/training/w365/w365-10.jpg", alt: "Windows Security credentials window with Remember me and OK highlighted" },
+              confirm: "I connected to the cloud PC" },
+            { id: "done", type: "complete",
+              title: "You're all set!",
+              text: "Windows 365 is ready on this computer. Questions or stuck? Contact Juan Rochin." }
           ] }
         ]
       }
