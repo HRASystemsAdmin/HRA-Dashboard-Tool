@@ -2758,14 +2758,17 @@ const PL_COLS = [
   { key: "statusLabel", label: "Status",                          w: 8,    xw: 18 },
   { key: "daysOpen",    label: "Days since submitted",            w: 6,    xw: 12, extra: true, num: true },
   { key: "hm",          label: "Hiring Manager",                  w: 9,    xw: 18, extra: true, manual: true },
-  { key: "reqCode",     label: "Requisition #",                   w: 8,    xw: 12, extra: true, manual: true }
+  { key: "reqCode",     label: "Requisition #",                   w: 8,    xw: 12, extra: true, manual: true },
+  // Client-only column: shown just for that client (typed in by the account manager).
+  { key: "appStatus",   label: "Application Status",              w: 10,   xw: 22, manual: true, only: "Phoenix Products" }
 ];
+const colForClient = (def, client = PL.client) => !def.only || sameName(def.only, client || "");
 const COL_BY_KEY = Object.fromEntries(PL_COLS.map((c) => [c.key, c]));
 const defaultCols = () => PL_COLS.map((c) => ({ key: c.key, on: !c.extra }));
 
 function cellValue(r, key) {
   if (key === "statusLabel") return PSTATUS[r.status]?.short || "";
-  if (key === "startDate" || key === "hm" || key === "reqCode") return PL.edits?.[r.id]?.[key] || "";   // typed in by the account manager
+  if (key === "startDate" || key === "hm" || key === "reqCode" || key === "appStatus") return PL.edits?.[r.id]?.[key] || "";   // typed in by the account manager
   if (key === "stage") return r.stage ? r.stage + (r.dq ? " (disqualified)" : "") : "";
   if (key === "daysOpen") {
     if (!r.submitted) return "";
@@ -2774,8 +2777,8 @@ function cellValue(r, key) {
   }
   return r[key] ?? "";
 }
-function visibleCols() {
-  const list = (PL.cols || defaultCols()).filter((c) => c.on && COL_BY_KEY[c.key]).map((c) => COL_BY_KEY[c.key]);
+function visibleCols(client = PL.client) {
+  const list = (PL.cols || defaultCols()).filter((c) => c.on && COL_BY_KEY[c.key] && colForClient(COL_BY_KEY[c.key], client)).map((c) => COL_BY_KEY[c.key]);
   return list.length ? list : [COL_BY_KEY.name];
 }
 
@@ -2783,8 +2786,12 @@ function visibleCols() {
 function normalizeCols(saved) {
   if (Array.isArray(saved) && saved.some((c) => ["interview", "hired", "roleHired"].includes(c?.key))) return defaultCols();
   const known = (Array.isArray(saved) ? saved : []).filter((c) => COL_BY_KEY[c?.key]);
-  const missing = PL_COLS.filter((c) => !known.some((k) => k.key === c.key)).map((c) => ({ key: c.key, on: !c.extra && !known.length }));
-  const out = [...known.map((c) => ({ key: c.key, on: Boolean(c.on) })), ...missing];
+  const missing = PL_COLS.filter((c) => !known.some((k) => k.key === c.key)).map((c) => ({ key: c.key, on: !c.extra && (!known.length || Boolean(c.only)) }));
+  const out = [...known.map((c) => ({ key: c.key, on: Boolean(c.on) }))];
+  for (const m of missing) {   // a new client-only column goes right after Requisition #
+    const at = COL_BY_KEY[m.key].only ? out.findIndex((c) => c.key === "reqCode") : -1;
+    at >= 0 ? out.splice(at + 1, 0, m) : out.push(m);
+  }
   const name = out.find((c) => c.key === "name"); if (name) name.on = true;
   return out;
 }
@@ -3060,8 +3067,8 @@ function watchClientEdits() {
     if (PL.noteOpen && !$("#note-modal")?.hidden) renderNoteBody(PL.noteOpen);
   });
 }
-/* Manual fields the account manager types in (Start Date, Hiring Manager, Requisition #). Saved per client in Firebase, never touched by the Workable sync. */
-const MANUAL = { startDate: { label: "Start date", type: "date" }, hm: { label: "Hiring manager", type: "text", max: 80, ph: "Name" }, reqCode: { label: "Requisition #", type: "text", max: 40, ph: "Req #" } };
+/* Manual fields the account manager types in (Start Date, Hiring Manager, Requisition #, and Application Status for Phoenix Products). Saved per client in Firebase, never touched by the Workable sync. */
+const MANUAL = { startDate: { label: "Start date", type: "date" }, hm: { label: "Hiring manager", type: "text", max: 80, ph: "Name" }, reqCode: { label: "Requisition #", type: "text", max: 40, ph: "Req #" }, appStatus: { label: "Application status", type: "text", max: 60, ph: "Status" } };
 function openStartPicker(btn) {
   const id = btn.dataset.sd, key = btn.dataset.sdKey || "startDate", f = MANUAL[key] || MANUAL.startDate, cur = PL.edits?.[id]?.[key] || "";
   const td = btn.closest("td");
@@ -3336,11 +3343,11 @@ function colsPopHTML() {
     </div>
     <p class="cols-hint">Drag to reorder, switch to show or hide. Saved to your account.</p>
     <ul class="cols-list" id="cols-list">
-      ${PL.cols.map((c, i) => {
+      ${PL.cols.filter((c) => colForClient(COL_BY_KEY[c.key])).map((c, i) => {
         const def = COL_BY_KEY[c.key];
         return `<li class="col-item${c.on ? " is-on" : ""}" data-col="${c.key}">
           <button type="button" class="col-grip" data-col-grip aria-label="Move ${esc(def.label)}" title="Drag, or use the arrow keys">${GRIP}</button>
-          <span class="col-label">${esc(def.label)}${def.extra ? `<span class="col-new">Extra</span>` : ""}</span>
+          <span class="col-label">${esc(def.label)}${def.only ? `<span class="col-new">${esc(def.only)} only</span>` : def.extra ? `<span class="col-new">Extra</span>` : ""}</span>
           ${def.locked
             ? `<span class="col-lock" title="Always shown">Always on</span>`
             : `<button type="button" class="switch" role="switch" aria-checked="${c.on}" data-col-toggle="${c.key}" aria-label="Show ${esc(def.label)}"><span></span></button>`}
@@ -3383,7 +3390,12 @@ function startColDrag(e, grip) {
     li.classList.remove("is-dragging"); list.classList.remove("is-sorting");
     document.body.classList.remove("is-col-dragging");
     const order = [...list.children].map((x) => x.dataset.col);
-    PL.cols.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+    { // columns not shown in this list (another client's column) keep their place next to the same neighbour
+      const old = PL.cols.map((c) => c.key);
+      const next = order.map((k) => PL.cols.find((c) => c.key === k)).filter(Boolean);
+      PL.cols.filter((c) => !order.includes(c.key)).forEach((h) => { const prev = old[old.indexOf(h.key) - 1]; next.splice(next.findIndex((c) => c.key === prev) + 1, 0, h); });
+      PL.cols.splice(0, PL.cols.length, ...next);
+    }
     saveColPrefs(); renderSheet();
   };
   window.addEventListener("pointermove", move, { passive: false }); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
@@ -3402,7 +3414,7 @@ function renderNoteBody(id) {
   const st = PSTATUS[r.status] || PSTATUS.in_process;
   const D = (k) => (r[k] ? fmtDay(r[k]) : "");
   const fields = [["Submitted to AM", D("dAM")], ["Submitted to HM", D("submitted")], ["Interview requested", D("dIR")], ["Interview scheduled", D("dIS")],
-    ["Offer prep", D("dOP")], ["Offer accepted", D("dOA")], ["Start date", cellValue(r, "startDate") ? fmtDay(cellValue(r, "startDate")) : ""], ["Hiring manager", cellValue(r, "hm")], ["Requisition #", cellValue(r, "reqCode")], ["Recruiter", r.recruiter], ["Workable status", cellValue(r, "stage")]].filter(([, v]) => v);
+    ["Offer prep", D("dOP")], ["Offer accepted", D("dOA")], ["Start date", cellValue(r, "startDate") ? fmtDay(cellValue(r, "startDate")) : ""], ["Hiring manager", cellValue(r, "hm")], ["Requisition #", cellValue(r, "reqCode")], ["Application status", cellValue(r, "appStatus")], ["Recruiter", r.recruiter], ["Workable status", cellValue(r, "stage")]].filter(([, v]) => v);
   const team = (PL.teamNotes?.[r.id] || []).slice().sort((x, y) => String(y.at).localeCompare(String(x.at)));
   const draft = $("#tn-text")?.value || "";
   $("#note-body").innerHTML = `
@@ -3545,7 +3557,7 @@ async function downloadWorkbook(btn) {
       while (used.has(name)) name = name.slice(0, 28) + " " + (used.size + 1);
       used.add(name);
       const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 2 }] });
-      const xcols = visibleCols();
+      const xcols = visibleCols(c.name);
       const lastCol = String.fromCharCode(64 + Math.min(xcols.length, 26));
       ws.columns = xcols.map((col) => ({ width: col.xw }));
       const extra = (WK.clients || {})[c.name] || {};
