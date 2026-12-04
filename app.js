@@ -7655,9 +7655,15 @@ const NA_SEED = [
 const naId = () => "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const naScore = (n) => (n.impact && n.urgency && n.effort) ? Math.round((n.impact * n.urgency / n.effort) * 10) / 10 : 0;
 const naFmt = (v) => (Math.round(v * 10) / 10).toFixed(1);
+/* Ranking: highest score first (ties: the one added first). A need moved by hand keeps its
+   place (manualRank) until you reset it. Completed needs leave the ranking and go to the archive. */
 function naRanked(items = NA.items) {
-  const active = items.filter((n) => n.status !== "Done").sort((a, b) => (b.deadline - a.deadline) || (naScore(b) - naScore(a)) || String(a.createdAt).localeCompare(String(b.createdAt)));
-  const done = items.filter((n) => n.status === "Done");
+  const open = items.filter((n) => n.status !== "Done");
+  const auto = open.filter((n) => !n.manualRank).sort((a, b) => (naScore(b) - naScore(a)) || String(a.createdAt).localeCompare(String(b.createdAt)));
+  const manual = open.filter((n) => n.manualRank).sort((a, b) => (a.manualRank - b.manualRank) || String(a.movedAt || "").localeCompare(String(b.movedAt || "")));
+  const active = [...auto];
+  manual.forEach((n) => active.splice(Math.min(Math.max(n.manualRank - 1, 0), active.length), 0, n));
+  const done = items.filter((n) => n.status === "Done").sort((a, b) => String(b.completedAt || "").localeCompare(String(a.completedAt || "")));
   active.forEach((n, i) => { n._rank = i + 1; }); done.forEach((n) => { n._rank = null; });
   return { active, done };
 }
@@ -7675,7 +7681,10 @@ async function naOpen() {
   }
   naRender();
 }
+let naSaveTimer = null;
+function naSaveSoon() { clearTimeout(naSaveTimer); naSaveTimer = setTimeout(() => naSave(), 700); }
 async function naSave(msg) {
+  clearTimeout(naSaveTimer);
   try { await state.store.saveNeeds({ items: NA.items.map(({ _rank, ...n }) => n), updatedAt: new Date().toISOString(), updatedBy: state.user?.name || "" }); if (msg) toast(msg, "var(--s-done)"); return true; }
   catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); return false; }
 }
@@ -7697,21 +7706,25 @@ function naListHtml() {
       <div class="na-empty-btns"><button type="button" class="btn btn-ghost" data-na-seed>Load starting list (14)</button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div></div>`;
   const { active, done } = naRanked();
   const max = Math.max(...active.map(naScore), 1);
-  const row = (n, i) => { const s = naScore(n); return `
-    <button type="button" class="na-row${n.status === "Parked" ? " is-parked" : ""}${n.status === "Done" ? " is-done" : ""}" data-na-row="${esc(n.id)}" style="--i:${Math.min(i, 20)}">
+  const UP = svgI('<path d="M6 15l6-6 6 6"/>', 16), DOWN = svgI('<path d="M6 9l6 6 6-6"/>', 16), TICK = svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 15);
+  const row = (n, i, last) => { const s = naScore(n); const isDone = n.status === "Done"; return `
+    <div role="button" tabindex="0" class="na-row${n.status === "Parked" ? " is-parked" : ""}${isDone ? " is-done" : ""}${n.manualRank && !isDone ? " is-moved" : ""}" data-na-row="${esc(n.id)}" style="--i:${Math.min(i, 20)}" aria-label="Edit ${esc(n.need)}">
+      <button type="button" class="na-tick${isDone ? " is-on" : ""}" data-na-done="${esc(n.id)}" aria-pressed="${isDone}" title="${isDone ? "Mark as not complete" : "Mark complete"}" aria-label="${isDone ? "Mark as not complete" : "Mark complete"}">${TICK}</button>
       <span class="na-rank${n._rank && n._rank <= 3 ? " is-top" : ""}">${n._rank ?? "✓"}</span>
-      <span class="na-main"><strong>${esc(n.need)}</strong><small>${esc(n.by || "No one named")}${n.deadline ? ` · <em class="na-dl">Deadline</em>` : ""}</small></span>
+      <span class="na-main"><strong>${esc(n.need)}</strong><small>${esc(n.by || "No one named")}${n.deadline ? ` · <em class="na-dl">Deadline</em>` : ""}${isDone && n.completedAt ? ` · Completed ${esc(new Date(n.completedAt).toLocaleDateString())}` : ""}${n.manualRank && !isDone ? ` · <em class="na-moved">Moved by hand</em> <button type="button" class="na-reset" data-na-reset="${esc(n.id)}" title="Put it back where its score places it">Back to score order</button>` : ""}</small></span>
       <span class="na-iue" aria-label="Impact ${n.impact}, Urgency ${n.urgency}, Effort ${n.effort}"><i title="Impact">${n.impact}</i><i title="Urgency">${n.urgency}</i><i title="Effort">${n.effort}</i></span>
       <span class="na-score"><b>${naFmt(s)}</b><span class="na-bar"><span style="width:${Math.max(6, (s / max) * 100)}%"></span></span></span>
-      <span class="na-st st-${esc(n.status.toLowerCase().replace(/\s+/g, "-"))}">${esc(n.status)}</span>
-    </button>`; };
+      <span class="na-st st-${esc(n.status.toLowerCase().replace(/\s+/g, "-"))}">${esc(isDone ? "Complete" : n.status)}</span>
+      ${isDone ? `<span class="na-move"></span>` : `<span class="na-move"><button type="button" data-na-move="${esc(n.id)}:up" ${i === 0 ? "disabled" : ""} title="Move up" aria-label="Move up">${UP}</button><button type="button" data-na-move="${esc(n.id)}:down" ${last ? "disabled" : ""} title="Move down" aria-label="Move down">${DOWN}</button></span>`}
+    </div>`; };
   return head + `
     <div class="na-bar-top">
-      <p class="na-sum"><strong>${active.length}</strong> ranked${done.length ? ` · ${done.length} done` : ""}<span>Score = Impact × Urgency ÷ Effort. Deadline items go first.</span></p>
+      <p class="na-sum"><strong>${active.length}</strong> ranked${done.length ? ` · ${done.length} completed` : ""}<span>Ranked by score (Impact × Urgency ÷ Effort). Use the arrows to move a need by hand; tick it when it's done.</span></p>
       <div class="na-actions"><button type="button" class="btn btn-ghost" data-na-xlsx><span class="btn-text">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Excel</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div>
     </div>
-    <div class="na-cols" aria-hidden="true"><span>#</span><span>Need</span><span class="na-iue"><i>I</i><i>U</i><i>E</i></span><span>Score</span><span>Status</span></div>
-    <div class="na-list">${active.map(row).join("")}${done.length ? `<div class="na-sep">Done</div>${done.map((n, i) => row(n, active.length + i)).join("")}` : ""}</div>`;
+    <div class="na-cols" aria-hidden="true"><span></span><span>#</span><span>Need</span><span class="na-iue"><i>I</i><i>U</i><i>E</i></span><span>Score</span><span>Status</span><span>Move</span></div>
+    <div class="na-list">${active.length ? active.map((n, i) => row(n, i, i === active.length - 1)).join("") : `<p class="na-allclear">Everything is complete. Nice work.</p>`}</div>
+    ${done.length ? `<details class="na-archive"${NA.archiveOpen ? " open" : ""}><summary>${svgI('<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>', 17)}<span>Completed</span><b>${done.length}</b>${CHEV}</summary><div class="na-list">${done.map((n, i) => row(n, i, false)).join("")}</div></details>` : ""}`;
 }
 function naFormHtml() {
   const n = NA.edit;
@@ -7739,7 +7752,7 @@ function naFormHtml() {
 
       <div class="na-score-box">
         <div class="na-scales">${NA_SCALE.map(scale).join("")}</div>
-        <label class="na-deadline"><input type="checkbox" id="na-deadline"${n.deadline ? " checked" : ""} /><span class="na-sw"></span><span><strong>Has a hard deadline</strong><small>Goes to the top, whatever its score.</small></span></label>
+        <label class="na-deadline"><input type="checkbox" id="na-deadline"${n.deadline ? " checked" : ""} /><span class="na-sw"></span><span><strong>Has a hard deadline</strong><small>Shows a Deadline tag. The rank still follows the score; move it by hand if it must go first.</small></span></label>
         <div class="na-result" id="na-result" aria-live="polite"></div>
       </div>
     </div>
@@ -7768,8 +7781,8 @@ function naLive() {
   box.classList.add("is-ready");
   box.innerHTML = `
     <div class="na-res-score"><span>Score</span><b>${naFmt(s)}</b><small>${n.impact} × ${n.urgency} ÷ ${n.effort}</small></div>
-    <div class="na-res-rank"><span>Ranks</span><b>${me ? `#${me._rank}` : "Done"}</b><small>${me ? `of ${active.length}${n.deadline ? " · deadline" : ""}` : "not ranked"}</small></div>
-    <p class="na-res-say">${me ? (me._rank <= 3 ? "Top three: this is what you work on next." : me._rank <= Math.ceil(active.length / 2) ? "Upper half: worth planning soon." : "Lower half: it waits until the items above are done.") : "Marked done, so it leaves the ranking."}</p>`;
+    <div class="na-res-rank"><span>Ranks</span><b>${me ? `#${me._rank}` : "Done"}</b><small>${me ? `of ${active.length}${n.manualRank ? " · moved by hand" : ""}` : "not ranked"}</small></div>
+    <p class="na-res-say">${me ? (me._rank <= 3 ? "Top three: this is what you work on next." : me._rank <= Math.ceil(active.length / 2) ? "Upper half: worth planning soon." : "Lower half: it waits until the items above are done.") : "Marked complete, so it moves to the Completed archive."}</p>`;
 }
 function naNew() {
   NA.edit = { id: naId(), need: "", by: "", example: "", impact: 0, urgency: 0, effort: 0, deadline: false, status: "New", answers: NA_Q.map(() => ""), qv: 2, createdAt: new Date().toISOString() };
@@ -7788,9 +7801,11 @@ async function naCommit(btn) {
   btn.classList.add("is-loading"); btn.disabled = true;
   const prev = NA.items;
   n.updatedAt = new Date().toISOString();
+  if (n.status === "Done" && !n.completedAt) { n.completedAt = n.updatedAt; n.manualRank = null; }
+  if (n.status !== "Done") n.completedAt = null;
   NA.items = prev.some((x) => x.id === n.id) ? prev.map((x) => x.id === n.id ? n : x) : [...prev, n];
   const { active } = naRanked(); const me = active.find((x) => x.id === n.id);
-  const ok = await naSave(me ? `Saved: ranks #${me._rank} of ${active.length}` : "Saved as done");
+  const ok = await naSave(me ? `Saved: ranks #${me._rank} of ${active.length}` : "Saved and moved to Completed");
   if (!ok) { NA.items = prev; btn.classList.remove("is-loading"); btn.disabled = false; return; }
   NA.flash = n.id; NA.edit = null; NA.view = "list"; naRender("back");
 }
@@ -7819,24 +7834,31 @@ async function naExcel(btn) {
     const head = (ws, r, labels) => { const row = ws.getRow(r); labels.forEach((l, i) => { const c = row.getCell(i + 1); c.value = l; c.font = { name: "Arial", bold: true, color: { argb: "FFFFFFFF" }, size: 10 }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } }; c.alignment = { vertical: "middle", horizontal: "center", wrapText: true }; c.border = box; }); row.height = 22; };
     const title = (ws, t, s) => { ws.getCell("A1").value = t; ws.getCell("A1").font = { name: "Arial", bold: true, size: 16, color: { argb: "FF0A1E3F" } }; ws.getCell("A2").value = s; ws.getCell("A2").font = { name: "Arial", size: 10, color: { argb: "FF62789A" } }; };
     const { active, done } = naRanked(); const all = [...active, ...done];
-
-    const ws = wb.addWorksheet("Register", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
-    title(ws, "Register: everything we heard, ranked", `Score = Impact × Urgency ÷ Effort. Deadline items go first. Exported ${new Date().toLocaleString()} by ${state.user?.name || ""}.`);
-    head(ws, 4, ["Rank", "Need", "Raised by", "Impact", "Urgency", "Effort", "Score", "Deadline", "Status", "Example and number"]);
-    all.forEach((n, i) => {
-      const r = 5 + i; const row = ws.getRow(r);
-      row.values = [n._rank ?? "Done", n.need, n.by, n.impact, n.urgency, n.effort, { formula: `ROUND(D${r}*E${r}/F${r},1)`, result: naScore(n) }, n.deadline ? "Yes" : "", n.status, n.example || ""];
-      row.eachCell({ includeEmpty: true }, (c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 || col === 7, color: { argb: col === 7 || col === 1 ? NAVY : "FF0A1E3F" } }; c.alignment = { vertical: "middle", wrapText: col === 2 || col === 10, horizontal: [1, 4, 5, 6, 7, 8, 9].includes(col) ? "center" : "left" }; });
-      ws.getCell(`G${r}`).numFmt = "0.0";
-      [4, 5, 6].forEach((col) => { row.getCell(col).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF7CC" } }; });
-    });
-    [7, 46, 16, 9, 9, 9, 9, 10, 12, 40].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    const sheet = (name, heading, sub, list, isDone) => {
+      const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
+      title(ws, heading, sub);
+      head(ws, 4, [isDone ? "Completed" : "Rank", "Need", "Raised by", "Impact", "Urgency", "Effort", "Score", isDone ? "Deadline" : "Placed by", "Deadline", "Example and number"].filter((_, k) => !(isDone && k === 8)));
+      list.forEach((n, i) => {
+        const r = 5 + i; const row = ws.getRow(r);
+        const first = isDone ? (n.completedAt ? new Date(n.completedAt).toLocaleDateString() : "") : n._rank;
+        row.values = isDone
+          ? [first, n.need, n.by, n.impact, n.urgency, n.effort, { formula: `ROUND(D${r}*E${r}/F${r},1)`, result: naScore(n) }, n.deadline ? "Yes" : "", n.example || ""]
+          : [first, n.need, n.by, n.impact, n.urgency, n.effort, { formula: `ROUND(D${r}*E${r}/F${r},1)`, result: naScore(n) }, n.manualRank ? "Moved by hand" : "Score", n.deadline ? "Yes" : "", n.example || ""];
+        const wide = isDone ? 9 : 10;
+        row.eachCell({ includeEmpty: true }, (c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 || col === 7, color: { argb: col === 7 || col === 1 ? NAVY : "FF0A1E3F" } }; c.alignment = { vertical: "middle", wrapText: col === 2 || col === wide, horizontal: col === 2 || col === 3 || col === wide ? "left" : "center" }; });
+        ws.getCell(`G${r}`).numFmt = "0.0";
+        [4, 5, 6].forEach((col) => { row.getCell(col).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF7CC" } }; });
+      });
+      (isDone ? [12, 46, 16, 9, 9, 9, 9, 10, 40] : [7, 46, 16, 9, 9, 9, 9, 14, 10, 40]).forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+    };
+    sheet("Register", "Register: ranked list", `Ranked by score (Impact × Urgency ÷ Effort); "Moved by hand" rows were placed manually. Same order as the dashboard. Exported ${new Date().toLocaleString()} by ${state.user?.name || ""}.`, active, false);
+    if (done.length) sheet("Completed", "Completed needs", "Ticked as complete on the dashboard, newest first.", done, true);
 
     const qa = wb.addWorksheet("What I heard", { views: [{ state: "frozen", ySplit: 4, xSplit: 2, showGridLines: false }] });
     title(qa, `What I heard: answers to the ${NA_Q.length} questions`, "One row per need, same order as the register.");
     head(qa, 4, ["Rank", "Need", ...NA_Q.map((q, i) => `${i + 1}. ${q}`)]);
     qa.getRow(4).height = 60;
-    all.forEach((n, i) => { const row = qa.getRow(5 + i); row.values = [n._rank ?? "Done", n.need, ...naAns(n)]; row.eachCell({ includeEmpty: true }, (c) => { c.border = box; c.font = { name: "Arial", size: 10 }; c.alignment = { vertical: "top", wrapText: true }; }); });
+    all.forEach((n, i) => { const row = qa.getRow(5 + i); row.values = [n._rank ?? "Completed", n.need, ...naAns(n)]; row.eachCell({ includeEmpty: true }, (c) => { c.border = box; c.font = { name: "Arial", size: 10 }; c.alignment = { vertical: "top", wrapText: true }; }); });
     qa.getColumn(1).width = 7; qa.getColumn(2).width = 34; for (let k = 3; k < 3 + NA_Q.length; k++) qa.getColumn(k).width = 38;
 
     const sc = wb.addWorksheet("Scoring", { views: [{ showGridLines: false }] });
@@ -7844,7 +7866,7 @@ async function naExcel(btn) {
     head(sc, 4, ["Grade", "1", "3", "5"]);
     NA_SCALE.forEach((s, i) => { const row = sc.getRow(5 + i); row.values = [`${s.label}: ${s.q.toLowerCase()}`, s.hint[0], s.hint[2], s.hint[4]]; row.eachCell((c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 }; c.alignment = { vertical: "middle", horizontal: col === 1 ? "left" : "center" }; }); });
     sc.getCell("A9").value = "Score = Impact × Urgency ÷ Effort"; sc.getCell("A9").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
-    sc.getCell("A10").value = "Rule: anything with a hard deadline goes first, whatever its score."; sc.getCell("A10").font = { name: "Arial", size: 10 };
+    sc.getCell("A10").value = "Ranked by score, highest first (ties: the one added first). A need can be moved by hand when something is urgent; Deadline is a tag."; sc.getCell("A10").font = { name: "Arial", size: 10 };
     [34, 18, 18, 22].forEach((w, i) => { sc.getColumn(i + 1).width = w; });
 
     const buf = await wb.xlsx.writeBuffer();
@@ -7861,6 +7883,10 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-na-new]")) { naNew(); return; }
   if (t.closest("[data-na-seed]")) { naSeed(t.closest("[data-na-seed]")); return; }
   if (t.closest("[data-na-xlsx]")) { naExcel(t.closest("[data-na-xlsx]")); return; }
+  const tick = t.closest("[data-na-done]"); if (tick) { naToggleDone(tick.dataset.naDone, tick); return; }
+  const mv = t.closest("[data-na-move]"); if (mv) { const [id, dir] = mv.dataset.naMove.split(":"); naMove(id, dir); return; }
+  const rs = t.closest("[data-na-reset]"); if (rs) { naResetMove(rs.dataset.naReset); return; }
+  if (t.closest(".na-archive > summary")) { NA.archiveOpen = !t.closest("details").open; return; }
   const row = t.closest("[data-na-row]"); if (row) { naEditOpen(row.dataset.naRow); return; }
   if (t.closest("[data-na-back]")) { NA.edit = null; NA.view = "list"; naRender("back"); return; }
   if (t.closest("[data-na-save]")) { naCommit(t.closest("[data-na-save]")); return; }
@@ -7874,6 +7900,36 @@ document.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("change", (e) => { if (e.target instanceof Element && e.target.closest("#na .na-form") && NA.edit) { naReadForm(); naLive(); } });
+document.addEventListener("keydown", (e) => { const r = e.target instanceof Element && e.target.matches("#na [data-na-row]") ? e.target : null; if (r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); naEditOpen(r.dataset.naRow); } });
+// Move a need by hand (arrows). It keeps that place until "Back to score order".
+function naMove(id, dir) {
+  const { active } = naRanked(); const i = active.findIndex((x) => x.id === id); const j = dir === "up" ? i - 1 : i + 1;
+  if (i < 0 || j < 0 || j >= active.length) return;
+  const me = active[i], other = active[j], now = new Date().toISOString();
+  me.manualRank = j + 1; me.movedAt = now;
+  if (other.manualRank) { other.manualRank = i + 1; other.movedAt = now; }
+  NA.flash = me.id; naRender(); naSaveSoon();
+}
+function naResetMove(id) {
+  const n = NA.items.find((x) => x.id === id); if (!n) return;
+  n.manualRank = null; n.movedAt = null; NA.flash = id; naRender(); naSaveSoon();
+  toast(`Back to score order: #${naRanked().active.find((x) => x.id === id)?._rank}`);
+}
+// Tick = complete: leaves the ranking and moves to the Completed archive. Untick puts it back.
+async function naToggleDone(id, btn) {
+  const n = NA.items.find((x) => x.id === id); if (!n) return;
+  const was = { status: n.status, completedAt: n.completedAt, manualRank: n.manualRank, prevStatus: n.prevStatus };
+  const row = btn.closest(".na-row");
+  if (n.status !== "Done") {
+    n.prevStatus = n.status; n.status = "Done"; n.completedAt = new Date().toISOString(); n.manualRank = null;
+    btn.classList.add("is-on"); row?.classList.add("is-leaving");
+    await new Promise((r) => setTimeout(r, reduceMotion ? 0 : 380));
+  } else {
+    n.status = n.prevStatus && n.prevStatus !== "Done" ? n.prevStatus : "New"; n.completedAt = null; NA.flash = id;
+  }
+  naRender();
+  if (!(await naSave(n.status === "Done" ? "Completed: moved to the archive" : `Back on the list at #${naRanked().active.find((x) => x.id === id)?._rank}`))) { Object.assign(n, was); naRender(); }
+}
 document.addEventListener("input", (e) => { if (e.target instanceof Element && e.target.matches("#na [data-na-ans]")) { const d = e.target.closest("details"); const n = $$("[data-na-ans]", d).filter((x) => x.value.trim()).length; const sm = $("summary small", d); if (sm) sm.textContent = `${n} of ${NA_Q.length} answered · optional`; } });
 
 /* ==========================================================================

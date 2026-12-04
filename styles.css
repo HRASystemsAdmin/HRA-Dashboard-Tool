@@ -4465,3 +4465,40 @@ body.pz-on { overflow: hidden; }
   .tr-grid.is-tiles .tr-card { aspect-ratio: auto; }
   #training-root.is-home { min-height: 0; }
 }
+
+/* Needs assessment: tick to complete, move by hand, Completed archive */
+.na-cols, .na-row { grid-template-columns: 26px 34px minmax(0, 1fr) 104px 112px 96px 64px; gap: 12px; }
+.na-row { cursor: pointer; }
+.na-row:focus-visible { outline: 3px solid rgba(0,55,127,.25); outline-offset: 2px; }
+.na-row.is-moved { border-color: rgba(242,106,38,.35); background: linear-gradient(90deg, #FFF8F3, #fff 40%); }
+.na-tick { width: 24px; height: 24px; padding: 0; border-radius: 8px; border: 2px solid var(--line-strong); background: #fff; display: grid; place-items: center; color: transparent; cursor: pointer;
+  transition: background .2s, border-color .2s, color .2s, transform .3s var(--ease-spring); }
+.na-tick svg { stroke-width: 2.8; }
+.na-tick:hover { border-color: var(--s-done); color: rgba(14,159,126,.45); }
+.na-tick.is-on { background: var(--s-done); border-color: var(--s-done); color: #fff; transform: scale(1.08); }
+.na-row.is-leaving { animation: naLeave .38s var(--ease-out) forwards; pointer-events: none; }
+@keyframes naLeave { 40% { background: #EAF8F3; border-color: rgba(14,159,126,.4); } 100% { opacity: 0; transform: translateX(24px) scale(.98); } }
+.na-moved { font-style: normal; font-weight: 700; color: #C4521B; }
+.na-reset { border: 0; background: none; padding: 0 0 0 4px; font: inherit; font-size: 12px; font-weight: 600; color: var(--navy); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.na-move { display: flex; gap: 4px; justify-content: flex-end; }
+.na-move button { width: 28px; height: 28px; padding: 0; border-radius: 9px; border: 1px solid var(--line-strong); background: #fff; color: var(--navy); display: grid; place-items: center; cursor: pointer;
+  transition: background .15s, border-color .15s, transform .2s var(--ease-spring); }
+.na-move button:hover:not(:disabled) { background: var(--navy); border-color: var(--navy); color: #fff; transform: translateY(-1px); }
+.na-move button:disabled { opacity: .3; cursor: default; }
+.na-st.st-done { background: rgba(14,159,126,.12); color: var(--s-done); }
+.na-allclear { margin: 6px 0; padding: 18px; text-align: center; border: 1px dashed var(--line-strong); border-radius: 14px; color: var(--muted); }
+.na-archive { margin-top: 16px; border: 1px solid var(--line); border-radius: 16px; background: #FAFCFF; }
+.na-archive > summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 14px 16px; cursor: pointer; font-weight: 600; color: var(--ink); }
+.na-archive > summary::-webkit-details-marker { display: none; }
+.na-archive > summary > svg:first-child { color: var(--s-done); }
+.na-archive > summary b { padding: 2px 9px; border-radius: 999px; font-size: 12px; color: var(--s-done); background: rgba(14,159,126,.12); }
+.na-archive > summary > svg:last-child { margin-left: auto; color: var(--muted); transition: transform .25s var(--ease-out); }
+.na-archive[open] > summary > svg:last-child { transform: rotate(180deg); }
+.na-archive .na-list { padding: 0 10px 10px; animation: reveal .3s var(--ease-out); }
+.na-archive .na-row.is-done { opacity: .8; }
+.na-archive .na-row.is-done .na-main strong { text-decoration: line-through; text-decoration-color: rgba(98,120,154,.5); color: var(--muted); }
+@media (max-width: 760px) {
+  .na-row { grid-template-columns: 24px 30px minmax(0, 1fr) 56px 60px; gap: 8px; }
+  .na-row .na-iue, .na-row .na-st { display: none; }
+  .na-move button { width: 26px; height: 26px; }
+}
