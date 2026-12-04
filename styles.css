@@ -4414,3 +4414,30 @@ body.pz-on { overflow: hidden; }
 .tp-menu a:hover { background: #F2F5FA; }
 .tp-menu a svg { color: var(--navy); flex: none; }
 .tp-finish-acts a.btn { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+
+/* Training home: courses and setup guides as a vertical stack of wide rows */
+.tr-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.tr-card { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto auto; grid-template-areas: "ico title ring go" "ico sum ring go" "ico meta ring go";
+  column-gap: 20px; row-gap: 4px; align-items: center; min-height: 0; padding: 18px 22px; border-radius: 20px; }
+.tr-card::before { inset: 0 auto 0 0; width: 220px; height: auto; background: linear-gradient(90deg, color-mix(in srgb, var(--c1) 12%, #fff), transparent); }
+.tr-card-top { display: contents; }
+.tr-card-ico { grid-area: ico; align-self: center; width: 52px; height: 52px; }
+.tr-card .tr-ring, .tr-card .tr-soon { grid-area: ring; }
+.tr-card-title { grid-area: title; font-size: 17px; align-self: end; }
+.tr-card-sum { grid-area: sum; max-width: 720px; }
+.tr-card-meta { grid-area: meta; margin-top: 2px; padding-top: 4px; align-items: center; }
+.tr-card-meta .tr-aud { margin-top: 0; }
+.tr-card-go { grid-area: go; margin-top: 0; padding: 10px 16px; border-radius: 12px; background: color-mix(in srgb, var(--c1) 9%, #fff); transition: background .2s, color .2s; white-space: nowrap; }
+.tr-card:not(.is-soon):hover { transform: translateY(-2px); }
+.tr-card:not(.is-soon):hover .tr-card-go { background: var(--c1); color: #fff; }
+.tr-card:not(.is-soon):hover .tr-card-ico { transform: rotate(-6deg) scale(1.05); }
+@media (max-width: 700px) {
+  .tr-card { grid-template-columns: 48px minmax(0, 1fr) auto; grid-template-areas: "ico title ring" "sum sum sum" "meta meta meta" "go go go"; column-gap: 14px; padding: 16px; }
+  .tr-card-ico { width: 48px; height: 48px; }
+  .tr-card-sum { margin-top: 6px; }
+  .tr-card-go { justify-self: start; margin-top: 6px; }
+}
+.tr-card-meta > .tr-aud { display: inline-flex; color: var(--navy); background: rgba(0,55,127,.07); font-weight: 600; }
+.tr-card-meta > .tr-aud.is-preview { color: #9A4A12; background: rgba(242,106,38,.1); }
+.tr-card-meta > .tr-aud.is-guide { color: #2D6BFF; background: rgba(45,107,255,.09); }
+.tr-card-ico, .tr-card .tr-ring, .tr-card .tr-soon { position: relative; z-index: 1; }

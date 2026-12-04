@@ -5528,8 +5528,7 @@ function courseCard(c, i) {
     <span class="tr-card-top"><span class="tr-card-ico">${TR_ICONS[c.icon] || TR_ICONS.book}</span>${c.soon ? `<span class="tr-soon">${TR_ICONS.lock}Coming soon</span>` : ring(pct, 46, 4, c1)}</span>
     <strong class="tr-card-title">${esc(c.title)}</strong>
     <span class="tr-card-sum">${esc(c.summary || "")}</span>
-    <span class="tr-card-meta">${c.soon ? "" : `<span>${steps} steps</span><span>~${c.minutes || 15} min</span>`}${p.completedAt ? `<span class="tr-done-tag">${TR_ICONS.check}Completed</span>` : ""}</span>
-    ${isGuide(c) ? `<span class="tr-aud is-guide">${TR_ICONS.key}Setup guide · everyone</span>` : state.isAdmin ? `<span class="tr-aud${assignedToMe(c) ? "" : " is-preview"}">${svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>', 13)}${esc(audienceText(c))}${assignedToMe(c) ? "" : " · you're previewing"}</span>` : ""}
+    <span class="tr-card-meta">${c.soon ? "" : `<span>${steps} steps</span><span>~${c.minutes || 15} min</span>`}${p.completedAt ? `<span class="tr-done-tag">${TR_ICONS.check}Completed</span>` : ""}${isGuide(c) ? `<span class="tr-aud is-guide">${TR_ICONS.key}Setup guide · everyone</span>` : state.isAdmin ? `<span class="tr-aud${assignedToMe(c) ? "" : " is-preview"}">${svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>', 13)}${esc(audienceText(c))}${assignedToMe(c) ? "" : " · you're previewing"}</span>` : ""}</span>
     ${c.soon ? "" : `<span class="tr-card-go">${label} ${TR_ICONS.next}</span>`}
   </button>`;
 }
