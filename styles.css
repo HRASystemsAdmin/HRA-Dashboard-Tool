@@ -4502,3 +4502,19 @@ body.pz-on { overflow: hidden; }
   .na-row .na-iue, .na-row .na-st { display: none; }
   .na-move button { width: 26px; height: 26px; }
 }
+
+/* Client Pipeline: Application Status (Phoenix Products) */
+.sd-edit.is-combo { display: grid; gap: 6px; width: 100%; min-width: 0; box-sizing: border-box; padding: 6px; margin: 0; border-radius: 12px; background: #fff; border: 1px solid var(--line-strong); box-shadow: 0 12px 28px -14px rgba(10,30,63,.35); position: relative; z-index: 3; }
+.as-opts { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.as-opt { border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; text-align: left; max-width: 100%; transition: transform .15s var(--ease-out), box-shadow .15s; }
+.as-opt:hover { transform: translateX(2px); box-shadow: 0 0 0 2px rgba(0,55,127,.12); }
+.as-opt.is-cur { box-shadow: 0 0 0 2px currentColor; }
+.as-type { display: flex; align-items: center; gap: 4px; }
+.as-type input { flex: 1; min-width: 0; width: 100%; height: 30px; padding: 0 7px; font-size: 12px; border-radius: 8px; border: 1px solid var(--navy); box-shadow: 0 0 0 3px rgba(0,55,127,.1); font: inherit; font-size: 12.5px; background: #fff; }
+.as-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; word-break: normal; overflow-wrap: normal; hyphens: none; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.3; white-space: normal; animation: chipIn .25s var(--ease-out) both; }
+.as-pill i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.as-pill.tone-amber { color: #9A6B00; background: #FFF3CC; }
+.as-pill.tone-green { color: #1E7B3A; background: #DDF3E3; }
+.as-pill.tone-blue  { color: #1F5FD6; background: #E3ECFF; }
+.as-pill.tone-red   { color: #C2352F; background: #FDE3E2; }
+.as-pill.tone-gray  { color: var(--muted); background: #EEF1F6; }

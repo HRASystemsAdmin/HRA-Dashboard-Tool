@@ -585,7 +585,7 @@ function handleUser(u) {
   renderTypes();
   renderAll();
   showView("view-app");
-  $('[data-tool="insights"]').hidden = !isAdmin;
+  $('[data-tool="insights"]').hidden = toolAccess("insights") === "hidden";
   $('[data-tool="org"]').hidden = !isAdmin;
   $("#rail-present").hidden = !isAdmin;
   $("#alert-btn").hidden = !isAdmin;
@@ -2060,6 +2060,7 @@ function bind() {
     const tnD = t.closest("[data-tn-del]"); if (tnD) { deleteTeamNote(tnD.dataset.tnDel, tnD.dataset.tnAt); return; }
     const sdB = t.closest("[data-sd]"); if (sdB) { openStartPicker(sdB); return; }
     const sdC = t.closest("[data-sd-clear]"); if (sdC) { saveStartDate(sdC.dataset.sdClear, "", sdC.dataset.sdKey); return; }
+    const asP = t.closest("[data-as-pick]"); if (asP) { const inp = asP.closest("td")?.querySelector("[data-sd-input]"); if (inp) inp.dataset.cancel = "1"; saveStartDate(asP.dataset.asPick, asP.dataset.val, asP.dataset.sdKey); return; }
     const clP = t.closest("[data-cl-pick]"); if (clP) { PL.pop = null; PL.clQ = ""; PL.animate = true; PL.client = clP.dataset.clPick; PL.filter.clear(); PL.search = ""; PL.colFilters = {}; renderPipeline(); return; }
     const clH = t.closest("[data-cl-hide]"); if (clH) { const name = clH.dataset.clHide; toggleHiddenClient(name); if (sameName(name, PL.client) && PL.hidden.has(name)) PL.client = null; renderPipeline(); return; }
     if (t.closest("[data-cl-hidden]")) { PL.clShowHidden = !PL.clShowHidden; renderClientList(amClients()); return; }
@@ -2385,7 +2386,7 @@ try { if (localStorage.getItem("hra_rail_collapsed") === "1") document.documentE
 const TOOLS = [
   { id: "requests", label: "Request Center", desc: "Tickets and requests", modes: ["all", "admins", "off", "maint"] },
   { id: "pipeline", label: "Client Pipeline", desc: "Candidates per client, from Workable", modes: ["all", "admins", "off", "maint"] },
-  { id: "insights", label: "Insights", desc: "Performance numbers (admins only)", modes: ["admins", "off", "maint"], base: "admins" },
+  { id: "insights", label: "Insights", desc: "Performance numbers", modes: ["all", "admins", "off", "maint"], base: "admins" },
   { id: "org", label: "Org chart", desc: "Who reports to whom (admins only)", modes: ["admins", "off", "maint"], base: "admins" },
   { id: "training", label: "Training", desc: "Courses and team progress", modes: ["all", "admins", "off", "maint"] },
   { id: "contacts", label: "Who to contact", desc: "The contact directory", modes: ["all", "admins", "off", "maint"] },
@@ -2401,7 +2402,7 @@ const toolMode = (id) => { const t = TOOLS.find((x) => x.id === id); const m = S
 function toolAccess(id) {
   const t = TOOLS.find((x) => x.id === id); if (!t) return "on";
   if (id === "meetings" && !CFG.meetingAssistant?.enabled) return "hidden";   // switched off in config.js: hidden from everyone, even super admins
-  if ((id === "insights" || id === "org") && !state.isAdmin) return "hidden";
+  if (id === "org" && !state.isAdmin) return "hidden";
   const m = toolMode(id);
   if (state.isSuper) return "on";
   if (m === "all") return "on";
@@ -2494,7 +2495,7 @@ function renderSuper() {
           <div class="su-tool">
             <span class="su-tool-ico">${svgI(SUPER_ICONS[t.id] || "", 19)}</span>
             <span class="su-tool-text"><strong>${esc(t.label)}</strong><small>${esc(MODE_EFFECT[m])}</small></span>
-            <div class="su-seg" role="radiogroup" aria-label="${esc(t.label)} visibility">${t.modes.map((x) => `<button type="button" role="radio" aria-checked="${x === m}" class="${x === m ? "is-on" : ""} m-${x}" data-su-mode="${t.id}:${x}">${esc(x === "admins" && t.id === "insights" ? "Admins" : MODE_LABEL[x])}</button>`).join("")}</div>
+            <div class="su-seg" role="radiogroup" aria-label="${esc(t.label)} visibility">${t.modes.map((x) => `<button type="button" role="radio" aria-checked="${x === m}" class="${x === m ? "is-on" : ""} m-${x}" data-su-mode="${t.id}:${x}">${esc(MODE_LABEL[x])}</button>`).join("")}</div>
           </div>`; }).join("")}</div>
       </section>
 
@@ -2660,7 +2661,7 @@ addEventListener("resize", () => moveHubPill(true));
 function setTool(id, silent) {
   if (id === "am") { const last = (() => { try { return localStorage.getItem(HUB_KEY); } catch { return ""; } })(); const list = hubOpen(); id = (list.find((h) => h.id === last) || list[0] || { id: "requests" }).id; }
   if (!$(`[data-tool-panel="${id}"]`)) id = "requests";
-  if ((id === "insights" || id === "org") && !state.isAdmin) id = "requests";
+  if (id === "org" && !state.isAdmin) id = "requests";
   if (id === "super" && !state.isSuper) id = "requests";
   if (id !== "super" && toolAccess(id) === "hidden") id = firstOpenTool();
   const changed = id !== currentTool;
@@ -2760,7 +2761,7 @@ const PL_COLS = [
   { key: "hm",          label: "Hiring Manager",                  w: 9,    xw: 18, extra: true, manual: true },
   { key: "reqCode",     label: "Requisition #",                   w: 8,    xw: 12, extra: true, manual: true },
   // Client-only column: shown just for that client (typed in by the account manager).
-  { key: "appStatus",   label: "Application Status",              w: 10,   xw: 22, manual: true, only: "Phoenix Products" }
+  { key: "appStatus",   label: "Application Status",              w: 13,   xw: 24, manual: true, only: "Phoenix Products" }
 ];
 const colForClient = (def, client = PL.client) => !def.only || sameName(def.only, client || "");
 const COL_BY_KEY = Object.fromEntries(PL_COLS.map((c) => [c.key, c]));
@@ -3068,12 +3069,18 @@ function watchClientEdits() {
   });
 }
 /* Manual fields the account manager types in (Start Date, Hiring Manager, Requisition #, and Application Status for Phoenix Products). Saved per client in Firebase, never touched by the Workable sync. */
-const MANUAL = { startDate: { label: "Start date", type: "date" }, hm: { label: "Hiring manager", type: "text", max: 80, ph: "Name" }, reqCode: { label: "Requisition #", type: "text", max: 40, ph: "Req #" }, appStatus: { label: "Application status", type: "text", max: 60, ph: "Status" } };
+const MANUAL = { startDate: { label: "Start date", type: "date" }, hm: { label: "Hiring manager", type: "text", max: 80, ph: "Name" }, reqCode: { label: "Requisition #", type: "text", max: 40, ph: "Req #" }, appStatus: { label: "Application status", type: "combo", max: 60, ph: "Or type a label", options: ["In Process", "Completed", "Needs to be contacted"] } };
+// Application Status colors: the three standard choices; anything typed in is a custom label (blue).
+const asTone = (v) => ({ "in process": "amber", completed: "green", "needs to be contacted": "red" })[lower(v || "")] || "blue";
 function openStartPicker(btn) {
   const id = btn.dataset.sd, key = btn.dataset.sdKey || "startDate", f = MANUAL[key] || MANUAL.startDate, cur = PL.edits?.[id]?.[key] || "";
   const td = btn.closest("td");
   const A = `data-sd-input="${esc(id)}" data-sd-key="${key}" aria-label="${f.label}"`;
-  td.innerHTML = `<span class="sd-edit${f.type === "text" ? " is-text" : ""}">${f.type === "date" ? `<input type="date" value="${esc(cur)}" ${A}/>` : `<input type="text" value="${esc(cur)}" maxlength="${f.max}" placeholder="${f.ph}" autocomplete="off" ${A}/>`}${cur ? `<button type="button" class="sd-clear" data-sd-clear="${esc(id)}" data-sd-key="${key}" aria-label="Remove ${f.label.toLowerCase()}" title="Remove">×</button>` : ""}</span>`;
+  if (f.type === "combo") {   // pick a standard choice, or type a custom label in the same field
+    const custom = cur && !f.options.includes(cur) ? cur : "";
+    td.innerHTML = `<span class="sd-edit is-combo"><span class="as-opts">${f.options.map((o) => `<button type="button" class="as-pill as-opt tone-${asTone(o)}${o === cur ? " is-cur" : ""}" data-as-pick="${esc(id)}" data-sd-key="${key}" data-val="${esc(o)}"><i></i>${esc(o)}</button>`).join("")}</span><span class="as-type"><input type="text" value="${esc(custom)}" maxlength="${f.max}" placeholder="${f.ph}" autocomplete="off" ${A}/>${cur ? `<button type="button" class="sd-clear" data-sd-clear="${esc(id)}" data-sd-key="${key}" aria-label="Remove ${f.label.toLowerCase()}" title="Remove">×</button>` : ""}</span></span>`;
+  } else
+  td.innerHTML = `<span class="sd-edit${f.type !== "date" ? " is-text" : ""}">${f.type === "date" ? `<input type="date" value="${esc(cur)}" ${A}/>` : `<input type="text" value="${esc(cur)}" maxlength="${f.max}" placeholder="${f.ph}" autocomplete="off" ${A}/>`}${cur ? `<button type="button" class="sd-clear" data-sd-clear="${esc(id)}" data-sd-key="${key}" aria-label="Remove ${f.label.toLowerCase()}" title="Remove">×</button>` : ""}</span>`;
   const inp = td.querySelector("input"); inp.focus();
   if (f.type === "date") { try { inp.showPicker?.(); } catch {} } else inp.select();
   inp.addEventListener("keydown", (e) => {
@@ -3329,7 +3336,7 @@ function cellHTML(r, col, first) {
   if (col.key === "notes") return v
     ? `<td class="col-notes"><button type="button" class="note-btn" data-note="${esc(r.id)}" aria-label="Read the full notes for ${esc(r.name)}">${tn ? `<span class="tn-badge" title="${tn} team note${tn === 1 ? "" : "s"}">${tn}</span>` : ""}<span class="notes">${esc(v)}</span><span class="note-open" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></span></button></td>`
     : `<td class="col-notes"></td>`;
-  if (MANUAL[col.key]) { const lb = MANUAL[col.key].label.toLowerCase(); return `<td class="col-${col.key}"><button type="button" class="sd-cell${v ? " has-date" : ""}" data-sd="${esc(r.id)}" data-sd-key="${col.key}" title="${v ? `Change the ${lb}` : `Add the ${lb}`}">${v ? esc(v) : `<span class="sd-add"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add</span>`}</button></td>`; }
+  if (MANUAL[col.key]) { const lb = MANUAL[col.key].label.toLowerCase(); return `<td class="col-${col.key}"><button type="button" class="sd-cell${v ? " has-date" : ""}" data-sd="${esc(r.id)}" data-sd-key="${col.key}" title="${v ? `Change the ${lb}` : `Add the ${lb}`}">${v ? (MANUAL[col.key].type === "combo" ? `<span class="as-pill tone-${asTone(v)}"><i></i>${esc(v)}</span>` : esc(v)) : `<span class="sd-add"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add</span>`}</button></td>`; }
   if (col.key === "statusLabel") return `<td class="col-statusLabel"><span class="st-dot" style="--bar:${PSTATUS[r.status]?.bar}"></span>${esc(v)}</td>`;
   return `<td class="col-${col.key}${col.num ? " num" : ""}${col.date ? " is-date" : ""}">${esc(v)}</td>`;
 }
