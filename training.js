@@ -20,6 +20,8 @@
                       only for assigned people, unless it has  assign: "everyone"  below.
    Setup guides:      kind: "guide"  (category "setup"). Guides are not courses: they're for
                       everyone, always, and show in the Account setup section.
+                      Guides have no quick checks (quiz steps are skipped in guides).
+                      pdf: "assets/..."  makes the download button "Download as PDF" with that file.
    Links: { label, key } uses links below · { label, url } a direct address · { label, course } opens another course.
    ========================================================================== */
 
@@ -348,6 +350,7 @@
       {
         id: "setup-windows365", kind: "guide", category: "setup", icon: "monitor", color: "navy",
         title: "Windows 365 Setup", minutes: 10,
+        pdf: "assets/training/w365/Windows_365_Setup_Guide.pdf",   // "Download as PDF" gives this file
         summary: "Install Windows 365 and connect to the shared BlueAgent cloud PC. Ten simple steps, once per computer.",
         modules: [
           { id: "before", title: "Before you begin", steps: [
@@ -360,12 +363,7 @@
               text: "You'll sign in only with the shared account blueagent@hunterrecruitment.net. Never use your own account.",
               bullets: ["Message Juan Rochin before you start", "He'll send you the password, then a text code when you sign in"],
               callout: { tone: "warn", text: "Never share the password or the code with anyone, and never save the password in a document." },
-              confirm: "I messaged Juan and I'm ready" },
-            { id: "account-quiz", type: "quiz",
-              title: "Quick check",
-              question: "Which account do you use to sign in to Windows 365?",
-              options: ["My own HRA email", "blueagent@hunterrecruitment.net", "Any account that's already signed in"], answer: 1,
-              explain: "Always the shared BlueAgent account. Never your own." }
+              confirm: "I messaged Juan and I'm ready" }
           ] },
           { id: "install", title: "Install", steps: [
             { id: "s01", type: "content", title: "Click the Start button",

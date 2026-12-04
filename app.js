@@ -5331,7 +5331,7 @@ function startAssignWatch() {
 function stopAssignWatch() { TRA.unsub?.(); TRA.unsub = null; TRA.data = null; TRA.known = null; }
 function courseSteps(c) {
   const out = [];
-  (c?.modules || []).forEach((m, mi) => (m.steps || []).forEach((st, si) => out.push({ ...st, moduleId: m.id, moduleTitle: m.title, mi, si })));
+  (c?.modules || []).forEach((m, mi) => (m.steps || []).forEach((st, si) => { if (c.kind === "guide" && st.type === "quiz") return; out.push({ ...st, moduleId: m.id, moduleTitle: m.title, mi, si }); }));
   return out;
 }
 function progDoc(uid) { return TRS.progress.find((p) => p.uid === uid) || TRS.team.progress.find((p) => p.uid === uid) || null; }
@@ -5579,10 +5579,10 @@ function renderPlayer(keepAnim) {
         <div class="tp-more-wrap">
           <button type="button" class="tp-more" data-tr-more aria-label="More options" aria-expanded="${Boolean(TRS.moreOpen)}">${svgI('<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>', 20)}${myQ ? `<i>${myQ}</i>` : ""}</button>
           <div class="tp-menu" ${TRS.moreOpen ? "" : "hidden"}>
-            <button type="button" data-tr-open-panel="outline">${svgI('<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/>', 17)}Course outline</button>
+            <button type="button" data-tr-open-panel="outline">${svgI('<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/>', 17)}${isGuide(c) ? "Guide outline" : "Course outline"}</button>
             <button type="button" data-tr-open-panel="notes">${svgI('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>', 17)}My notes</button>
             <button type="button" data-tr-open-panel="questions">${TR_ICONS.chat}My questions${myQ ? `<em>${myQ}</em>` : ""}</button>
-            <button type="button" data-tr-pptx="${esc(c.id)}">${svgI('<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/>', 17)}Download as PowerPoint</button>
+            ${c.pdf ? `<a href="${esc(c.pdf)}" download="${esc(c.title)}.pdf" data-tr-pdf>${svgI('<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/>', 17)}Download as PDF</a>` : `<button type="button" data-tr-pptx="${esc(c.id)}">${svgI('<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/>', 17)}Download as PowerPoint</button>`}
           </div>
         </div>
       </header>
@@ -5674,8 +5674,8 @@ function stepHTML(c, st) {
     const quizzes = steps.filter((x) => x.type === "quiz"), first = quizzes.filter((q) => p.quiz?.[q.id]?.firstTry).length;
     const mins = p.startedAt ? Math.max(1, Math.round((new Date(p.completedAt || Date.now()) - new Date(p.startedAt)) / 60000)) : null;
     return `<div class="tp-finish"><div class="tp-trophy">${TR_ICONS.award}</div><h2>${esc(st.title)}</h2><p class="tp-text">${esc(st.text)}</p>
-      <div class="tp-stats"><div><b>${steps.length - 1}</b><small>steps completed</small></div><div><b>${first}/${quizzes.length}</b><small>quiz answers first try</small></div>${mins ? `<div><b>${mins < 120 ? mins + " min" : Math.round(mins / 60) + " h"}</b><small>total time</small></div>` : ""}</div>
-      <div class="tp-finish-acts"><button type="button" class="btn btn-ghost" data-tr-pptx="${esc(c.id)}">${svgI('<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/>', 16)}Download as PowerPoint</button><button type="button" class="btn btn-ghost" data-tr-restart>Review again</button><button type="button" class="btn btn-primary" data-tr-exit>Back to training ${TR_ICONS.next}</button></div></div>`;
+      <div class="tp-stats"><div><b>${steps.length - 1}</b><small>steps completed</small></div>${quizzes.length ? `<div><b>${first}/${quizzes.length}</b><small>quiz answers first try</small></div>` : ""}${mins ? `<div><b>${mins < 120 ? mins + " min" : Math.round(mins / 60) + " h"}</b><small>total time</small></div>` : ""}</div>
+      <div class="tp-finish-acts">${c.pdf ? `<a class="btn btn-ghost" href="${esc(c.pdf)}" download="${esc(c.title)}.pdf" data-tr-pdf>${svgI('<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/>', 16)}Download as PDF</a>` : `<button type="button" class="btn btn-ghost" data-tr-pptx="${esc(c.id)}">${svgI('<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/>', 16)}Download as PowerPoint</button>`}<button type="button" class="btn btn-ghost" data-tr-restart>Review again</button><button type="button" class="btn btn-primary" data-tr-exit>Back to training ${TR_ICONS.next}</button></div></div>`;
   }
   return head;
 }
@@ -8011,3 +8011,5 @@ function trZoom(src, alt) {
   box.addEventListener("click", close);
   box.querySelector(".tp-lb-close").focus({ preventScroll: true });
 }
+// Guide PDF download: close the "more" menu after picking it.
+document.addEventListener("click", (e) => { if (e.target instanceof Element && e.target.closest("[data-tr-pdf]")) { TRS.moreOpen = false; const m = $(".tp-menu"); if (m) m.hidden = true; $("[data-tr-more]")?.setAttribute("aria-expanded", "false"); toast("Downloading the PDF guide", "var(--s-done)"); } });

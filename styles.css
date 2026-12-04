@@ -4410,3 +4410,7 @@ body.pz-on { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .tp-shot, .ta-course, .ta-person { animation: none; } }
 .tr-aud.is-guide { color: #2D6BFF; background: rgba(45,107,255,.09); }
 .tr-aud.is-guide svg { width: 13px; height: 13px; }
+.tp-menu a { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 11px; text-align: left; font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; transition: background .12s; }
+.tp-menu a:hover { background: #F2F5FA; }
+.tp-menu a svg { color: var(--navy); flex: none; }
+.tp-finish-acts a.btn { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
