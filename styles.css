@@ -4441,3 +4441,27 @@ body.pz-on { overflow: hidden; }
 .tr-card-meta > .tr-aud.is-preview { color: #9A4A12; background: rgba(242,106,38,.1); }
 .tr-card-meta > .tr-aud.is-guide { color: #2D6BFF; background: rgba(45,107,255,.09); }
 .tr-card-ico, .tr-card .tr-ring, .tr-card .tr-soon { position: relative; z-index: 1; }
+
+/* Training home: Account setup always sits at the bottom of the screen */
+#training-root.is-home { display: flex; flex-direction: column; min-height: calc(100vh - 150px); min-height: calc(100dvh - 150px); }
+#training-root.is-home > .tr-cat.is-setup { margin-top: auto; }
+
+/* Account setup guides: small square tiles, so more fit per row */
+.tr-grid.is-tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 12px; }
+.tr-grid.is-tiles .tr-card { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 14px; min-height: 190px; border-radius: 18px; }
+.tr-grid.is-tiles .tr-card::before { inset: 0 0 auto; width: auto; height: 70px; background: linear-gradient(160deg, color-mix(in srgb, var(--c1) 14%, #fff), transparent 80%); }
+.tr-grid.is-tiles .tr-card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.tr-grid.is-tiles .tr-card-ico { width: 40px; height: 40px; border-radius: 12px; }
+.tr-grid.is-tiles .tr-card-ico svg { width: 19px; height: 19px; }
+.tr-grid.is-tiles .tr-ring { width: 38px; height: 38px; }
+.tr-grid.is-tiles .tr-card-title { font-size: 15px; align-self: auto; }
+.tr-grid.is-tiles .tr-card-sum { font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tr-grid.is-tiles .tr-card-meta { margin-top: auto; padding-top: 4px; gap: 4px; }
+.tr-grid.is-tiles .tr-card-meta > span { font-size: 11px; padding: 2px 8px; }
+.tr-grid.is-tiles .tr-card-meta > .tr-aud { display: none; }
+.tr-grid.is-tiles .tr-card-go { align-self: flex-start; padding: 7px 12px; font-size: 13px; border-radius: 10px; margin-top: 6px; }
+@media (max-width: 700px) {
+  .tr-grid.is-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tr-grid.is-tiles .tr-card { aspect-ratio: auto; }
+  #training-root.is-home { min-height: 0; }
+}

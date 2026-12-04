@@ -5471,6 +5471,7 @@ function saveStep(c, patch) {
 /* ---------- home (catalog) ---------- */
 function renderTraining() {
   const root = $("#training-root"); if (!root || currentTool !== "training") return;
+  root.classList.remove("is-home");
   if (TRS.view !== "player") document.body.classList.remove("in-course");
   startTraining();
   if (TRS.view === "team" && isTrainerMe()) { startTeamWatch(); return renderTeam(); }
@@ -5499,12 +5500,13 @@ function renderTraining() {
       const cats = (TR.categories || []).map((cat) => ({ cat, list: courses.filter((c) => c.category === cat.id) })).filter((x) => x.list.length);
       const total = cats.reduce((t, x) => t + x.list.length, 0);
       const setupCat = (TR.categories || []).find((x) => x.id === "setup") || { label: "Account setup" };
-      const guideHtml = guides.length ? `<section class="tr-cat is-setup"><div class="tr-cat-head"><span class="tr-cat-ico">${TR_ICONS.key}</span><div><h2>${esc(setupCat.label)}</h2><p>${esc(setupCat.sub || "Step-by-step guides to set up your accounts and apps.")}</p></div></div><div class="tr-grid">${guides.map((c, i) => courseCard(c, i)).join("")}</div></section>` : "";
+      const guideHtml = guides.length ? `<section class="tr-cat is-setup"><div class="tr-cat-head"><span class="tr-cat-ico">${TR_ICONS.key}</span><div><h2>${esc(setupCat.label)}</h2><p>${esc(setupCat.sub || "Step-by-step guides to set up your accounts and apps.")}</p></div></div><div class="tr-grid is-tiles">${guides.map((c, i) => courseCard(c, i)).join("")}</div></section>` : "";
       let courseHtml = "";
       if (!total) courseHtml = `<div class="tr-none">${TR_ICONS.cap}<strong>No courses assigned yet</strong><span>When your manager assigns you a course, it will show up here.</span></div>`;
       else if (total > 1 || state.isAdmin) courseHtml = cats.map(({ cat, list }) => `<section class="tr-cat"><div class="tr-cat-head"><div><h2>${cats.length > 1 ? esc(cat.label) : "Courses"}</h2></div></div><div class="tr-grid">${list.map((c, i) => courseCard(c, i)).join("")}</div></section>`).join("");
       return courseHtml + guideHtml;
     })()}`;
+  root.classList.add("is-home");
   requestAnimationFrame(() => $$(".tr-seg").forEach(moveIndicator));
 }
 function continueCard(c, p) {
@@ -5563,6 +5565,7 @@ function canContinue(st) {
 }
 function renderPlayer(keepAnim) {
   const root = $("#training-root"); const c = TRS.course; if (!root || !c) return;
+  root.classList.remove("is-home");
   document.body.classList.add("in-course");
   const steps = courseSteps(c), st = steps[TRS.idx], p = progFor(state.user.uid, c.id);
   const [c1, c2] = trColor(c.color);
