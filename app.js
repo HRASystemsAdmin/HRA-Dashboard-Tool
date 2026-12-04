@@ -7543,15 +7543,15 @@ document.addEventListener("click", async (e) => {
    ========================================================================== */
 const NA = { items: [], view: "list", edit: null, loaded: false, loading: false, flash: null };
 const NA_Q = [
-  "Which tools does your team use every day, and which one frustrates you most?",
-  "What does your team do by hand every week that a system could do for you?",
-  "When something breaks or someone needs access, how long does it take to fix?",
-  "Which numbers or reports do you need, and how hard are they to get?",
-  "Are we paying for tools we don't use, or missing one we need?",
-  "What will your team need from systems in 2027?",
-  "If I could fix only three things for you, what would they be?",
-  "Who on your team should I watch doing the work?"
+  "Goals: What are your area's top priorities for 2027, and which single metric will tell us whether we're succeeding?",
+  "Time: Which manual tasks consume the most hours for you or your team each week, and roughly how many hours do they take?",
+  "Data: Which reports or figures do you not fully trust today, and what is the source of the inaccuracy?",
+  "Money: Where do you see revenue at risk, such as unbilled hours, under-billing, or spending on tools we don't fully use?",
+  "AI: Which repetitive process would deliver the most value if it were automated, and would you or someone on your team like to learn to build it?"
 ];
+// Older needs were saved with 8 answers (previous question set). Map what fits into the new 5.
+const NA_OLD_MAP = [5, 1, 3, 4, -1];
+const naAns = (n) => { const a = n.answers || []; if (a.length === 8 && !n.qv) return NA_OLD_MAP.map((k) => (k >= 0 ? a[k] || "" : "")); return NA_Q.map((_, i) => a[i] || ""); };
 const NA_SCALE = [
   { key: "impact", label: "Impact", q: "How much does it help?", hint: ["A little", "A little more", "One team", "Several teams", "The whole company"] },
   { key: "urgency", label: "Urgency", q: "How soon is it needed?", hint: ["Can wait", "Next quarter", "This quarter", "This month", "Now / has a deadline"] },
@@ -7655,8 +7655,8 @@ function naFormHtml() {
       </div>
       <label class="field"><span class="field-label">Example and number <span class="opt">(optional)</span></span><input id="na-ex" maxlength="200" value="${esc(n.example)}" placeholder="e.g. Taylor ran 115 hours over" /></label>
 
-      <details class="na-qs"${n.answers?.some(Boolean) ? " open" : ""}><summary><span>What I heard: the 8 questions</span><small>${n.answers?.filter(Boolean).length || 0} of 8 answered · optional</small>${CHEV}</summary>
-        <div class="na-qs-list">${NA_Q.map((q, i) => `<label class="field"><span class="field-label"><b>${i + 1}</b> ${esc(q)}</span><textarea data-na-ans="${i}" rows="2" maxlength="800">${esc(n.answers?.[i] || "")}</textarea></label>`).join("")}</div>
+      <details class="na-qs"${n.answers?.some(Boolean) ? " open" : ""}><summary><span>What I heard: the ${NA_Q.length} questions</span><small>${n.answers?.filter(Boolean).length || 0} of ${NA_Q.length} answered · optional</small>${CHEV}</summary>
+        <div class="na-qs-list">${NA_Q.map((q, i) => `<label class="field"><span class="field-label"><b>${i + 1}</b><em class="na-topic">${esc(q.split(":")[0])}</em> ${esc(q.replace(/^[^:]+: /, ""))}</span><textarea data-na-ans="${i}" rows="2" maxlength="800">${esc(n.answers?.[i] || "")}</textarea></label>`).join("")}</div>
       </details>
 
       <div class="na-score-box">
@@ -7694,12 +7694,12 @@ function naLive() {
     <p class="na-res-say">${me ? (me._rank <= 3 ? "Top three: this is what you work on next." : me._rank <= Math.ceil(active.length / 2) ? "Upper half: worth planning soon." : "Lower half: it waits until the items above are done.") : "Marked done, so it leaves the ranking."}</p>`;
 }
 function naNew() {
-  NA.edit = { id: naId(), need: "", by: "", example: "", impact: 0, urgency: 0, effort: 0, deadline: false, status: "New", answers: NA_Q.map(() => ""), createdAt: new Date().toISOString() };
+  NA.edit = { id: naId(), need: "", by: "", example: "", impact: 0, urgency: 0, effort: 0, deadline: false, status: "New", answers: NA_Q.map(() => ""), qv: 2, createdAt: new Date().toISOString() };
   NA.view = "form"; naRender("fwd");
 }
 function naEditOpen(id) {
   const n = NA.items.find((x) => x.id === id); if (!n) return;
-  NA.edit = JSON.parse(JSON.stringify({ ...n, answers: n.answers || NA_Q.map(() => "") })); delete NA.edit._rank;
+  NA.edit = JSON.parse(JSON.stringify({ ...n, answers: naAns(n), qv: 2 })); delete NA.edit._rank;
   NA.view = "form"; naRender("fwd");
 }
 async function naCommit(btn) {
@@ -7728,7 +7728,7 @@ async function naDelete() {
 async function naSeed(btn) {
   btn.disabled = true;
   const now = Date.now();
-  NA.items = NA_SEED.map(([need, by, impact, urgency, effort, deadline, example, status], i) => ({ id: naId() + i, need, by, impact, urgency, effort, deadline, example, status: status || "New", answers: NA_Q.map(() => ""), createdAt: new Date(now + i).toISOString() }));
+  NA.items = NA_SEED.map(([need, by, impact, urgency, effort, deadline, example, status], i) => ({ id: naId() + i, need, by, impact, urgency, effort, deadline, example, status: status || "New", answers: NA_Q.map(() => ""), qv: 2, createdAt: new Date(now + i).toISOString() }));
   if (!(await naSave("Starting list loaded"))) { NA.items = []; btn.disabled = false; return; }
   naRender();
 }
@@ -7755,11 +7755,11 @@ async function naExcel(btn) {
     [7, 46, 16, 9, 9, 9, 9, 10, 12, 40].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
 
     const qa = wb.addWorksheet("What I heard", { views: [{ state: "frozen", ySplit: 4, xSplit: 2, showGridLines: false }] });
-    title(qa, "What I heard: answers to the 8 questions", "One row per need, same order as the register.");
+    title(qa, `What I heard: answers to the ${NA_Q.length} questions`, "One row per need, same order as the register.");
     head(qa, 4, ["Rank", "Need", ...NA_Q.map((q, i) => `${i + 1}. ${q}`)]);
     qa.getRow(4).height = 60;
-    all.forEach((n, i) => { const row = qa.getRow(5 + i); row.values = [n._rank ?? "Done", n.need, ...NA_Q.map((_, k) => n.answers?.[k] || "")]; row.eachCell({ includeEmpty: true }, (c) => { c.border = box; c.font = { name: "Arial", size: 10 }; c.alignment = { vertical: "top", wrapText: true }; }); });
-    qa.getColumn(1).width = 7; qa.getColumn(2).width = 34; for (let k = 3; k <= 10; k++) qa.getColumn(k).width = 30;
+    all.forEach((n, i) => { const row = qa.getRow(5 + i); row.values = [n._rank ?? "Done", n.need, ...naAns(n)]; row.eachCell({ includeEmpty: true }, (c) => { c.border = box; c.font = { name: "Arial", size: 10 }; c.alignment = { vertical: "top", wrapText: true }; }); });
+    qa.getColumn(1).width = 7; qa.getColumn(2).width = 34; for (let k = 3; k < 3 + NA_Q.length; k++) qa.getColumn(k).width = 38;
 
     const sc = wb.addWorksheet("Scoring", { views: [{ showGridLines: false }] });
     title(sc, "How the score works", "Three grades from 1 to 5. Higher score = do it first.");
@@ -7796,4 +7796,4 @@ document.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("change", (e) => { if (e.target instanceof Element && e.target.closest("#na .na-form") && NA.edit) { naReadForm(); naLive(); } });
-document.addEventListener("input", (e) => { if (e.target instanceof Element && e.target.matches("#na [data-na-ans]")) { const d = e.target.closest("details"); const n = $$("[data-na-ans]", d).filter((x) => x.value.trim()).length; const sm = $("summary small", d); if (sm) sm.textContent = `${n} of 8 answered · optional`; } });
+document.addEventListener("input", (e) => { if (e.target instanceof Element && e.target.matches("#na [data-na-ans]")) { const d = e.target.closest("details"); const n = $$("[data-na-ans]", d).filter((x) => x.value.trim()).length; const sm = $("summary small", d); if (sm) sm.textContent = `${n} of ${NA_Q.length} answered · optional`; } });
