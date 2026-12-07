@@ -3161,7 +3161,7 @@ const amOfClient = (name) => (PL.ams || []).find((a) => (a.clients || []).some((
 const pinnedClients = () => (PL.pinned || []).filter((n) => amOfClient(n));   // a renamed or removed client quietly drops out
 function pinsHtml() {
   const pins = pinnedClients();
-  if (!pins.length) return `<p class="cl-pins-hint"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/></svg><span>Pin clients from the menu to switch between them in one click.</span></p>`;
+  if (!pins.length) return "";   // nothing pinned: no extra UI
   return `<div class="cl-pins" role="toolbar" aria-label="Pinned clients">${pins.map((n, i) => {
     const c = clientDoc(n), st = c ? clientStats(c) : null, cur = sameName(n, PL.client), am = amOfClient(n);
     return `<span class="cl-chip${cur ? " is-current" : ""}${PL.pinFlash && sameName(PL.pinFlash, n) ? " is-new" : ""}" style="--i:${i}">
