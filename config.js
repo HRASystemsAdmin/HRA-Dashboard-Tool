@@ -38,7 +38,8 @@ window.HRA_CONFIG = {
   ],
   members: [
     "jomohundro@hunterrecruitment.net",
-    "mwhitmyer@hunterrecruitment.net"
+    "mwhitmyer@hunterrecruitment.net",
+    "kosteen@hunterrecruitment.net"
   ],
 
   /* 3) Attachments. Files are saved inside Firestore, so the free Firebase plan works
@@ -261,7 +262,9 @@ window.HRA_CONFIG = {
       { name: "Jen Omohundro",  email: "jomohundro@hunterrecruitment.net",
         clients: ["A-Zone Environmental Services", "Bee Right There Heating & Air", "Caccia Home Services", "Miller EG Design", "TBM Hardwoods", "Ted's Air, Plumbing & Electric"] },
       { name: "Megan Whitmyer", email: "mwhitmyer@hunterrecruitment.net",
-        clients: ["Bio Plumbing", "Busby's Heating & Air Conditioning", "Trust 1 Services", "Zenner & Ritter", "Van DerBosch", "Barker and Sons Plumbing"] }
+        clients: ["Bio Plumbing", "Busby's Heating & Air Conditioning", "Trust 1 Services", "Zenner & Ritter", "Van DerBosch", "Barker and Sons Plumbing"] },
+      { name: "Katlin O'Steen", email: "kosteen@hunterrecruitment.net",
+        clients: ["Prince Service", "Unified Defense"] }   // from the Prince Workable account (see workable.accounts.prince)
     ],
 
     // How a Workable job is matched to a client:
@@ -298,12 +301,44 @@ window.HRA_CONFIG = {
     // Account managers come from Workable too: each client gets the owner of its most recent requisition
     // ("owner", or "hiringManager"). The accountManagers list above always wins, and adds emails.
     amSource: "owner",
-    // Other Workable accounts read by the sync. Each account appears as one client in the Client Pipeline.
-    // Its token and subdomain live only in GitHub Secrets (PRINCE_WORKABLE_TOKEN, PRINCE_WORKABLE_SUBDOMAIN).
+    // Other Workable accounts read by the sync. Its token and subdomain live only in GitHub Secrets
+    // (PRINCE_WORKABLE_TOKEN, PRINCE_WORKABLE_SUBDOMAIN).
     accounts: {
-      // Prince's API allowance is small (10 requests / 10 s) and mostly used by other tools: go slower (1 request
-      // every 10 s) and, when Workable says "slow down", pause 1 minute and continue (up to 10 times per run).
-      prince: { client: "Prince Unified", paceMs: 10000, slowDownPauses: 10 }   // add  stages: { ... }  if Prince's stage names differ
+      prince: {
+        // Split into two clients by the job's Department in Workable (words matched, not case sensitive).
+        // Anything else (e.g. Trust USA, or no department) goes to Unified Defense, as Katlin asked (Dec 2026).
+        departments: [
+          { client: "Prince Service",  match: ["prince"] },
+          { client: "Unified Defense", match: ["unified", "trust"] }
+        ],
+        defaultClient: "Unified Defense",
+        // Prince's own pipeline (Katlin, Dec 2026): Sourced, Applied, Jeanie In Screening, Jeanie Phone Screen Completed,
+        // Jeanie No Response/Opt Out, Check Rehire Eligibility, Initial Contact Made, Phone Screen Scheduled, Submitted to AM,
+        // Submitted to Hiring Manager, Hiring Manager Interview, Interview Follow-up, Candidate on Hold, Assessment, Offer, Hired.
+        // Names are compared ignoring case, spaces and dashes. The sync log lists any stage it doesn't recognize.
+        stages: {
+          screen:    ["Jeanie Phone Screen Completed", "Phone Screen Completed", "Submitted to AM"],
+          submitted: ["Submitted to Hiring Manager", "Submitted to Client", "Submitted",
+                      "Candidate on Hold"],   // comes after the interview steps in Prince's pipeline
+          interview: ["Hiring Manager Interview", "Project Manager Interview", "Interview Follow-up", "Post Interview Follow-Up",
+                      "Assessment", "HM Interview Requested", "Hiring Mgr Interview Scheduled", "Interview Scheduled", "Interview"],
+          offer:     ["Offer", "Offer Made", "Offer Accepted", "Offer Prep/Made"],
+          hired:     ["Hired"]
+        },
+        stageDates: {
+          submittedToAM:      ["Submitted to AM"],
+          interviewRequested: ["HM Interview Requested"],
+          interviewScheduled: ["Hiring Manager Interview", "Project Manager Interview", "Interview Scheduled"],
+          offerPrep:          ["Offer", "Offer Made"],
+          offerAccepted:      ["Offer Accepted"]
+        },
+        ignoreStages: ["Jeanie No Response", "Jeanie No Response/Opt Out", "Check Rehire Eligibility", "Initial Contact Made", "Phone Screen Scheduled"],
+        // Change this date to make the next Prince run re-read everything once (new stages, the split). It resumes by itself.
+        reloadVersion: "2026-12-07",
+        // Prince's API allowance is small (10 requests / 10 s) and mostly used by other tools: go slower (1 request
+        // every 10 s) and, when Workable says "slow down", pause 1 minute and continue (up to 10 times per run).
+        paceMs: 10000, slowDownPauses: 10
+      }
     },
     // Workable Open Jobs report, tab 1 ("Hiring Plan", same as the weekly Workable export): which requisition statuses to list.
     // Workable statuses: open, filled, cancelled, on_hold, reserved, approved, pending, draft, rejected, processing. Tab 2 always lists only "open".

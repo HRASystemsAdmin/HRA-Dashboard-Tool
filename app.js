@@ -2062,6 +2062,9 @@ function bind() {
     const sdC = t.closest("[data-sd-clear]"); if (sdC) { saveStartDate(sdC.dataset.sdClear, "", sdC.dataset.sdKey); return; }
     const asP = t.closest("[data-as-pick]"); if (asP) { const inp = asP.closest("td")?.querySelector("[data-sd-input]"); if (inp) inp.dataset.cancel = "1"; saveStartDate(asP.dataset.asPick, asP.dataset.val, asP.dataset.sdKey); return; }
     const clP = t.closest("[data-cl-pick]"); if (clP) { PL.pop = null; PL.clQ = ""; PL.animate = true; PL.client = clP.dataset.clPick; PL.filter.clear(); PL.search = ""; PL.colFilters = {}; renderPipeline(); return; }
+    const clPin = t.closest("[data-cl-pin]"); if (clPin) { togglePin(clPin.dataset.clPin); renderPipeline(); return; }
+    const pinGo = t.closest("[data-pin-go]"); if (pinGo) { goPinned(pinGo.dataset.pinGo); return; }
+    const pinX = t.closest("[data-pin-x]"); if (pinX) { togglePin(pinX.dataset.pinX); renderPipeline(); return; }
     const clH = t.closest("[data-cl-hide]"); if (clH) { const name = clH.dataset.clHide; toggleHiddenClient(name); if (sameName(name, PL.client) && PL.hidden.has(name)) PL.client = null; renderPipeline(); return; }
     if (t.closest("[data-cl-hidden]")) { PL.clShowHidden = !PL.clShowHidden; renderClientList(amClients()); return; }
     const popBtn = t.closest("[data-pop]"); if (popBtn) { PL.pop = PL.pop === popBtn.dataset.pop ? null : popBtn.dataset.pop; renderPipeline(); if (PL.pop === "am") $(".am-option.is-selected")?.focus(); return; }
@@ -2804,6 +2807,7 @@ async function loadColPrefs() {
     if (Array.isArray(v.pipelineWeekSel) && v.pipelineWeekSel.length) PL.weekSel = v.pipelineWeekSel.map(Number);
     if (Array.isArray(v.pipelineCollapsed)) PL.collapsed = new Set(v.pipelineCollapsed);
     if (Array.isArray(v.pipelineHidden)) PL.hidden = new Set(v.pipelineHidden);
+    if (Array.isArray(v.pipelinePinned)) PL.pinned = v.pipelinePinned.filter((x) => typeof x === "string");
     if (v.pipelineRange?.preset) PL.range = { preset: v.pipelineRange.preset, from: v.pipelineRange.from || "", to: v.pipelineRange.to || "" };
   } catch {}
   if (!PL.cols) PL.cols = defaultCols();
@@ -2811,6 +2815,7 @@ async function loadColPrefs() {
     const prefs = await state.store.getPrefs(state.user.uid);
     if (Array.isArray(prefs?.pipelineWeekSel) && prefs.pipelineWeekSel.length) { PL.weekSel = prefs.pipelineWeekSel.map(Number); if (PL.started) renderSheet(); }
     if (Array.isArray(prefs?.pipelineCollapsed)) { PL.collapsed = new Set(prefs.pipelineCollapsed); if (PL.started) renderSheet(); }
+    if (Array.isArray(prefs?.pipelinePinned)) { PL.pinned = prefs.pipelinePinned.filter((x) => typeof x === "string"); if (PL.started) renderPipeline(); }
     if (prefs?.pipelineColumns) { PL.cols = normalizeCols(prefs.pipelineColumns); try { localStorage.setItem(key, JSON.stringify(PL.cols)); } catch {} if (PL.started) renderSheet(); }
   } catch (e) { console.warn("Column preferences not loaded", e); }
 }
@@ -2824,7 +2829,7 @@ function saveColPrefs() {
   clearTimeout(colSaveTimer);
   colSaveTimer = setTimeout(() => state.store.setPrefs(state.user.uid, { pipelineColumns: PL.cols }).catch((e) => console.warn(e)), 600);
 }
-const PL = { colFilters: {}, hidden: new Set(), clQ: "", clShowHidden: false, range: { preset: "all", from: "", to: "" }, weekSel: [0, 1], weeksAll: false, collapsed: new Set(), pop: null, cols: null, animate: true, started: false, clients: [], meta: null, ams: [], am: null, client: null, filter: new Set(), search: "", newest: false, unsub: null, timer: null };
+const PL = { colFilters: {}, hidden: new Set(), pinned: [], pinFlash: null, clQ: "", clShowHidden: false, range: { preset: "all", from: "", to: "" }, weekSel: [0, 1], weeksAll: false, collapsed: new Set(), pop: null, cols: null, animate: true, started: false, clients: [], meta: null, ams: [], am: null, client: null, filter: new Set(), search: "", newest: false, unsub: null, timer: null };
 
 const fmtDay = (iso) => { if (!iso) return ""; const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); return y ? `${m}/${d}/${y}` : String(iso); };
 const sameName = (a, b) => lower(a) === lower(b);
@@ -2877,7 +2882,7 @@ function stopPipeline() {
   Object.assign(IN, { am: "", client: "", recruiter: "", showAll: false, animate: true, data: null, pop: null, removed: defaultRemoved(), loadedAt: null, loading: false });
   insightsLayoutLoaded = false;
   PL.unsub?.(); PL.unsub = null; clearInterval(PL.timer);
-  Object.assign(PL, { pop: null, cols: null, started: false, clients: [], meta: null, ams: [], am: null, client: null, filter: new Set(), search: "" });
+  Object.assign(PL, { pop: null, cols: null, started: false, clients: [], meta: null, ams: [], am: null, client: null, filter: new Set(), search: "", pinned: [], hidden: new Set() });
 }
 
 function onPipelineData(clients, meta) {
@@ -3115,6 +3120,7 @@ function clientRowHTML(c, isHidden) {
       <span class="cl-name">${esc(c.name)}${st.inactive && !isHidden ? `<em class="cl-inactive">Inactive</em>` : ""}</span>
       <span class="cl-meta">${st.live ? `<b><i></i>${st.live} in process</b> · ` : ""}${st.n} submitted · last ${esc(when)}</span>
     </button>
+    <button type="button" class="cl-pin${isPinned(c.name) ? " is-on" : ""}" data-cl-pin="${esc(c.name)}" aria-pressed="${isPinned(c.name)}" title="${isPinned(c.name) ? "Unpin" : "Pin next to the client menu (only for you)"}" aria-label="${isPinned(c.name) ? "Unpin" : "Pin"} ${esc(c.name)}">${isPinned(c.name) ? `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6" fill="none"/></svg>` : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/></svg>`}</button>
     <button type="button" class="cl-hide" data-cl-hide="${esc(c.name)}" title="${isHidden ? "Show this client again" : "Hide this client (only for you)"}" aria-label="${isHidden ? "Show" : "Hide"} ${esc(c.name)}">${isHidden ? `<span>Show</span>` : `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3.2 3.8M6.4 7.6C4.2 9.2 3 12 3 12s4 6 9 6a8.6 8.6 0 0 0 3.4-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>`}</button>
   </div>`;
 }
@@ -3134,7 +3140,7 @@ function renderClientPicker(list) {
   const open = PL.pop === "client";
   const st = c ? clientStats(c) : null;
   const hiddenN = list.filter((x) => PL.hidden.has(x.name)).length;
-  el.innerHTML = list.length ? `<div class="cl-select${open ? " is-open" : ""}">
+  el.innerHTML = list.length || pinnedClients().length ? `<div class="cl-bar">${list.length ? `<div class="cl-select${open ? " is-open" : ""}">
       <button type="button" class="cl-trigger" data-pop="client" aria-haspopup="listbox" aria-expanded="${open}">
         <span class="cl-trigger-label">Client <em>${list.length - hiddenN} of ${list.length}</em></span>
         <span class="cl-trigger-name">${esc(c?.name || "Choose a client")}</span>
@@ -3144,10 +3150,37 @@ function renderClientPicker(list) {
       <div class="cl-menu pop" ${open ? "" : "hidden"}>
         <label class="search cl-search"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg><input id="cl-q" type="search" placeholder="Find a client" value="${esc(PL.clQ)}" autocomplete="off"/></label>
         <div class="cl-list" id="cl-list" role="listbox" aria-label="Clients"></div>
-        <p class="cl-foot">Hiding a client only changes your own view.</p>
+        <p class="cl-foot">Pin a client to keep it one click away. Pins and hidden clients only change your own view.</p>
       </div>
-    </div>` : "";
+    </div>` : ""}${pinsHtml()}</div>` : "";
   if (open) { renderClientList(list); setTimeout(() => { const q = $("#cl-q"); if (q && document.activeElement !== q) q.focus(); $(".cl-row.is-current")?.scrollIntoView({ block: "nearest" }); }, 30); }
+}
+/* ---------- Pinned clients: one-click chips next to the client menu (saved to your account) ---------- */
+const isPinned = (name) => (PL.pinned || []).some((n) => sameName(n, name));
+const amOfClient = (name) => (PL.ams || []).find((a) => (a.clients || []).some((n) => sameName(n, name)));
+const pinnedClients = () => (PL.pinned || []).filter((n) => amOfClient(n));   // a renamed or removed client quietly drops out
+function pinsHtml() {
+  const pins = pinnedClients();
+  if (!pins.length) return `<p class="cl-pins-hint"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/></svg><span>Pin clients from the menu to switch between them in one click.</span></p>`;
+  return `<div class="cl-pins" role="toolbar" aria-label="Pinned clients">${pins.map((n, i) => {
+    const c = clientDoc(n), st = c ? clientStats(c) : null, cur = sameName(n, PL.client), am = amOfClient(n);
+    return `<span class="cl-chip${cur ? " is-current" : ""}${PL.pinFlash && sameName(PL.pinFlash, n) ? " is-new" : ""}" style="--i:${i}">
+      <button type="button" class="cl-chip-go" data-pin-go="${esc(n)}" aria-pressed="${cur}" title="${esc(n)}${am && am.name !== PL.am ? ` · ${esc(am.name)}` : ""}"><span class="cl-chip-name">${esc(n)}</span>${st?.live ? `<b class="cl-chip-live" title="${st.live} in process"><i></i>${st.live}</b>` : ""}</button>
+      <button type="button" class="cl-chip-x" data-pin-x="${esc(n)}" aria-label="Unpin ${esc(n)}" title="Unpin">×</button>
+    </span>`; }).join("")}</div>`;
+}
+function togglePin(name) {
+  const on = !isPinned(name);
+  PL.pinned = on ? [...(PL.pinned || []), name].slice(-12) : (PL.pinned || []).filter((n) => !sameName(n, name));
+  PL.pinFlash = on ? name : null;
+  saveViewPrefs({ pipelinePinned: PL.pinned });
+  toast(on ? `${name} pinned` : `${name} unpinned`, "var(--s-progress)");
+  setTimeout(() => { PL.pinFlash = null; }, 900);
+}
+function goPinned(name) {
+  const am = amOfClient(name); if (!am) return;
+  if (am.name !== PL.am) { PL.am = am.name; PL.filter.clear(); PL.search = ""; PL.colFilters = {}; }
+  PL.client = name; PL.pop = null; PL.animate = true; renderPipeline();
 }
 function toggleHiddenClient(name) {
   PL.hidden.has(name) ? PL.hidden.delete(name) : PL.hidden.add(name);

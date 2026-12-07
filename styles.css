@@ -4518,3 +4518,51 @@ body.pz-on { overflow: hidden; }
 .as-pill.tone-blue  { color: #1F5FD6; background: #E3ECFF; }
 .as-pill.tone-red   { color: #C2352F; background: #FDE3E2; }
 .as-pill.tone-gray  { color: var(--muted); background: #EEF1F6; }
+
+/* ==========================================================================
+   Client Pipeline: pinned clients (chips next to the client menu)
+   ========================================================================== */
+.cl-bar { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.cl-bar > .cl-select { flex: none; }
+.cl-pin { flex: none; width: 32px; height: 32px; padding: 0; border-radius: 9px; border: 1px solid transparent; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; opacity: 0;
+  transition: opacity .15s, background .15s, color .15s, transform .25s var(--ease-spring); }
+.cl-pin svg { transform: rotate(35deg); transition: transform .3s var(--ease-spring); }
+.cl-row:hover .cl-pin, .cl-pin:focus-visible, .cl-pin.is-on { opacity: 1; }
+.cl-pin:hover { background: #fff; border-color: var(--line-strong); color: var(--navy); }
+.cl-pin.is-on { color: var(--orange); }
+.cl-pin.is-on svg { transform: rotate(0deg); }
+.cl-pin:active { transform: scale(.88); }
+
+.cl-pins { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 6px 2px;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.cl-pins::-webkit-scrollbar { display: none; }
+.cl-chip { flex: none; position: relative; display: inline-flex; align-items: center; height: 36px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.85);
+  box-shadow: 0 1px 2px rgba(0,30,70,.04); transition: border-color .18s, box-shadow .22s var(--ease-out), transform .22s var(--ease-out), background .18s;
+  animation: chipIn .32s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 35ms); }
+.cl-chip:hover { border-color: var(--line-strong); background: #fff; box-shadow: 0 8px 18px -14px rgba(0,40,100,.55); transform: translateY(-1px); }
+.cl-chip-go { display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0 6px 0 14px; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; border-radius: 999px; }
+.cl-chip-name { max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cl-chip-live { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #7A4BD1; background: rgba(122,75,209,.1); }
+.cl-chip-live i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.cl-chip-x { height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 15px; line-height: 1; display: grid; place-items: center; cursor: pointer;
+  opacity: 0; width: 0; margin-right: 6px; overflow: hidden; transition: opacity .15s, width .2s var(--ease-out), background .15s, color .15s; }
+.cl-chip:hover .cl-chip-x, .cl-chip-x:focus-visible { opacity: 1; width: 22px; }
+.cl-chip-x:hover { background: #F1F4F9; color: var(--ink); }
+.cl-chip.is-current { border-color: transparent; background: linear-gradient(135deg, #00418F, var(--navy)); box-shadow: 0 10px 22px -14px rgba(0,55,127,.8); }
+.cl-chip.is-current .cl-chip-go { color: #fff; }
+.cl-chip.is-current .cl-chip-live { color: #fff; background: rgba(255,255,255,.18); }
+.cl-chip.is-current .cl-chip-x { color: rgba(255,255,255,.75); }
+.cl-chip.is-current .cl-chip-x:hover { background: rgba(255,255,255,.16); color: #fff; }
+.cl-chip.is-new { animation: chipIn .32s var(--ease-out) both, pinPop .9s var(--ease-out); }
+@keyframes pinPop { 0%, 30% { box-shadow: 0 0 0 4px rgba(242,106,38,.25); border-color: rgba(242,106,38,.5); } 100% { box-shadow: none; } }
+.cl-pins-hint { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 7px 14px; border-radius: 999px; border: 1px dashed var(--line-strong); color: var(--muted); font-size: 12.5px; animation: fadeIn .4s ease both .2s; }
+.cl-pins-hint svg { transform: rotate(35deg); opacity: .8; }
+@media (max-width: 760px) {
+  .cl-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .cl-pins-hint { display: none; }
+  .cl-pin { opacity: 1; }
+  .cl-chip-x { opacity: 1; width: 22px; }
+}
+@media (prefers-reduced-motion: reduce) { .cl-chip, .cl-chip.is-new { animation: none; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 760px) { .cl-bar > .cl-select { width: 100%; } .cl-bar .cl-trigger { min-width: 0; width: 100%; } }
