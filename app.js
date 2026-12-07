@@ -200,6 +200,9 @@ function createDemoStore() {
       return () => removeEventListener("storage", fn);
     },
     async saveOrg(data) { localStorage.setItem("hra_demo_org", JSON.stringify(data)); dispatchEvent(new StorageEvent("storage", { key: "hra_demo_org" })); },
+    // Client history (demo)
+    async getHistory(id) { try { return JSON.parse(localStorage.getItem("hra_demo_hist_" + id)) || null; } catch { return null; } },
+    async saveHistory(id, meta, parts) { localStorage.setItem("hra_demo_hist_" + id, JSON.stringify({ meta, parts })); },
     // Needs assessment (demo)
     async getNeeds() { try { return JSON.parse(localStorage.getItem("hra_demo_needs")) || null; } catch { return null; } },
     async saveNeeds(data) { localStorage.setItem("hra_demo_needs", JSON.stringify(data)); },
@@ -438,6 +441,19 @@ async function createFirebaseStore() {
     watchOrg(cb) { return fsMod.onSnapshot(fsMod.doc(db, "org", "chart"), (d) => cb(d.exists() ? d.data() : null), (e) => { console.warn("Org chart unavailable", e); cb(null, e); }); },
     saveOrg(data) { return fsMod.setDoc(fsMod.doc(db, "org", "chart"), data); },
     async getNeeds() { const d = await fsMod.getDoc(fsMod.doc(db, "needs", "register")); return d.exists() ? d.data() : null; },
+    // Client history (old spreadsheet records): client_history/{client} + {client}__p0, __p1 … (members read, admins write)
+    async getHistory(id) {
+      const m = await fsMod.getDoc(fsMod.doc(db, "client_history", id)); if (!m.exists()) return null;
+      const meta = m.data();
+      const parts = await Promise.all(Array.from({ length: meta.parts || 0 }, (_, i) => fsMod.getDoc(fsMod.doc(db, "client_history", `${id}__p${i}`)).then((d) => (d.exists() ? d.data() : null))));
+      return { meta, parts: parts.filter(Boolean) };
+    },
+    async saveHistory(id, meta, parts) {
+      const old = await fsMod.getDoc(fsMod.doc(db, "client_history", id));
+      for (let i = 0; i < parts.length; i++) await fsMod.setDoc(fsMod.doc(db, "client_history", `${id}__p${i}`), parts[i]);
+      await fsMod.setDoc(fsMod.doc(db, "client_history", id), { ...meta, parts: parts.length });
+      for (let i = parts.length; i < (old.exists() ? old.data().parts || 0 : 0); i++) await fsMod.deleteDoc(fsMod.doc(db, "client_history", `${id}__p${i}`));
+    },
     saveNeeds(data) { return fsMod.setDoc(fsMod.doc(db, "needs", "register"), data); },
     watchSettings(cb) {
       return fsMod.onSnapshot(fsMod.doc(db, "settings", "tools"), (s) => cb(s.exists() ? s.data() : {}), (e) => console.warn("Settings unavailable", e));
@@ -3120,7 +3136,7 @@ function clientRowHTML(c, isHidden) {
       <span class="cl-name">${esc(c.name)}${st.inactive && !isHidden ? `<em class="cl-inactive">Inactive</em>` : ""}</span>
       <span class="cl-meta">${st.live ? `<b><i></i>${st.live} in process</b> · ` : ""}${st.n} submitted · last ${esc(when)}</span>
     </button>
-    <button type="button" class="cl-pin${isPinned(c.name) ? " is-on" : ""}" data-cl-pin="${esc(c.name)}" aria-pressed="${isPinned(c.name)}" title="${isPinned(c.name) ? "Unpin" : "Pin next to the client menu (only for you)"}" aria-label="${isPinned(c.name) ? "Unpin" : "Pin"} ${esc(c.name)}">${isPinned(c.name) ? `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6" fill="none"/></svg>` : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/></svg>`}</button>
+    <button type="button" class="cl-pin${isPinned(c.name) ? " is-on" : pinnedClients().length >= PIN_MAX ? " is-full" : ""}" data-cl-pin="${esc(c.name)}" aria-pressed="${isPinned(c.name)}" title="${isPinned(c.name) ? "Unpin" : pinnedClients().length >= PIN_MAX ? `${PIN_MAX} clients pinned: unpin one first` : "Pin next to the client menu (only for you)"}" aria-label="${isPinned(c.name) ? "Unpin" : "Pin"} ${esc(c.name)}">${isPinned(c.name) ? `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6" fill="none"/></svg>` : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5z"/><path d="M12 14v6"/></svg>`}</button>
     <button type="button" class="cl-hide" data-cl-hide="${esc(c.name)}" title="${isHidden ? "Show this client again" : "Hide this client (only for you)"}" aria-label="${isHidden ? "Show" : "Hide"} ${esc(c.name)}">${isHidden ? `<span>Show</span>` : `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3.2 3.8M6.4 7.6C4.2 9.2 3 12 3 12s4 6 9 6a8.6 8.6 0 0 0 3.4-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>`}</button>
   </div>`;
 }
@@ -3158,7 +3174,8 @@ function renderClientPicker(list) {
 /* ---------- Pinned clients: one-click chips next to the client menu (saved to your account) ---------- */
 const isPinned = (name) => (PL.pinned || []).some((n) => sameName(n, name));
 const amOfClient = (name) => (PL.ams || []).find((a) => (a.clients || []).some((n) => sameName(n, name)));
-const pinnedClients = () => (PL.pinned || []).filter((n) => amOfClient(n));   // a renamed or removed client quietly drops out
+const PIN_MAX = 5;   // enough to fit next to the client menu without scrolling
+const pinnedClients = () => (PL.pinned || []).filter((n) => amOfClient(n)).slice(0, PIN_MAX);   // a renamed or removed client quietly drops out
 function pinsHtml() {
   const pins = pinnedClients();
   if (!pins.length) return "";   // nothing pinned: no extra UI
@@ -3171,11 +3188,17 @@ function pinsHtml() {
 }
 function togglePin(name) {
   const on = !isPinned(name);
-  PL.pinned = on ? [...(PL.pinned || []), name].slice(-12) : (PL.pinned || []).filter((n) => !sameName(n, name));
+  if (on && pinnedClients().length >= PIN_MAX) {
+    toast(`You can pin up to ${PIN_MAX} clients. Unpin one first.`, "#E2632B");
+    $$(".cl-chip").forEach((c) => { c.classList.remove("is-full"); void c.offsetWidth; c.classList.add("is-full"); });
+    return false;
+  }
+  PL.pinned = on ? [...pinnedClients(), name] : (PL.pinned || []).filter((n) => !sameName(n, name));
   PL.pinFlash = on ? name : null;
   saveViewPrefs({ pipelinePinned: PL.pinned });
   toast(on ? `${name} pinned` : `${name} unpinned`, "var(--s-progress)");
   setTimeout(() => { PL.pinFlash = null; }, 900);
+  return true;
 }
 function goPinned(name) {
   const am = amOfClient(name); if (!am) return;
@@ -3290,6 +3313,7 @@ function renderSheet() {
       <header class="sheet-head">
         <div class="sheet-title">
           <h2>${esc(c.name)}</h2>
+          ${histEnabled(c.name) ? `<button type="button" class="hist-btn" data-hist-open="${esc(c.name)}" title="Older records from the weekly hiring spreadsheet">${svgI('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4h4"/><path d="M12 8v4.5l3 2"/>', 14)}History</button>` : ""}
           ${loc ? `<span class="sheet-tag">${esc(loc)}</span>` : ""}${hrs ? `<span class="sheet-tag">${esc(hrs)}</span>` : ""}
           ${rb ? `<span class="range-chip"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Submitted ${esc(rangeLabel(rb))}<button type="button" data-range-clear aria-label="Show all dates" title="Show all dates"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>` : ""}
         </div>
@@ -8123,3 +8147,305 @@ function trZoom(src, alt) {
 }
 // Guide PDF download: close the "more" menu after picking it.
 document.addEventListener("click", (e) => { if (e.target instanceof Element && e.target.closest("[data-tr-pdf]")) { TRS.moreOpen = false; const m = $(".tp-menu"); if (m) m.hidden = true; $("[data-tr-more]")?.setAttribute("aria-expanded", "false"); toast("Downloading the PDF guide", "var(--s-done)"); } });
+
+
+/* ==========================================================================
+   Client history: older records kept in the weekly hiring spreadsheet (before or outside Workable).
+   Only for the clients listed in config.js → clientHistory. Admins import a sheet; everyone signed in can browse.
+   Stored in Firestore client_history (never in GitHub: the repo is public and this is candidate data).
+   ========================================================================== */
+const HIST = { client: null, id: null, data: null, loading: false, error: null, q: "", tab: "subs", st: "", open: new Set(), newest: true, view: "list", imp: null, limit: 150 };
+const histEnabled = (name) => (CFG.clientHistory || []).some((n) => sameName(n, name));
+const HIST_ST = { hired: { label: "Hired", tone: "green" }, process: { label: "In process", tone: "amber" }, noshow: { label: "Interview no-show", tone: "red" }, left: { label: "Hired, then left", tone: "blue" } };
+/* ---- Client history: read one sheet of a weekly hiring spreadsheet (ExcelJS worksheet) ---- */
+function histParse(ws) {
+  const txt = (v) => {
+    if (v == null) return "";
+    if (v instanceof Date) return v;
+    if (typeof v === "object") {
+      if (Array.isArray(v.richText)) return v.richText.map((t) => t.text).join("");
+      if ("result" in v) return txt(v.result);
+      if ("text" in v) return txt(v.text);
+      if ("formula" in v || "sharedFormula" in v) return "";
+      return "";
+    }
+    return String(v);
+  };
+  const clean = (s) => (s instanceof Date ? s : String(s ?? "").replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trim());
+  // merged cells: only the first cell of the merge counts (ExcelJS repeats the value in the others)
+  const cell = (row, i) => { const c = row.getCell(i); if (c.isMerged && c.master && c.master.address !== c.address) return ""; return clean(txt(c.value)); };
+  // Row colors → status, following the legend at the bottom of the sheet
+  const STATUS = { hired: "Hired", process: "In process", noshow: "Interview no-show", left: "Hired, then left or declined" };
+  const fillKey = (row) => { const f = row.getCell(1).fill; if (!f || f.type !== "pattern" || !f.fgColor) return ""; const c = f.fgColor; return c.argb ? c.argb.toUpperCase() : c.theme != null ? `theme${c.theme}:${Math.round((c.tint || 0) * 10) / 10}` : ""; };
+  const legend = {};   // filled from the legend rows when present
+  const fromColor = (k) => {
+    if (!k) return "";
+    if (legend[k]) return legend[k];
+    const rgb = /^FF([0-9A-F]{6})$/.exec(k)?.[1];
+    if (!rgb) return "";
+    const r = parseInt(rgb.slice(0, 2), 16), g = parseInt(rgb.slice(2, 4), 16), b = parseInt(rgb.slice(4, 6), 16);
+    if (r > 235 && g > 235 && b > 235 && Math.abs(r - b) < 12) return "";             // white / near white
+    if (r > 230 && g < 200 && b < 205) return "noshow";                                 // reds and pinks
+    if (g > r && g > b) return "hired";                                                 // greens
+    if (r > 235 && g > 235 && b < 230) return "process";                                // pale yellow
+    if (b > r && b > g) return "left";                                                  // blues
+    return "";
+  };
+  // 1) find the header row ("Candidate Submitted") and the end of the table ("Weekly Sourcing")
+  let head = 0, end = ws.rowCount + 1;
+  for (let r = 1; r <= Math.min(ws.rowCount, 40); r++) if (/candidate submitted/i.test(String(cell(ws.getRow(r), 1)))) { head = r; break; }
+  if (!head) return { error: "Couldn't find the “Candidate Submitted” header in this sheet." };
+  for (let r = head + 1; r <= ws.rowCount; r++) if (/^weekly sourcing/i.test(String(cell(ws.getRow(r), 1)))) { end = r; break; }
+  // legend rows (only column A filled, after the candidates): map their colors to statuses
+  const LEGEND = /^(client has passed|in process$|interview no.?show$|hired$|hired no.?show|skills assessment)/i;
+  for (let r = head + 1; r < end; r++) {
+    const row = ws.getRow(r), a = String(cell(row, 1)).toLowerCase();
+    if (!a || !LEGEND.test(a) || cell(row, 3) !== "") continue;
+    const k = fillKey(row); if (!k) continue;
+    if (/hired no-?show|quit|fired|declin/.test(a)) legend[k] = "left";
+    else if (/^hired/.test(a)) legend[k] = "hired";
+    else if (/in process/.test(a)) legend[k] = "process";
+    else if (/no ?show/.test(a)) legend[k] = "noshow";
+  }
+  // dates: real dates → m/d/yy; numbers Excel turned into 1900 dates (typed "8.22") → month/day with the year of the row above
+  let lastYear = null, lastMD = 0;
+  const fmtDate = (v) => {
+    if (v instanceof Date) {
+      if (v.getUTCFullYear() < 1910) {
+        const serial = (v.getTime() - Date.UTC(1899, 11, 30)) / 86400e3;
+        const m = Math.floor(serial + 1e-6), raw = Math.round((serial - m) * 100);
+        // "9.6" and "9.60" are the same number: 9/6 or 9/60 → 9/6; "8.2" could be 8/2 or 8/20 → the one closest after the row above
+        const opts = [raw, ...(raw % 10 === 0 ? [raw / 10] : [])].filter((d) => d >= 1 && d <= 31);
+        const d = opts.sort((x, y) => Math.abs(m * 100 + x - lastMD) - Math.abs(m * 100 + y - lastMD))[0];
+        if (m >= 1 && m <= 12 && d) { lastMD = m * 100 + d; return `${m}/${d}${lastYear ? "/" + String(lastYear).slice(-2) : ""}`; }
+        return String(Math.round(serial * 100) / 100);
+      }
+      lastYear = v.getUTCFullYear(); lastMD = (v.getUTCMonth() + 1) * 100 + v.getUTCDate();
+      return `${v.getUTCMonth() + 1}/${v.getUTCDate()}/${String(lastYear).slice(-2)}`;
+    }
+    const s = String(v || "").trim();
+    const m = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/.exec(s);
+    if (m) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; lastYear = y; lastMD = +m[1] * 100 + +m[2]; return `${+m[1]}/${+m[2]}/${String(y).slice(-2)}`; }
+    const md = /^(\d{1,2})[./-](\d{1,2})$/.exec(s);
+    if (md && +md[1] <= 12 && +md[2] <= 31) return `${+md[1]}/${+md[2]}${lastYear ? "/" + String(lastYear).slice(-2) : ""}`;
+    return s;
+  };
+  const sortKey = (s) => { const m = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}))?$/.exec(s || ""); return m ? `${m[3] ? "20" + m[3] : "0000"}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : ""; };
+  const subs = [];
+  for (let r = head + 1; r < end; r++) {
+    const row = ws.getRow(r);
+    const name = String(cell(row, 1));
+    if (!name) continue;
+    const rest = [2, 3, 4, 5, 6, 7, 8, 9].map((i) => cell(row, i));
+    if (rest.every((x) => x === "")) continue;                                // title lines
+    if (LEGEND.test(name) && rest[1] === "") continue;                         // the color legend under the table
+    const extra = []; for (let i = 10; i <= Math.min(row.cellCount, 20); i++) { const x = String(cell(row, i)); if (x) extra.push(x); }
+    const date = fmtDate(row.getCell(3).value instanceof Date ? row.getCell(3).value : rest[1]);
+    const start = fmtDate(row.getCell(7).value instanceof Date ? row.getCell(7).value : rest[5]);
+    subs.push({ name, role: String(rest[0]), date, d: sortKey(date), interview: String(rest[2]), hired: String(rest[3]), roleHired: String(rest[4]), start, recruiter: String(rest[6]), notes: [String(rest[7]), ...extra].filter(Boolean).join("\n"), st: fromColor(fillKey(row)) });
+  }
+  // 2) weekly sourcing blocks: "WE <date>" header, then one row per day/role with names and recruiter notes
+  const scr = [];
+  let week = "", cols = null;
+  for (let r = end; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r), a = String(cell(row, 1));
+    if (/^we\b/i.test(a) && /sourced/i.test(String(cell(row, 2)))) {
+      week = a.replace(/^we\s*/i, "").trim();
+      const labels = [3, 4, 5, 6].map((i) => String(cell(row, i)).toLowerCase());
+      cols = { names: 3 + labels.findIndex((l) => /scheduled|name/.test(l)), done: labels.findIndex((l) => /completed/.test(l)), notes: 3 + labels.findIndex((l) => /notes/.test(l)) };
+      if (cols.done >= 0) cols.done += 3; else cols.done = 0;
+      continue;
+    }
+    if (!cols || !a || /^weekly sourcing/i.test(a)) continue;
+    const names = cols.names >= 3 ? String(cell(row, cols.names)) : "";
+    const done = cols.done ? String(cell(row, cols.done)) : "";
+    const notes = cols.notes >= 3 ? String(cell(row, cols.notes)) : "";
+    if (!names && !notes) continue;
+    scr.push({ week, day: a, names: [...new Set([names, done].filter(Boolean))].join(" · "), notes });
+  }
+  return { subs, scr, legend: Object.keys(legend).length, statusNames: STATUS };
+}
+
+const histKey = (n) => lower(n).replace(/\(.*?\)/g, " ").replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
+async function histOpen(name) {
+  HIST.client = name; HIST.id = slug(name); HIST.q = ""; HIST.tab = "subs"; HIST.st = ""; HIST.open = new Set(); HIST.view = "list"; HIST.imp = null; HIST.limit = 150;
+  openOverlay($("#hist"));
+  if (!HIST.data || HIST.data.id !== HIST.id) {
+    HIST.loading = true; HIST.error = null; histRender();
+    try { const d = await state.store.getHistory(HIST.id); HIST.data = d ? histPrepare(d) : { id: HIST.id, empty: true }; }
+    catch (e) { console.error(e); HIST.error = e?.code === "permission-denied" ? "Reading is blocked. Publish the latest firestore.rules in Firebase." : "Couldn't load the history. Check your connection."; HIST.data = null; }
+    HIST.loading = false;
+  }
+  histRender();
+  setTimeout(() => $("#hist-q")?.focus({ preventScroll: true }), 280);
+}
+function histPrepare(d) {
+  const subs = d.parts.filter((p) => p.kind === "subs").flatMap((p) => p.rows || []);
+  const scr = d.parts.filter((p) => p.kind === "scr").flatMap((p) => p.rows || []);
+  const seen = {}; subs.forEach((r) => { const k = histKey(r.name); seen[k] = (seen[k] || 0) + 1; });
+  subs.forEach((r, i) => { r._i = i; r._k = histKey(r.name); r._n = seen[r._k]; r._s = lower([r.name, r.role, r.date, r.interview, r.hired, r.roleHired, r.start, r.recruiter, r.notes].join(" ")); });
+  scr.forEach((r) => { r._s = lower([r.week, r.day, r.names, r.notes].join(" ")); });
+  return { id: d.meta.id || HIST.id, meta: d.meta, subs, scr };
+}
+function histMark(text, q) {
+  const t = esc(text || "");
+  if (!q) return t;
+  const words = q.split(/\s+/).filter((w) => w.length > 1).map((w) => esc(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return words.length ? t.replace(new RegExp(`(${words.join("|")})`, "gi"), "<mark>$1</mark>") : t;
+}
+function histMatches(rows) {
+  const words = lower(HIST.q).split(/\s+/).filter(Boolean);
+  return rows.filter((r) => words.every((w) => r._s.includes(w)));
+}
+function histRender() {
+  const body = $("#hist-body"); if (!body) return;
+  const d = HIST.data, admin = state.isAdmin;
+  const head = (sub) => `<div class="hist-head"><span class="hist-ico">${svgI('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4h4"/><path d="M12 8v4.5l3 2"/>', 22)}</span>
+    <div class="hist-title"><h2 id="hist-title">${esc(HIST.client)} · History</h2><p>${sub}</p></div>
+    ${admin && HIST.view === "list" && d && !d.empty ? `<button type="button" class="btn btn-ghost hist-imp-btn" data-hist-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 15)}Update from spreadsheet</button>` : ""}</div>`;
+  if (HIST.view === "import") { body.innerHTML = histImportHtml(); return; }
+  if (HIST.loading) { body.innerHTML = head("Loading…") + `<div class="hist-empty"><span class="hist-spin"></span></div>`; return; }
+  if (HIST.error) { body.innerHTML = head("") + `<div class="hist-empty"><p>${esc(HIST.error)}</p></div>`; return; }
+  if (!d || d.empty) {
+    body.innerHTML = head("Older records from the weekly hiring spreadsheet") + `<div class="hist-empty">
+      <div class="hist-empty-ico">${svgI('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4h4"/><path d="M12 8v4.5l3 2"/>', 30)}</div>
+      <h3>No history yet</h3>
+      <p>${admin ? "Import the client's tab from the weekly hiring spreadsheet. It's stored privately in the dashboard (not in Workable), so the whole team can search it." : "An admin needs to import it from the weekly hiring spreadsheet first."}</p>
+      ${admin ? `<button type="button" class="btn btn-primary" data-hist-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 16)}Import spreadsheet</button>` : ""}</div>`;
+    return;
+  }
+  const m = d.meta || {};
+  const sub = `From the weekly hiring spreadsheet · ${d.subs.length} submitted${m.from ? ` · ${esc(m.from)} – ${esc(m.to)}` : ""}${m.at ? ` · updated ${esc(new Date(m.at).toLocaleDateString())}` : ""}`;
+  const q = HIST.q.trim();
+  const subsAll = histMatches(d.subs), scrAll = histMatches(d.scr);
+  const subsF = HIST.st ? subsAll.filter((r) => r.st === HIST.st) : subsAll;
+  const counts = Object.fromEntries(Object.keys(HIST_ST).map((k) => [k, subsAll.filter((r) => r.st === k).length]));
+  const tabs = `<div class="hist-tabs" role="tablist">
+      <button type="button" role="tab" class="hist-tab${HIST.tab === "subs" ? " is-active" : ""}" data-hist-tab="subs" aria-selected="${HIST.tab === "subs"}">Submitted <b>${subsAll.length}</b></button>
+      <button type="button" role="tab" class="hist-tab${HIST.tab === "scr" ? " is-active" : ""}" data-hist-tab="scr" aria-selected="${HIST.tab === "scr"}">Weekly screening notes <b>${scrAll.length}</b></button></div>`;
+  let list = "";
+  if (HIST.tab === "subs") {
+    const rows = [...subsF].sort((a, b) => (HIST.newest ? -1 : 1) * ((a.d || "").localeCompare(b.d || "") || a._i - b._i));
+    const shown = rows.slice(0, HIST.limit);
+    const chips = `<div class="hist-chips"><button type="button" class="hist-chip${!HIST.st ? " is-on" : ""}" data-hist-st="">All <b>${subsAll.length}</b></button>${Object.entries(HIST_ST).filter(([k]) => counts[k]).map(([k, v]) => `<button type="button" class="hist-chip tone-${v.tone}${HIST.st === k ? " is-on" : ""}" data-hist-st="${k}"><i></i>${v.label} <b>${counts[k]}</b></button>`).join("")}
+      <button type="button" class="hist-sort" data-hist-sort>${svgI(HIST.newest ? '<path d="M12 5v14M6 13l6 6 6-6"/>' : '<path d="M12 19V5M6 11l6-6 6 6"/>', 14)}${HIST.newest ? "Newest first" : "Oldest first"}</button></div>`;
+    const row = (r, i) => { const open = HIST.open.has(r._i); const stv = HIST_ST[r.st]; return `
+      <div class="hist-row${open ? " is-open" : ""}" style="--i:${Math.min(i, 24)}">
+        <button type="button" class="hist-line" data-hist-row="${r._i}" aria-expanded="${open}">
+          <span class="hc-name">${stv ? `<i class="hist-dot tone-${stv.tone}" title="${esc(stv.label)}"></i>` : `<i class="hist-dot"></i>`}<span><strong>${histMark(r.name, q)}</strong>${r._n > 1 ? `<em class="hist-rep" title="This name appears ${r._n} times in the history">${r._n}×</em>` : ""}</span></span>
+          <span class="hc-role">${histMark(r.role, q)}</span>
+          <span class="hc-date">${histMark(r.date, q) || "—"}</span>
+          <span class="hc-int">${histMark(r.interview, q) || "—"}</span>
+          <span class="hc-hired">${histMark(r.hired, q) || "—"}</span>
+          <span class="hc-rec">${histMark(r.recruiter, q) || "—"}</span>
+          <span class="hc-notes">${r.notes ? histMark(r.notes.split("\n")[0], q) : `<span class="muted">No notes</span>`}</span>
+          <span class="hc-chev">${CHEV}</span>
+        </button>
+        ${open ? `<div class="hist-detail">
+          <dl>
+            <div><dt>Role submitted</dt><dd>${histMark(r.role, q) || "—"}</dd></div>
+            <div><dt>Date submitted</dt><dd>${histMark(r.date, q) || "—"}</dd></div>
+            <div><dt>Wants to interview</dt><dd>${histMark(r.interview, q) || "—"}</dd></div>
+            <div><dt>Hired</dt><dd>${histMark(r.hired, q) || "—"}</dd></div>
+            <div><dt>Role hired for</dt><dd>${histMark(r.roleHired, q) || "—"}</dd></div>
+            <div><dt>Start date</dt><dd>${histMark(r.start, q) || "—"}</dd></div>
+            <div><dt>Recruiter</dt><dd>${histMark(r.recruiter, q) || "—"}</dd></div>
+            ${stv ? `<div><dt>Status (row color)</dt><dd><span class="hist-tag tone-${stv.tone}"><i></i>${stv.label}</span></dd></div>` : ""}
+          </dl>
+          <div class="hist-notes"><h4>Notes</h4>${r.notes ? `<p>${histMark(r.notes, q)}</p>` : `<p class="muted">No notes for this candidate.</p>`}</div>
+          ${r._n > 1 ? `<button type="button" class="hist-same" data-hist-same="${esc(r._k)}">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 14)}Show all ${r._n} entries for ${esc(r.name)}</button>` : ""}
+        </div>` : ""}
+      </div>`; };
+    list = chips + (rows.length ? `<div class="hist-cols" aria-hidden="true"><span>Candidate</span><span>Role</span><span>Submitted</span><span>Interview</span><span>Hired</span><span>Recruiter</span><span>Notes</span><span></span></div>
+      <div class="hist-list">${shown.map(row).join("")}</div>
+      ${rows.length > shown.length ? `<button type="button" class="hist-more" data-hist-more>Show ${Math.min(150, rows.length - shown.length)} more <small>${shown.length} of ${rows.length}</small></button>` : ""}`
+      : `<p class="hist-none">${q ? `Nobody matches “${esc(q)}”${scrAll.length ? ` here, but there ${scrAll.length === 1 ? "is 1 match" : `are ${scrAll.length} matches`} in <button type="button" class="hist-link" data-hist-tab="scr">weekly screening notes</button>` : ""}.` : "No candidates in this group."}</p>`);
+  } else {
+    const byWeek = new Map(); scrAll.forEach((r) => { if (!byWeek.has(r.week)) byWeek.set(r.week, []); byWeek.get(r.week).push(r); });
+    const weeks = [...byWeek.entries()].slice(0, Math.ceil(HIST.limit / 3));
+    list = scrAll.length ? `<div class="hist-weeks">${weeks.map(([w, rs], i) => `<section class="hist-week" style="--i:${Math.min(i, 20)}"><h4>Week ending ${esc(w)}</h4>${rs.map((r) => `<div class="hist-wrow"><span class="hw-day">${esc(r.day)}</span><span class="hw-names">${histMark(r.names, q) || "—"}</span><span class="hw-notes">${histMark(r.notes, q) || `<span class="muted">No notes</span>`}</span></div>`).join("")}</section>`).join("")}</div>
+      ${byWeek.size > weeks.length ? `<button type="button" class="hist-more" data-hist-more>Show more weeks <small>${weeks.length} of ${byWeek.size}</small></button>` : ""}`
+      : `<p class="hist-none">${q ? `No weekly notes mention “${esc(q)}”.` : "No weekly screening notes in this sheet."}</p>`;
+  }
+  const searchBox = $("#hist-q");
+  const keepFocus = searchBox && document.activeElement === searchBox, pos = searchBox?.selectionStart;
+  body.innerHTML = head(sub) + `
+    <label class="hist-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 18)}<input id="hist-q" type="search" placeholder="Search a candidate, role, recruiter or anything in the notes" value="${esc(HIST.q)}" autocomplete="off"/>${q ? `<span class="hist-count">${subsAll.length + scrAll.length} found</span>` : ""}</label>
+    ${tabs}${list}
+    <p class="hist-foot">Read-only copy of the spreadsheet. It isn't in Workable and nothing here changes Workable.</p>`;
+  if (keepFocus) { const i = $("#hist-q"); i.focus(); try { i.setSelectionRange(pos, pos); } catch {} }
+}
+/* ---- Import (admins) ---- */
+function histImportHtml() {
+  const im = HIST.imp || {};
+  return `<button type="button" class="back-link" data-hist-back>${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}History</button>
+    <div class="hist-head"><span class="hist-ico">${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 22)}</span><div class="hist-title"><h2 id="hist-title">Import ${esc(HIST.client)} history</h2><p>Pick the weekly hiring spreadsheet (.xlsx) and the client's tab. This replaces the history shown here.</p></div></div>
+    <div class="hist-imp">
+      <label class="hist-drop${im.file ? " has-file" : ""}"><input type="file" id="hist-file" accept=".xlsx"/>${svgI('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M9 17h4"/>', 26)}<span><strong>${im.file ? esc(im.file) : "Choose the spreadsheet"}</strong><small>${im.reading ? "Reading…" : im.file ? "Click to pick another file" : "Your file stays on your computer; only the client's tab is saved"}</small></span></label>
+      ${im.sheets ? `<label class="field"><span class="field-label">Client tab</span><select id="hist-sheet">${im.sheets.map((n) => `<option${n === im.sheet ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>` : ""}
+      ${im.error ? `<p class="hist-err">${esc(im.error)}</p>` : ""}
+      ${im.preview ? `<div class="hist-prev"><div><b>${im.preview.subs.length}</b><small>submitted candidates</small></div><div><b>${im.preview.scr.length}</b><small>weekly screening notes</small></div><div><b>${esc(im.preview.from || "—")}</b><small>to ${esc(im.preview.to || "—")}</small></div></div>
+        <p class="hist-prev-note">First rows: ${im.preview.subs.slice(0, 3).map((r) => `<b>${esc(r.name)}</b> (${esc(r.date || "no date")})`).join(", ")}…</p>` : ""}
+    </div>
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-hist-back>Cancel</button>
+      <button type="button" class="btn btn-primary" data-hist-save ${im.preview ? "" : "disabled"}><span class="btn-text">Save history</span><span class="spinner" aria-hidden="true"></span></button></div>`;
+}
+async function histPickFile(file) {
+  HIST.imp = { file: file.name, reading: true }; histRender();
+  try {
+    const ExcelJS = await loadExcel();
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+    const names = wb.worksheets.map((w) => w.name);
+    const want = histKey(HIST.client).replace(/\band\b/g, " ").split(" ").filter((w) => w.length > 1);
+    const best = names.map((n) => ({ n, s: want.filter((w) => histKey(n).replace(/&/g, " ").includes(w)).length + (histKey(n).replace(/[^a-z]/g, "") === histKey(HIST.client).replace(/and/g, "").replace(/[^a-z]/g, "") ? 5 : 0) })).sort((a, b) => b.s - a.s)[0];
+    HIST.imp = { file: file.name, wb, sheets: names, sheet: best?.s ? best.n : names[0] };
+    histPreview();
+  } catch (e) { console.error(e); HIST.imp = { file: file.name, error: "Couldn't read that file. Is it an .xlsx spreadsheet?" }; }
+  histRender();
+}
+function histPreview() {
+  const im = HIST.imp; if (!im?.wb) return;
+  const out = histParse(im.wb.getWorksheet(im.sheet));
+  if (out.error) { im.preview = null; im.error = out.error; return; }
+  const ds = out.subs.map((r) => r.d).filter((d) => d && d >= "2020").sort();   // the header range skips typos like 10/26/16
+  const fmt = (k) => { if (!k) return ""; const [y, mo] = k.split("-"); return new Date(+y, +mo - 1, 1).toLocaleDateString([], { month: "short", year: "numeric" }); };
+  im.error = out.subs.length ? "" : "No candidates found under the “Candidate Submitted” header in this tab.";
+  im.preview = out.subs.length ? { ...out, from: fmt(ds[0]), to: fmt(ds[ds.length - 1]) } : null;
+}
+async function histSave(btn) {
+  const p = HIST.imp?.preview; if (!p) return;
+  btn.classList.add("is-loading"); btn.disabled = true;
+  const chunk = (rows, n) => Array.from({ length: Math.ceil(rows.length / n) || 0 }, (_, i) => rows.slice(i * n, i * n + n));
+  const strip = (r) => Object.fromEntries(Object.entries(r).filter(([k, v]) => !k.startsWith("_") && v !== "" && v != null));
+  const parts = [...chunk(p.subs.map(strip), 400).map((rows) => ({ kind: "subs", rows })), ...chunk(p.scr.map(strip), 600).map((rows) => ({ kind: "scr", rows }))];
+  const meta = { id: HIST.id, client: HIST.client, sheet: HIST.imp.sheet, file: HIST.imp.file, from: p.from, to: p.to, subs: p.subs.length, scr: p.scr.length, at: new Date().toISOString(), by: state.user?.name || state.user?.email || "" };
+  try {
+    await state.store.saveHistory(HIST.id, meta, parts);
+    HIST.data = histPrepare({ meta, parts: JSON.parse(JSON.stringify(parts)) });
+    HIST.view = "list"; HIST.imp = null; histRender();
+    toast(`History saved: ${p.subs.length} candidates`, "var(--s-done)");
+  } catch (e) {
+    console.error(e); btn.classList.remove("is-loading"); btn.disabled = false;
+    toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules in Firebase." : "That didn't save. Check your connection.", "#E2632B");
+  }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element)) return;
+  const op = t.closest("[data-hist-open]"); if (op) { histOpen(op.dataset.histOpen); return; }
+  if (!t.closest("#hist")) return;
+  const row = t.closest("[data-hist-row]"); if (row) { const i = +row.dataset.histRow; HIST.open.has(i) ? HIST.open.delete(i) : HIST.open.add(i); histRender(); return; }
+  const tab = t.closest("[data-hist-tab]"); if (tab) { HIST.tab = tab.dataset.histTab; HIST.limit = 150; histRender(); return; }
+  const st = t.closest("[data-hist-st]"); if (st) { HIST.st = st.dataset.histSt; HIST.limit = 150; histRender(); return; }
+  if (t.closest("[data-hist-sort]")) { HIST.newest = !HIST.newest; histRender(); return; }
+  if (t.closest("[data-hist-more]")) { HIST.limit += 150; histRender(); return; }
+  const same = t.closest("[data-hist-same]"); if (same) { HIST.q = HIST.data.subs.find((r) => r._k === same.dataset.histSame)?.name || ""; HIST.st = ""; HIST.tab = "subs"; HIST.open = new Set(HIST.data.subs.filter((r) => r._k === same.dataset.histSame).map((r) => r._i)); histRender(); $("#hist .sheet").scrollTop = 0; return; }
+  if (t.closest("[data-hist-import]")) { if (!state.isAdmin) return; HIST.view = "import"; HIST.imp = null; histRender(); return; }
+  if (t.closest("[data-hist-back]")) { HIST.view = "list"; HIST.imp = null; histRender(); return; }
+  if (t.closest("[data-hist-save]")) { histSave(t.closest("[data-hist-save]")); return; }
+});
+document.addEventListener("input", (e) => { if (e.target instanceof Element && e.target.id === "hist-q") { HIST.q = e.target.value; HIST.limit = 150; histRender(); } });
+document.addEventListener("change", (e) => {
+  if (!(e.target instanceof Element)) return;
+  if (e.target.id === "hist-file" && e.target.files?.[0]) histPickFile(e.target.files[0]);
+  if (e.target.id === "hist-sheet" && HIST.imp) { HIST.imp.sheet = e.target.value; histPreview(); histRender(); }
+});

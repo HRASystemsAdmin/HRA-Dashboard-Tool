@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-07b (Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; training course assignments; needs assessment, super admins only; …)
+// RULES VERSION: 2026-12-07c (client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -174,6 +174,12 @@ service cloud.firestore {
       allow read: if isMember();
       allow delete: if isAdmin();
       allow update: if false;
+    }
+
+    // Client history imported from the weekly hiring spreadsheet: the team reads it, admins import/replace it.
+    match /client_history/{docId} {
+      allow read: if isMember();
+      allow write: if isAdmin();
     }
 
     // Needs assessment register: private to super admins.

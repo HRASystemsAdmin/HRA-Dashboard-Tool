@@ -33,6 +33,9 @@ window.HRA_CONFIG = {
     "jbeadles@hunterrecruitment.net",
     "hsorge@hunterrecruitment.net"
   ],
+  // Clients with a "History" button in the Client Pipeline: older records from the weekly hiring spreadsheet
+  // (imported by an admin from that button; stored privately in Firebase, never in this public repo).
+  clientHistory: ["S and J Plumbing"],
   // Super admins (must also be in admins): get the Super admin page to turn tools on/off,
   // see everyone's access and erase archived requests. Keep in sync with firestore.rules → superAdminEmails().
   superAdmins: [
