@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-07 (Katlin O'Steen added as member; training course assignments; needs assessment, super admins only; … Aaron Wynn added as admin; …)
+// RULES VERSION: 2026-12-07b (Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; training course assignments; needs assessment, super admins only; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -19,7 +19,9 @@ service cloud.firestore {
       return [
         'jrochin@hunterrecruitment.net',
         'kcooney@hunterrecruitment.net',
-        'aaronwynn@hunterrecruitment.net'
+        'aaronwynn@hunterrecruitment.net',
+        'jbeadles@hunterrecruitment.net',
+        'hsorge@hunterrecruitment.net'
       ];
     }
 
