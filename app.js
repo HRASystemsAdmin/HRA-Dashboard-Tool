@@ -8154,7 +8154,7 @@ document.addEventListener("click", (e) => { if (e.target instanceof Element && e
    Only for the clients listed in config.js → clientHistory. Admins import a sheet; everyone signed in can browse.
    Stored in Firestore client_history (never in GitHub: the repo is public and this is candidate data).
    ========================================================================== */
-const HIST = { client: null, id: null, data: null, loading: false, error: null, q: "", tab: "subs", st: "", open: new Set(), newest: true, view: "list", imp: null, limit: 150 };
+const HIST = { client: null, id: null, data: null, loading: false, error: null, q: "", st: "", card: null, newest: true, view: "list", imp: null, limit: 150, shown: [] };
 const histEnabled = (name) => (CFG.clientHistory || []).some((n) => sameName(n, name));
 const HIST_ST = { hired: { label: "Hired", tone: "green" }, process: { label: "In process", tone: "amber" }, noshow: { label: "Interview no-show", tone: "red" }, left: { label: "Hired, then left", tone: "blue" } };
 /* ---- Client history: read one sheet of a weekly hiring spreadsheet (ExcelJS worksheet) ---- */
@@ -8244,31 +8244,13 @@ function histParse(ws) {
     const start = fmtDate(row.getCell(7).value instanceof Date ? row.getCell(7).value : rest[5]);
     subs.push({ name, role: String(rest[0]), date, d: sortKey(date), interview: String(rest[2]), hired: String(rest[3]), roleHired: String(rest[4]), start, recruiter: String(rest[6]), notes: [String(rest[7]), ...extra].filter(Boolean).join("\n"), st: fromColor(fillKey(row)) });
   }
-  // 2) weekly sourcing blocks: "WE <date>" header, then one row per day/role with names and recruiter notes
-  const scr = [];
-  let week = "", cols = null;
-  for (let r = end; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r), a = String(cell(row, 1));
-    if (/^we\b/i.test(a) && /sourced/i.test(String(cell(row, 2)))) {
-      week = a.replace(/^we\s*/i, "").trim();
-      const labels = [3, 4, 5, 6].map((i) => String(cell(row, i)).toLowerCase());
-      cols = { names: 3 + labels.findIndex((l) => /scheduled|name/.test(l)), done: labels.findIndex((l) => /completed/.test(l)), notes: 3 + labels.findIndex((l) => /notes/.test(l)) };
-      if (cols.done >= 0) cols.done += 3; else cols.done = 0;
-      continue;
-    }
-    if (!cols || !a || /^weekly sourcing/i.test(a)) continue;
-    const names = cols.names >= 3 ? String(cell(row, cols.names)) : "";
-    const done = cols.done ? String(cell(row, cols.done)) : "";
-    const notes = cols.notes >= 3 ? String(cell(row, cols.notes)) : "";
-    if (!names && !notes) continue;
-    scr.push({ week, day: a, names: [...new Set([names, done].filter(Boolean))].join(" · "), notes });
-  }
-  return { subs, scr, legend: Object.keys(legend).length, statusNames: STATUS };
+  // (The "Weekly Sourcing Numbers" tables under the candidates are not read.)
+  return { subs, legend: Object.keys(legend).length, statusNames: STATUS };
 }
 
 const histKey = (n) => lower(n).replace(/\(.*?\)/g, " ").replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
 async function histOpen(name) {
-  HIST.client = name; HIST.id = slug(name); HIST.q = ""; HIST.tab = "subs"; HIST.st = ""; HIST.open = new Set(); HIST.view = "list"; HIST.imp = null; HIST.limit = 150;
+  HIST.client = name; HIST.id = slug(name); HIST.q = ""; HIST.st = ""; HIST.card = null; HIST.view = "list"; HIST.imp = null; HIST.limit = 150;
   openOverlay($("#hist"));
   if (!HIST.data || HIST.data.id !== HIST.id) {
     HIST.loading = true; HIST.error = null; histRender();
@@ -8281,11 +8263,9 @@ async function histOpen(name) {
 }
 function histPrepare(d) {
   const subs = d.parts.filter((p) => p.kind === "subs").flatMap((p) => p.rows || []);
-  const scr = d.parts.filter((p) => p.kind === "scr").flatMap((p) => p.rows || []);
   const seen = {}; subs.forEach((r) => { const k = histKey(r.name); seen[k] = (seen[k] || 0) + 1; });
   subs.forEach((r, i) => { r._i = i; r._k = histKey(r.name); r._n = seen[r._k]; r._s = lower([r.name, r.role, r.date, r.interview, r.hired, r.roleHired, r.start, r.recruiter, r.notes].join(" ")); });
-  scr.forEach((r) => { r._s = lower([r.week, r.day, r.names, r.notes].join(" ")); });
-  return { id: d.meta.id || HIST.id, meta: d.meta, subs, scr };
+  return { id: d.meta.id || HIST.id, meta: d.meta, subs };
 }
 function histMark(text, q) {
   const t = esc(text || "");
@@ -8317,61 +8297,34 @@ function histRender() {
   const m = d.meta || {};
   const sub = `From the weekly hiring spreadsheet · ${d.subs.length} submitted${m.from ? ` · ${esc(m.from)} – ${esc(m.to)}` : ""}${m.at ? ` · updated ${esc(new Date(m.at).toLocaleDateString())}` : ""}`;
   const q = HIST.q.trim();
-  const subsAll = histMatches(d.subs), scrAll = histMatches(d.scr);
+  const subsAll = histMatches(d.subs);
   const subsF = HIST.st ? subsAll.filter((r) => r.st === HIST.st) : subsAll;
   const counts = Object.fromEntries(Object.keys(HIST_ST).map((k) => [k, subsAll.filter((r) => r.st === k).length]));
-  const tabs = `<div class="hist-tabs" role="tablist">
-      <button type="button" role="tab" class="hist-tab${HIST.tab === "subs" ? " is-active" : ""}" data-hist-tab="subs" aria-selected="${HIST.tab === "subs"}">Submitted <b>${subsAll.length}</b></button>
-      <button type="button" role="tab" class="hist-tab${HIST.tab === "scr" ? " is-active" : ""}" data-hist-tab="scr" aria-selected="${HIST.tab === "scr"}">Weekly screening notes <b>${scrAll.length}</b></button></div>`;
-  let list = "";
-  if (HIST.tab === "subs") {
-    const rows = [...subsF].sort((a, b) => (HIST.newest ? -1 : 1) * ((a.d || "").localeCompare(b.d || "") || a._i - b._i));
-    const shown = rows.slice(0, HIST.limit);
-    const chips = `<div class="hist-chips"><button type="button" class="hist-chip${!HIST.st ? " is-on" : ""}" data-hist-st="">All <b>${subsAll.length}</b></button>${Object.entries(HIST_ST).filter(([k]) => counts[k]).map(([k, v]) => `<button type="button" class="hist-chip tone-${v.tone}${HIST.st === k ? " is-on" : ""}" data-hist-st="${k}"><i></i>${v.label} <b>${counts[k]}</b></button>`).join("")}
-      <button type="button" class="hist-sort" data-hist-sort>${svgI(HIST.newest ? '<path d="M12 5v14M6 13l6 6 6-6"/>' : '<path d="M12 19V5M6 11l6-6 6 6"/>', 14)}${HIST.newest ? "Newest first" : "Oldest first"}</button></div>`;
-    const row = (r, i) => { const open = HIST.open.has(r._i); const stv = HIST_ST[r.st]; return `
-      <div class="hist-row${open ? " is-open" : ""}" style="--i:${Math.min(i, 24)}">
-        <button type="button" class="hist-line" data-hist-row="${r._i}" aria-expanded="${open}">
-          <span class="hc-name">${stv ? `<i class="hist-dot tone-${stv.tone}" title="${esc(stv.label)}"></i>` : `<i class="hist-dot"></i>`}<span><strong>${histMark(r.name, q)}</strong>${r._n > 1 ? `<em class="hist-rep" title="This name appears ${r._n} times in the history">${r._n}×</em>` : ""}</span></span>
-          <span class="hc-role">${histMark(r.role, q)}</span>
-          <span class="hc-date">${histMark(r.date, q) || "—"}</span>
-          <span class="hc-int">${histMark(r.interview, q) || "—"}</span>
-          <span class="hc-hired">${histMark(r.hired, q) || "—"}</span>
-          <span class="hc-rec">${histMark(r.recruiter, q) || "—"}</span>
-          <span class="hc-notes">${r.notes ? histMark(r.notes.split("\n")[0], q) : `<span class="muted">No notes</span>`}</span>
-          <span class="hc-chev">${CHEV}</span>
-        </button>
-        ${open ? `<div class="hist-detail">
-          <dl>
-            <div><dt>Role submitted</dt><dd>${histMark(r.role, q) || "—"}</dd></div>
-            <div><dt>Date submitted</dt><dd>${histMark(r.date, q) || "—"}</dd></div>
-            <div><dt>Wants to interview</dt><dd>${histMark(r.interview, q) || "—"}</dd></div>
-            <div><dt>Hired</dt><dd>${histMark(r.hired, q) || "—"}</dd></div>
-            <div><dt>Role hired for</dt><dd>${histMark(r.roleHired, q) || "—"}</dd></div>
-            <div><dt>Start date</dt><dd>${histMark(r.start, q) || "—"}</dd></div>
-            <div><dt>Recruiter</dt><dd>${histMark(r.recruiter, q) || "—"}</dd></div>
-            ${stv ? `<div><dt>Status (row color)</dt><dd><span class="hist-tag tone-${stv.tone}"><i></i>${stv.label}</span></dd></div>` : ""}
-          </dl>
-          <div class="hist-notes"><h4>Notes</h4>${r.notes ? `<p>${histMark(r.notes, q)}</p>` : `<p class="muted">No notes for this candidate.</p>`}</div>
-          ${r._n > 1 ? `<button type="button" class="hist-same" data-hist-same="${esc(r._k)}">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 14)}Show all ${r._n} entries for ${esc(r.name)}</button>` : ""}
-        </div>` : ""}
-      </div>`; };
-    list = chips + (rows.length ? `<div class="hist-cols" aria-hidden="true"><span>Candidate</span><span>Role</span><span>Submitted</span><span>Interview</span><span>Hired</span><span>Recruiter</span><span>Notes</span><span></span></div>
+  const rows = [...subsF].sort((a, b) => (HIST.newest ? -1 : 1) * ((a.d || "").localeCompare(b.d || "") || a._i - b._i));
+  HIST.shown = rows.map((r) => r._i);   // order used by the card's previous / next
+  const shown = rows.slice(0, HIST.limit);
+  const chips = `<div class="hist-chips"><button type="button" class="hist-chip${!HIST.st ? " is-on" : ""}" data-hist-st="">All <b>${subsAll.length}</b></button>${Object.entries(HIST_ST).filter(([k]) => counts[k]).map(([k, v]) => `<button type="button" class="hist-chip tone-${v.tone}${HIST.st === k ? " is-on" : ""}" data-hist-st="${k}"><i></i>${v.label} <b>${counts[k]}</b></button>`).join("")}
+    <button type="button" class="hist-sort" data-hist-sort>${svgI(HIST.newest ? '<path d="M12 5v14M6 13l6 6 6-6"/>' : '<path d="M12 19V5M6 11l6-6 6 6"/>', 14)}${HIST.newest ? "Newest first" : "Oldest first"}</button></div>`;
+  const row = (r, i) => { const stv = HIST_ST[r.st]; return `
+    <button type="button" class="hist-row hist-line" data-hist-row="${r._i}" style="--i:${Math.min(i, 24)}" aria-haspopup="dialog">
+      <span class="hc-name">${stv ? `<i class="hist-dot tone-${stv.tone}" title="${esc(stv.label)}"></i>` : `<i class="hist-dot"></i>`}<span><strong>${histMark(r.name, q)}</strong>${r._n > 1 ? `<em class="hist-rep" title="This name appears ${r._n} times in the history">${r._n}×</em>` : ""}</span></span>
+      <span class="hc-role">${histMark(r.role, q)}</span>
+      <span class="hc-date">${histMark(r.date, q) || "—"}</span>
+      <span class="hc-int">${histMark(r.interview, q) || "—"}</span>
+      <span class="hc-hired">${histMark(r.hired, q) || "—"}</span>
+      <span class="hc-rec">${histMark(r.recruiter, q) || "—"}</span>
+      <span class="hc-notes">${r.notes ? histMark(r.notes.split("\n")[0], q) : `<span class="muted">No notes</span>`}</span>
+      <span class="hc-chev">${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</span>
+    </button>`; };
+  const list = chips + (rows.length ? `<div class="hist-cols" aria-hidden="true"><span>Candidate</span><span>Role</span><span>Submitted</span><span>Interview</span><span>Hired</span><span>Recruiter</span><span>Notes</span><span></span></div>
       <div class="hist-list">${shown.map(row).join("")}</div>
       ${rows.length > shown.length ? `<button type="button" class="hist-more" data-hist-more>Show ${Math.min(150, rows.length - shown.length)} more <small>${shown.length} of ${rows.length}</small></button>` : ""}`
-      : `<p class="hist-none">${q ? `Nobody matches “${esc(q)}”${scrAll.length ? ` here, but there ${scrAll.length === 1 ? "is 1 match" : `are ${scrAll.length} matches`} in <button type="button" class="hist-link" data-hist-tab="scr">weekly screening notes</button>` : ""}.` : "No candidates in this group."}</p>`);
-  } else {
-    const byWeek = new Map(); scrAll.forEach((r) => { if (!byWeek.has(r.week)) byWeek.set(r.week, []); byWeek.get(r.week).push(r); });
-    const weeks = [...byWeek.entries()].slice(0, Math.ceil(HIST.limit / 3));
-    list = scrAll.length ? `<div class="hist-weeks">${weeks.map(([w, rs], i) => `<section class="hist-week" style="--i:${Math.min(i, 20)}"><h4>Week ending ${esc(w)}</h4>${rs.map((r) => `<div class="hist-wrow"><span class="hw-day">${esc(r.day)}</span><span class="hw-names">${histMark(r.names, q) || "—"}</span><span class="hw-notes">${histMark(r.notes, q) || `<span class="muted">No notes</span>`}</span></div>`).join("")}</section>`).join("")}</div>
-      ${byWeek.size > weeks.length ? `<button type="button" class="hist-more" data-hist-more>Show more weeks <small>${weeks.length} of ${byWeek.size}</small></button>` : ""}`
-      : `<p class="hist-none">${q ? `No weekly notes mention “${esc(q)}”.` : "No weekly screening notes in this sheet."}</p>`;
-  }
+    : `<p class="hist-none">${q ? `Nobody matches “${esc(q)}”.` : "No candidates in this group."}</p>`);
   const searchBox = $("#hist-q");
   const keepFocus = searchBox && document.activeElement === searchBox, pos = searchBox?.selectionStart;
   body.innerHTML = head(sub) + `
-    <label class="hist-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 18)}<input id="hist-q" type="search" placeholder="Search a candidate, role, recruiter or anything in the notes" value="${esc(HIST.q)}" autocomplete="off"/>${q ? `<span class="hist-count">${subsAll.length + scrAll.length} found</span>` : ""}</label>
-    ${tabs}${list}
+    <label class="hist-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 18)}<input id="hist-q" type="search" placeholder="Search a candidate, role, recruiter or anything in the notes" value="${esc(HIST.q)}" autocomplete="off"/>${q ? `<span class="hist-count">${subsAll.length} found</span>` : ""}</label>
+    ${list}
     <p class="hist-foot">Read-only copy of the spreadsheet. It isn't in Workable and nothing here changes Workable.</p>`;
   if (keepFocus) { const i = $("#hist-q"); i.focus(); try { i.setSelectionRange(pos, pos); } catch {} }
 }
@@ -8384,7 +8337,7 @@ function histImportHtml() {
       <label class="hist-drop${im.file ? " has-file" : ""}"><input type="file" id="hist-file" accept=".xlsx"/>${svgI('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M9 17h4"/>', 26)}<span><strong>${im.file ? esc(im.file) : "Choose the spreadsheet"}</strong><small>${im.reading ? "Reading…" : im.file ? "Click to pick another file" : "Your file stays on your computer; only the client's tab is saved"}</small></span></label>
       ${im.sheets ? `<label class="field"><span class="field-label">Client tab</span><select id="hist-sheet">${im.sheets.map((n) => `<option${n === im.sheet ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>` : ""}
       ${im.error ? `<p class="hist-err">${esc(im.error)}</p>` : ""}
-      ${im.preview ? `<div class="hist-prev"><div><b>${im.preview.subs.length}</b><small>submitted candidates</small></div><div><b>${im.preview.scr.length}</b><small>weekly screening notes</small></div><div><b>${esc(im.preview.from || "—")}</b><small>to ${esc(im.preview.to || "—")}</small></div></div>
+      ${im.preview ? `<div class="hist-prev"><div><b>${im.preview.subs.length}</b><small>submitted candidates</small></div><div><b>${esc(im.preview.from || "—")}</b><small>to ${esc(im.preview.to || "—")}</small></div></div>
         <p class="hist-prev-note">First rows: ${im.preview.subs.slice(0, 3).map((r) => `<b>${esc(r.name)}</b> (${esc(r.date || "no date")})`).join(", ")}…</p>` : ""}
     </div>
     <div class="modal-actions"><button type="button" class="btn btn-ghost" data-hist-back>Cancel</button>
@@ -8417,8 +8370,8 @@ async function histSave(btn) {
   btn.classList.add("is-loading"); btn.disabled = true;
   const chunk = (rows, n) => Array.from({ length: Math.ceil(rows.length / n) || 0 }, (_, i) => rows.slice(i * n, i * n + n));
   const strip = (r) => Object.fromEntries(Object.entries(r).filter(([k, v]) => !k.startsWith("_") && v !== "" && v != null));
-  const parts = [...chunk(p.subs.map(strip), 400).map((rows) => ({ kind: "subs", rows })), ...chunk(p.scr.map(strip), 600).map((rows) => ({ kind: "scr", rows }))];
-  const meta = { id: HIST.id, client: HIST.client, sheet: HIST.imp.sheet, file: HIST.imp.file, from: p.from, to: p.to, subs: p.subs.length, scr: p.scr.length, at: new Date().toISOString(), by: state.user?.name || state.user?.email || "" };
+  const parts = chunk(p.subs.map(strip), 400).map((rows) => ({ kind: "subs", rows }));
+  const meta = { id: HIST.id, client: HIST.client, sheet: HIST.imp.sheet, file: HIST.imp.file, from: p.from, to: p.to, subs: p.subs.length, at: new Date().toISOString(), by: state.user?.name || state.user?.email || "" };
   try {
     await state.store.saveHistory(HIST.id, meta, parts);
     HIST.data = histPrepare({ meta, parts: JSON.parse(JSON.stringify(parts)) });
@@ -8433,12 +8386,11 @@ document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element)) return;
   const op = t.closest("[data-hist-open]"); if (op) { histOpen(op.dataset.histOpen); return; }
   if (!t.closest("#hist")) return;
-  const row = t.closest("[data-hist-row]"); if (row) { const i = +row.dataset.histRow; HIST.open.has(i) ? HIST.open.delete(i) : HIST.open.add(i); histRender(); return; }
-  const tab = t.closest("[data-hist-tab]"); if (tab) { HIST.tab = tab.dataset.histTab; HIST.limit = 150; histRender(); return; }
+  const row = t.closest("[data-hist-row]"); if (row) { histCard(+row.dataset.histRow); return; }
   const st = t.closest("[data-hist-st]"); if (st) { HIST.st = st.dataset.histSt; HIST.limit = 150; histRender(); return; }
   if (t.closest("[data-hist-sort]")) { HIST.newest = !HIST.newest; histRender(); return; }
   if (t.closest("[data-hist-more]")) { HIST.limit += 150; histRender(); return; }
-  const same = t.closest("[data-hist-same]"); if (same) { HIST.q = HIST.data.subs.find((r) => r._k === same.dataset.histSame)?.name || ""; HIST.st = ""; HIST.tab = "subs"; HIST.open = new Set(HIST.data.subs.filter((r) => r._k === same.dataset.histSame).map((r) => r._i)); histRender(); $("#hist .sheet").scrollTop = 0; return; }
+  const same = t.closest("[data-hist-same]"); if (same) { histCardClose(); HIST.q = HIST.data.subs.find((r) => r._k === same.dataset.histSame)?.name || ""; HIST.st = ""; HIST.limit = 150; histRender(); $("#hist .sheet").scrollTop = 0; return; }
   if (t.closest("[data-hist-import]")) { if (!state.isAdmin) return; HIST.view = "import"; HIST.imp = null; histRender(); return; }
   if (t.closest("[data-hist-back]")) { HIST.view = "list"; HIST.imp = null; histRender(); return; }
   if (t.closest("[data-hist-save]")) { histSave(t.closest("[data-hist-save]")); return; }
@@ -8448,4 +8400,61 @@ document.addEventListener("change", (e) => {
   if (!(e.target instanceof Element)) return;
   if (e.target.id === "hist-file" && e.target.files?.[0]) histPickFile(e.target.files[0]);
   if (e.target.id === "hist-sheet" && HIST.imp) { HIST.imp.sheet = e.target.value; histPreview(); histRender(); }
+});
+
+/* Candidate card: opens over the History list (prev / next, Esc or click outside to close) */
+function histCard(i) {
+  const r = HIST.data?.subs.find((x) => x._i === i); if (!r) return;
+  HIST.card = i;
+  const stv = HIST_ST[r.st], q = HIST.q.trim();
+  const pos = HIST.shown.indexOf(i), prev = HIST.shown[pos - 1], next = HIST.shown[pos + 1];
+  const f = (label, v) => `<div><dt>${label}</dt><dd>${histMark(v, q) || `<span class="muted">—</span>`}</dd></div>`;
+  let layer = $(".hist-layer");
+  const fresh = !layer;
+  if (fresh) { layer = document.createElement("div"); layer.className = "hist-layer"; document.body.appendChild(layer); }
+  layer.innerHTML = `<div class="hist-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="hist-card-name">
+    <div class="hcard-top">
+      <div class="hcard-id"><span class="hcard-av">${esc(initials(r.name))}</span><div><h3 id="hist-card-name">${histMark(r.name, q)}</h3><p>${histMark(r.role, q) || "No role"}${r.date ? ` · submitted ${histMark(r.date, q)}` : ""}</p></div></div>
+      <div class="hcard-nav">
+        <button type="button" class="hcard-btn" data-hcard-go="${prev ?? ""}" ${prev == null ? "disabled" : ""} aria-label="Previous candidate" title="Previous (←)">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button>
+        <button type="button" class="hcard-btn" data-hcard-go="${next ?? ""}" ${next == null ? "disabled" : ""} aria-label="Next candidate" title="Next (→)">${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</button>
+        <button type="button" class="hcard-btn" data-hcard-close aria-label="Close" title="Close (Esc)">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button>
+      </div>
+    </div>
+    ${stv || r._n > 1 ? `<div class="hcard-tags">${stv ? `<span class="hist-tag tone-${stv.tone}"><i></i>${stv.label}</span>` : ""}${r._n > 1 ? `<span class="hist-rep">${r._n}× in history</span>` : ""}</div>` : ""}
+    <dl class="hcard-grid">
+      ${f("Role submitted", r.role)}${f("Date submitted", r.date)}
+      ${f("Wants to interview", r.interview)}${f("Hired", r.hired)}
+      ${f("Role hired for", r.roleHired)}${f("Start date", r.start)}
+      ${f("Recruiter", r.recruiter)}
+    </dl>
+    <div class="hist-notes"><h4>Notes</h4>${r.notes ? `<p>${histMark(r.notes, q)}</p>` : `<p class="muted">No notes for this candidate.</p>`}</div>
+    ${r._n > 1 ? `<button type="button" class="hist-same" data-hist-same="${esc(r._k)}">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 14)}Show all ${r._n} entries for ${esc(r.name)}</button>` : ""}
+    ${pos >= 0 ? `<p class="hcard-pos">${pos + 1} of ${HIST.shown.length}</p>` : ""}
+  </div>`;
+  if (fresh) { requestAnimationFrame(() => layer.classList.add("is-open")); document.addEventListener("keydown", histCardKey, true); }
+  else layer.querySelector(".hist-card").classList.add("is-swap");
+  $$(".hist-row.is-current").forEach((x) => x.classList.remove("is-current"));
+  $(`.hist-row[data-hist-row="${i}"]`)?.classList.add("is-current");
+  layer.querySelector(".hist-card").focus({ preventScroll: true });
+}
+function histCardClose() {
+  const layer = $(".hist-layer"); if (!layer) return;
+  document.removeEventListener("keydown", histCardKey, true);
+  layer.classList.remove("is-open"); HIST.card = null;
+  setTimeout(() => layer.remove(), 220);
+  $(`.hist-row[data-hist-row].is-current`)?.focus({ preventScroll: true });
+}
+function histCardKey(e) {
+  if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); histCardClose(); return; }
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    const pos = HIST.shown.indexOf(HIST.card), to = HIST.shown[pos + (e.key === "ArrowLeft" ? -1 : 1)];
+    e.preventDefault(); e.stopImmediatePropagation(); if (to != null) histCard(to);
+  }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element) || !t.closest(".hist-layer")) return;
+  if (!t.closest(".hist-card") || t.closest("[data-hcard-close]")) { histCardClose(); return; }
+  const go = t.closest("[data-hcard-go]"); if (go && go.dataset.hcardGo !== "") { histCard(+go.dataset.hcardGo); return; }
+  const same = t.closest("[data-hist-same]"); if (same) { histCardClose(); HIST.q = HIST.data.subs.find((r) => r._k === same.dataset.histSame)?.name || ""; HIST.st = ""; HIST.limit = 150; histRender(); $("#hist .sheet").scrollTop = 0; }
 });
