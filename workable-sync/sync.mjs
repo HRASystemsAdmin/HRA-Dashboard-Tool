@@ -56,9 +56,11 @@ if (!SUB || !TOKEN) fail("Set the WORKABLE_SUBDOMAIN and WORKABLE_TOKEN secrets.
 const BASE = (process.env.WORKABLE_API_BASE || `https://${SUB}.workable.com/spi/v3`).replace(/\/$/, "");  // override only for local testing
 
 const lower = (s) => String(s ?? "").trim().toLowerCase();
-const stageSets = Object.fromEntries(Object.entries((ACFG && ACFG.stages) || CFG.stages || {}).map(([k, v]) => [k, new Set((v || []).map(lower))]));
+// Stage names are compared ignoring case, spaces and punctuation ("Interview Follow-up" = "Interview Follow Up").
+const sKey = (s) => lower(s).replace(/[^a-z0-9]+/g, "");
+const stageSets = Object.fromEntries(Object.entries((ACFG && ACFG.stages) || CFG.stages || {}).map(([k, v]) => [k, new Set((v || []).map(sKey))]));
 const stageType = (name) => {
-  const n = lower(name);
+  const n = sKey(name);
   for (const t of ["hired", "offer", "interview", "submitted", "screen"]) if (stageSets[t]?.has(n)) return t;
   return null;
 };
@@ -162,8 +164,16 @@ const slug = (s) => lower(s).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").s
 const hasWord = (text, words) => { const t = lower(text); return (words || []).some((w) => t.includes(lower(w))); };
 const deptOf = (job) => typeof job.department === "string" ? job.department : (job.department?.name || (Array.isArray(job.department_hierarchy) ? job.department_hierarchy.at(-1)?.name : "") || "");
 
+/* A separate Workable account is one client (ACFG.client), or several when ACFG.departments splits it by
+   the job's Department (e.g. Prince: "Prince Service" and "Unified Defense"). */
+const acctClients = () => ACFG ? [...new Set([...(ACFG.departments || []).map((d) => d.client), ACFG.defaultClient || ACFG.client].filter(Boolean))] : [];
 function clientForJob(job) {
-  if (ACFG?.client) return ACFG.client;   // a separate Workable account = one client (e.g. Prince Unified)
+  if (ACFG?.departments?.length) {
+    const dep = lower(deptOf(job));
+    for (const d of ACFG.departments) if ((d.match || []).some((w) => dep.includes(lower(w)))) return d.client;
+    return ACFG.defaultClient || ACFG.client || null;
+  }
+  if (ACFG?.client) return ACFG.client;   // a separate Workable account = one client
   // Departments to leave out of the Client Pipeline entirely (for example HRA's own internal hiring).
   if ((CFG.ignoreDepartments || []).some((d) => lower(d) === lower(deptOf(job)))) return null;
   const overrides = CFG.clients || {};
@@ -209,8 +219,8 @@ function buildRow(cand, job, acts) {
 
   const subAct = firstInto("submitted");
   // exact stage dates for the Client Pipeline columns (config.js → workable.stageDates)
-  const SD = CFG.stageDates || {};
-  const firstExact = (k) => { const names = (SD[k] || []).map(lower); return names.length ? moves.find((a) => names.includes(lower(a.stage_name || ""))) : null; };
+  const SD = (ACFG && ACFG.stageDates) || CFG.stageDates || {};
+  const firstExact = (k) => { const names = (SD[k] || []).map(sKey); return names.length ? moves.find((a) => names.includes(sKey(a.stage_name || ""))) : null; };
   const amAct = firstExact("submittedToAM"), irAct = firstExact("interviewRequested"), isAct = firstExact("interviewScheduled"), opAct = firstExact("offerPrep"), oaAct = firstExact("offerAccepted");
   const intAct = firstInto("interview");
   const hireAct = firstInto("hired");
@@ -342,7 +352,8 @@ async function historyFor(id) {
 }
 function reportUnknownStages() {
   const ignore = new Set(["sourced", "applied", "initial contact made", "jeanie in screening", "ai opt out", "jeanie candidate not responsive", "jeanie candidate not interested", "phone screen scheduled", "candidate hold"]);
-  const list = [...unknownStages.entries()].filter(([n]) => !ignore.has(lower(n))).sort((a, b) => b[1] - a[1]);
+  const ignoreKeys = new Set([...ignore, ...((ACFG && ACFG.ignoreStages) || [])].map(sKey));
+  const list = [...unknownStages.entries()].filter(([n]) => !ignoreKeys.has(sKey(n))).sort((a, b) => b[1] - a[1]);
   if (!list.length) return;
   console.log("\nStage names found in candidate histories that config.js doesn't map (check whether any mean 'submitted', 'interview', 'offer' or 'hired'):");
   for (const [n, c] of list.slice(0, 40)) console.log(`  ${n}  (${c} moves)`);
@@ -373,7 +384,7 @@ async function flushPending(pending, jobsMeta) {
     const snap = await db.collection(CACHE).doc(sc).get();
     const meta = jobsMeta[sc] || {};
     const doc = snap.exists ? snap.data() : { shortcode: sc, title: meta.title || "", client: meta.client || "", state: meta.state || "", jobUpdated: meta.jobUpdated || "", cands: [] };
-    if (!doc.client && meta.client) Object.assign(doc, meta);
+    if (meta.client && doc.client !== meta.client) Object.assign(doc, meta);   // first time, or the job now belongs to another client (e.g. Prince split)
     const list = new Map((doc.cands || []).map((e) => [e.id, e]));
     for (const [id, upd] of updates) {
       const old = list.get(id) || {};
@@ -600,15 +611,30 @@ async function writeRequisitions() {
   console.log(`  Open jobs report: ${rows.length} requisitions saved (${rows.filter((r) => r.state === "open").length} open). Account managers: ${new Set(Object.values(ams)).size} found for ${Object.keys(ams).length} clients.`);
 }
 
+/* Separate accounts: point every remembered job at its current client (after a split such as Prince → Prince
+   Service + Unified Defense), and forget jobs that are no longer in Workable. No Workable requests. */
+async function relabelCachedJobs(jobs) {
+  const db = await firestore();
+  let moved = 0, dropped = 0;
+  for (const d of (await db.collection(CACHE).get()).docs) {
+    const doc = d.data(), m = jobs[d.id];
+    if (!m) { await d.ref.delete(); dropped++; continue; }
+    if (doc.client !== m.client || doc.title !== m.title) { Object.assign(doc, m); await d.ref.set(doc); moved++; }
+  }
+  if (moved || dropped) console.log(`  Remembered jobs: ${moved} moved to their current client, ${dropped} no longer in Workable.`);
+}
+
 /* ---------- Run types ---------- */
-async function firstLoad(state) {
-  RUN_KIND = "first load (resumable)";
+async function firstLoad(state, forced = false) {
+  RUN_KIND = forced ? "full reload (asked for in config.js)" : "first load (resumable)";
   PACE_MS = Math.max(PACE_MS, FULL_PACE_MS);
-  let full = !RESTART && state.full?.phase ? state.full : null;
+  const restart = RESTART || forced;
+  if (forced) { state.reloadVersion = ACFG?.reloadVersion || CFG.reloadVersion; await saveState({ reloadVersion: state.reloadVersion }); console.log(`Full reload requested in config.js (reloadVersion ${state.reloadVersion}).`); }
+  let full = !restart && state.full?.phase ? state.full : null;
   const save = async () => saveState({ full: { ...full, jobs: null } });   // the job list is kept in its own records
   if (!full) {
     full = { phase: "jobs", startedAt: new Date().toISOString(), next: null, queue: [], qDone: 0, qTotal: 0, cands: 0, pages: 0, jobs: {} };
-    Object.assign(state, { mode: "full", full, cursor: null, hashes: RESTART ? {} : state.hashes || {} });
+    Object.assign(state, { mode: "full", full, cursor: null, hashes: restart ? {} : state.hashes || {} });
     await saveState({ mode: "full", full: { ...full, jobs: null }, cursor: null });
     console.log(`First load started (last ${CFG.lookbackDays || 365} days).`);
   } else {
@@ -621,6 +647,7 @@ async function firstLoad(state) {
       const jobs = await listAllJobs();
       full.jobs = Object.fromEntries(jobs.map((j) => [j.shortcode, jobMetaCompact(j)]).filter(([, m]) => m.client));
       await saveJobsMeta(full.jobs);
+      if (ACFG) await relabelCachedJobs(full.jobs);
       full.phase = "candidates";
       full.next = `/candidates?created_after=${encodeURIComponent(new Date(since).toISOString())}&limit=100`;
       await save();
@@ -726,7 +753,7 @@ async function changesOnly(state) {
 }
 
 async function oneClient(state) {
-  if (ACFG && lower(ONLY) !== lower(ACFG.client)) { console.log(`Not a ${ACFG.client} client: nothing to do for this account.`); return ONLY; }
+  if (ACFG && !acctClients().some((n) => lower(n) === lower(ONLY))) { console.log(`Not a client of this account (${acctClients().join(", ")}): nothing to do.`); return ONLY; }
   RUN_KIND = "one client";
   const jobs = (await listAllJobs()).filter((j) => lower(clientForJob(j)) === lower(ONLY));
   console.log(`Refreshing only ${nm(`"${ONLY}"`, "client")} (${jobs.length} jobs), ${["manual run", "schedule"].includes(REQUESTED_BY) ? REQUESTED_BY : `requested by ${REQUESTED_BY}`}`);
@@ -833,6 +860,8 @@ async function preview() {
   console.log(`\nPreview finished: ${calls} API calls, nothing written.`);
 }
 
+// config.js can ask for one full re-read (e.g. after new stage names or a client split): change reloadVersion.
+const wantsReload = (state) => { const v = ACFG ? ACFG.reloadVersion : CFG.reloadVersion; return Boolean(v) && state.reloadVersion !== v; };
 async function sync() {
   const started = Date.now();
   if (DRY) return preview();
@@ -850,7 +879,8 @@ async function sync() {
     await rebuildClients("all", state);
     await saveState({ hashes: state.hashes || {}, parts: state.parts || {}, counts: state.counts || {}, lastRebuildDay: state.lastRebuildDay || "" });
     console.log("\n✔ All client pages rebuilt from saved data.");
-  } else if (RESTART || state.mode !== "incremental" || !state.cursor) await firstLoad(state);
+  } else if (wantsReload(state)) await firstLoad(state, true);
+  else if (RESTART || state.mode !== "incremental" || !state.cursor) await firstLoad(state);
   else await changesOnly(state);
   if (REBUILD) { await setStatus({ running: false, ok: true, message: "", lastRebuildAt: new Date().toISOString() }); return; }
   const counts = state.counts || {};
