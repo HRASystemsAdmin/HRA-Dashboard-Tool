@@ -47,7 +47,8 @@ window.HRA_CONFIG = {
   // Super admins (must also be in admins): get the Super admin page to turn tools on/off,
   // see everyone's access and erase archived requests. Keep in sync with firestore.rules → superAdminEmails().
   superAdmins: [
-    "jrochin@hunterrecruitment.net"
+    "jrochin@hunterrecruitment.net",
+    "aaronwynn@hunterrecruitment.net"
   ],
   members: [
     "jomohundro@hunterrecruitment.net",

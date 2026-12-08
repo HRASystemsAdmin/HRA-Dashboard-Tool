@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-07c (client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
+// RULES VERSION: 2026-12-08 (Aaron Wynn added as super admin; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -11,7 +11,8 @@ service cloud.firestore {
     // Super admins (also listed in adminEmails): can change dashboard-wide settings.
     function superAdminEmails() {
       return [
-        'jrochin@hunterrecruitment.net'
+        'jrochin@hunterrecruitment.net',
+        'aaronwynn@hunterrecruitment.net'
       ];
     }
 
