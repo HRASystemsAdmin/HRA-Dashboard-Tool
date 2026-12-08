@@ -579,6 +579,23 @@ function handleUser(u) {
   const isAdmin = u.role ? u.role === "admin" : ADMINS.includes(email);
   const isMember = isAdmin || (u.role ? true : MEMBERS.includes(email));
 
+  // Staffing desk people (config.js staffingDesk.users) who aren't on the team lists: they see only the Staffing desk.
+  if (STAFF.includes(email) && !ADMINS.includes(email) && !MEMBERS.includes(email) && u.role !== "admin" && SDC.enabled !== false) {
+    state.user = { uid: u.uid, email, name: u.name || nameFromEmail(email) };
+    state.user.baseName = state.user.name;
+    state.isAdmin = false; state.isSuper = false; state.staffOnly = true;
+    document.documentElement.classList.add("staff-only");
+    refreshUserUI();
+    showView("view-app");
+    ["#alert-btn", "#rail-present"].forEach((sel) => { const el = $(sel); if (el) el.hidden = true; });
+    applyAccess();
+    setTool("staffing", true);
+    hideBoot();
+    return;
+  }
+  state.staffOnly = false;
+  document.documentElement.classList.remove("staff-only");
+
   if (!isMember) {
     $("#denied-email").textContent = email;
     showView("view-denied");
@@ -2430,6 +2447,7 @@ function toolAccess(id) {
   return "hidden";
 }
 function firstOpenTool() {
+  if (state.staffOnly) return "staffing";
   for (const t of ["requests", "pipeline", "training", "contacts", "insights"]) if (toolAccess(t) !== "hidden") return t;
   return "requests";
 }
@@ -2456,6 +2474,12 @@ function applyAccess() {
     }
   }
   const su = $('#rail [data-tool="super"]'); if (su) su.hidden = !state.isSuper;
+  const sdr = $('#rail [data-tool="staffing"]'); if (sdr) sdr.hidden = !sdCanSee() || SDC.enabled === false;
+  if (state.staffOnly) {   // staffing-only people: nothing else in the sidebar
+    $$("#rail .rail-item").forEach((b) => { if (b.dataset.tool !== "staffing") b.hidden = true; });
+    const more = $("[data-rail-more]"); if (more) more.hidden = true;
+    const h = $("#helper"); if (h) h.hidden = true;
+  }
   const oj = $("#pl-openjobs"); if (oj) oj.hidden = !state.isAdmin;
   if (currentTool && currentTool !== "super" && toolAccess(currentTool) === "hidden") setTool(firstOpenTool(), true);
   moveRailGlow();
@@ -2566,7 +2590,7 @@ function refreshUserUI() {
   const me = PROF.byUid.get(state.user.uid);
   state.user.name = me?.name || state.user.baseName || state.user.name;
   $("#user-name").textContent = state.user.name;
-  $("#user-role").textContent = state.isSuper ? "Super admin" : state.isAdmin ? "Admin" : "Team member";
+  $("#user-role").textContent = state.staffOnly ? "Staffing desk" : state.isSuper ? "Super admin" : state.isAdmin ? "Admin" : "Team member";
   const av = $("#user-avatar"); av.innerHTML = avatarInner(state.user.name, state.user.uid, state.user.email); av.classList.toggle("has-photo", Boolean(me?.photo));
   const h = new Date().getHours();
   $("#greeting").textContent = `${h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"}, ${state.user.name.split(" ")[0]}`;
@@ -2682,7 +2706,9 @@ function setTool(id, silent) {
   if (!$(`[data-tool-panel="${id}"]`)) id = "requests";
   if (id === "org" && !state.isAdmin) id = "requests";
   if (id === "super" && !state.isSuper) id = "requests";
-  if (id !== "super" && toolAccess(id) === "hidden") id = firstOpenTool();
+  if (id === "staffing" && !sdCanSee()) id = "requests";
+  if (state.staffOnly) id = "staffing";
+  if (id !== "super" && id !== "staffing" && toolAccess(id) === "hidden") id = firstOpenTool();
   const changed = id !== currentTool;
   currentTool = id;
   try { localStorage.setItem(TOOL_KEY, id); } catch {}
@@ -2705,6 +2731,7 @@ function setTool(id, silent) {
   if (id === "insights") { IN.animate = true; startInsights(); }
   if (id === "training") { renderTraining(); } else { document.body.classList.remove("in-course"); stopTeamWatch(); }
   if (id === "super") renderSuper();
+  if (id === "staffing") { SD.animate = true; renderStaffing(); }
   if (id === "meetings") mtLoad();
   if (id === "org") startOrg();
   if (id === "contacts") { renderContacts(); if (!silent && matchMedia("(pointer: fine)").matches) setTimeout(() => $("#ct-q")?.focus({ preventScroll: true }), 350); }
@@ -2747,6 +2774,7 @@ function ddSelect(id, value) {
     if (value === "custom" && !PL.range.from && !PL.range.to) { const t = new Date(), a = new Date(); a.setDate(a.getDate() - 29); PL.range.from = isoDay(a); PL.range.to = isoDay(t); }
     saveRange(); PL.animate = true; renderPipeline(); return;
   }
+  if (id.startsWith("sd-")) { sdFilter(id.slice(3), value); return; }
   if (id.startsWith("in-")) { onInsightsSelect(id.slice(3), value); }
 }
 
@@ -8457,4 +8485,475 @@ document.addEventListener("click", (e) => {
   if (!t.closest(".hist-card") || t.closest("[data-hcard-close]")) { histCardClose(); return; }
   const go = t.closest("[data-hcard-go]"); if (go && go.dataset.hcardGo !== "") { histCard(+go.dataset.hcardGo); return; }
   const same = t.closest("[data-hist-same]"); if (same) { histCardClose(); HIST.q = HIST.data.subs.find((r) => r._k === same.dataset.histSame)?.name || ""; HIST.st = ""; HIST.limit = 150; histRender(); $("#hist .sheet").scrollTop = 0; }
+});
+
+/* ==========================================================================
+   Staffing desk (RS4TW · JS4TW · HRA RPO)
+   Sample data for now. Later: Pipedrive (companies, deals, job orders) and Workable (candidates, stages).
+   People listed in CFG.staffingDesk.users see ONLY this tool. The super admin sees it too.
+   ========================================================================== */
+const SDC = CFG.staffingDesk || {};
+const STAFF = (SDC.users || []).map(lower);
+const SD_BLOCKED = (SDC.blockedStates || ["OH", "WA", "ND", "WY"]).map((s) => s.toUpperCase());
+const SD = { tab: "overview", part: "all", owner: "all", service: "all", period: "month", q: "", subF: "all", sort: { key: "days", dir: -1 }, cal: null, data: null, stack: [], animate: true };
+const SD_TABS = [["overview", "Overview"], ["pipeline", "Pipeline"], ["companies", "Companies"], ["jobs", "Job orders"], ["subs", "Submittals"], ["starts", "Starts & ends"]];
+const SD_PARTS = { RPO: "HRA · RPO", RS4TW: "RS4TW", JS4TW: "JS4TW" };
+const SD_STAGES = ["Target", "Engaged", "Qualified", "Proposal", "Approved"];
+const SD_SUBST = ["Submitted", "Interview", "Offer", "Placed"];
+const SD_PERIOD = { week: ["This week", 7], month: ["This month", 31], quarter: ["This quarter", 92], all: ["All time", 9999] };
+const sdCanSee = () => Boolean(state.user) && (state.isSuper || state.staffOnly);
+
+function sdSample() {
+  const now = new Date(), D = 864e5;
+  const at = (d, h = 9, m = 0) => { const x = new Date(now.getTime() - d * D); x.setHours(h, m, 0, 0); return x; };
+  const co = [
+    ["c1", "Northgate Controls", "Active customer", "Indianapolis, IN", { RS4TW: "Ryan", JS4TW: "John", RPO: "RPO team" }, [["Dana Whitfield", "Engineering Manager"], ["Marcus Lee", "Plant HR Lead"]]],
+    ["c2", "Ridgeline Utilities", "Active customer", "Tulsa, OK", { RS4TW: "Ryan", JS4TW: "John" }, [["Priya Natarajan", "Director of Operations"]]],
+    ["c3", "Bluewater Fabrication", "Prospect", "Mobile, AL", { JS4TW: "John" }, [["Cole Bradford", "Shop Superintendent"]]],
+    ["c4", "Summit Packaging", "Active customer", "Columbus, OH", { RS4TW: "Ryan", JS4TW: "John" }, [["Erin Matthews", "HR Manager"]]],
+    ["c5", "Keystone Energy Services", "Prospect", "Pittsburgh, PA", { RS4TW: "Ryan" }, [["Victor Alvarez", "VP Field Services"]]],
+    ["c6", "Cedar Valley Foods", "New lead", "Cedar Rapids, IA", { RPO: "RPO team" }, [["Hannah Cole", "Talent Acquisition Lead"]]],
+    ["c7", "Ironwood Automation", "Active customer", "Greenville, SC", { RS4TW: "Ryan", JS4TW: "John" }, [["Tom Reyes", "Engineering Director"]]],
+    ["c8", "Lakeshore Medical Devices", "Prospect", "Grand Rapids, MI", { RS4TW: "Ryan" }, [["Alicia Grant", "Quality Director"]]],
+    ["c9", "Prairie Wind Logistics", "New lead", "Wichita, KS", {}, [["Sam Ortega", "Operations Manager"]]],
+    ["c10", "Harbor Point Construction", "Active customer", "Tampa, FL", { RS4TW: "Ryan", JS4TW: "John" }, [["Jill Kaplan", "Project Executive"]]]
+  ].map(([id, name, status, city, owners, contacts]) => ({ id, name, status, city, state: city.slice(-2), owners, contacts: contacts.map(([n, t]) => ({ name: n, title: t })) }));
+  const opps = [
+    ["o1", "c1", "Plant expansion: controls team", "RS4TW", "Ryan", "Approved", 48000, 3, "Kickoff call", 2],
+    ["o2", "c1", "Recruiting capacity 2027", "RPO", "RPO team", "Proposal", 96000, 8, "Send revised proposal", 0],
+    ["o3", "c1", "Field technicians, Q1", "JS4TW", "John", "Approved", 62000, 5, "Confirm start dates", 1],
+    ["o4", "c2", "Lineworker crew", "JS4TW", "John", "Qualified", 55000, 11, "Rate sheet review", -2],
+    ["o5", "c2", "Project engineers", "RS4TW", "Ryan", "Approved", 36000, 14, "Weekly status", 3],
+    ["o6", "c3", "Welders and fitters", "JS4TW", "John", "Proposal", 41000, 6, "Follow up on terms", -1],
+    ["o7", "c4", "Maintenance contractors", "JS4TW", "John", "Qualified", 29000, 9, "Workers' comp check", 0],
+    ["o8", "c4", "Production supervisor", "RS4TW", "Ryan", "Approved", 21000, 20, "Offer follow-up", 4],
+    ["o9", "c5", "Field services leadership", "RS4TW", "Ryan", "Proposal", 52000, 12, "Follow up with VP", -4],
+    ["o10", "c6", "Seasonal hiring support", "RPO", "RPO team", "Engaged", 70000, 5, "Discovery call", 1],
+    ["o11", "c7", "Electrical technicians", "JS4TW", "John", "Approved", 33000, 4, "Submit 2 more", 0],
+    ["o12", "c7", "Mechanical design", "RS4TW", "Ryan", "Approved", 18500, 16, "2nd interview", 1],
+    ["o13", "c8", "Quality engineering", "RS4TW", "Ryan", "Qualified", 25000, 7, "Intake meeting", 2],
+    ["o14", "c9", "Warehouse leads", "JS4TW", "John", "Target", 0, 2, "Find decision maker", 3],
+    ["o15", "c10", "Superintendents", "RS4TW", "Ryan", "Approved", 30000, 27, "Client feedback", -3],
+    ["o16", "c10", "Safety coordinators", "JS4TW", "John", "Engaged", 15000, 18, "Site visit", 5],
+    ["o17", "c3", "Shop leadership", "RS4TW", "Ryan", "Target", 0, 1, "Intro email", 2],
+    ["o18", "c5", "Contract field techs", "JS4TW", "John", "Target", 0, 6, "LinkedIn outreach", -1],
+    ["o19", "c8", "Talent team support", "RPO", "RPO team", "Target", 0, 3, "Share case study", 6],
+    ["o20", "c9", "Dispatch supervisor", "RS4TW", "Ryan", "Engaged", 14000, 4, "Call back Friday", 3]
+  ].map(([id, co, title, part, owner, stage, value, days, next, due]) => ({ id, co, title, part, owner, stage, value, days, next, due }));
+  const jobs = [
+    ["JO-1001", "c1", "Controls Engineer", "Direct", "RS4TW", "Ryan", 6, 1, "Open", "IN", { fee: 24000 }, "Feedback due", "amber"],
+    ["JO-1002", "c1", "Field Technician", "Contract", "JS4TW", "John", 4, 3, "Open", "IN", { pay: 32, bill: 48 }, "Submit 1 more", "blue"],
+    ["JO-1003", "c7", "Mechanical Designer", "Direct", "RS4TW", "Ryan", 12, 1, "Open", "SC", { fee: 18500 }, "2nd interview", "green"],
+    ["JO-1004", "c2", "Project Engineer", "Contract to hire", "RS4TW", "Ryan", 19, 1, "Open", "OK", { pay: 45, bill: 68 }, "Stalled", "red"],
+    ["JO-1005", "c4", "Maintenance Technician", "Contract", "JS4TW", "John", 9, 2, "Open", "OH", { pay: 28, bill: 42 }, "Coverage hold", "red"],
+    ["JO-1006", "c10", "Site Superintendent", "Direct", "RS4TW", "Ryan", 27, 1, "Open", "FL", { fee: 30000 }, "Client feedback", "amber"],
+    ["JO-1007", "c7", "Electrical Technician", "Contract", "JS4TW", "John", 2, 2, "Open", "SC", { pay: 30, bill: 46 }, "Source", "blue"],
+    ["JO-1008", "c2", "Lineworker", "Contract", "JS4TW", "John", 33, 4, "Open", "OK", { pay: 38, bill: 57 }, "Submit 2 more", "blue"],
+    ["JO-1009", "c8", "Quality Engineer", "Direct", "RS4TW", "Ryan", 15, 1, "Open", "MI", { fee: 25000 }, "Intake notes", "blue"],
+    ["JO-1010", "c10", "Safety Coordinator", "Contract to hire", "JS4TW", "John", 45, 1, "On hold", "FL", { pay: 33, bill: 50 }, "Client paused", "gray"],
+    ["JO-1011", "c1", "Recruiting capacity (RPO)", "RPO", "RPO", "RPO team", 60, 6, "Open", "IN", { fee: 8000 }, "Monthly review", "blue"],
+    ["JO-1012", "c3", "Welder", "Contract", "JS4TW", "John", 1, 4, "Open", "AL", { pay: 29, bill: 44 }, "No submittals yet", "amber"],
+    ["JO-1013", "c4", "Production Supervisor", "Direct", "RS4TW", "Ryan", 41, 1, "Filled", "OH", { fee: 21000 }, "Start confirmed", "green"]
+  ].map(([id, co, title, service, part, owner, days, openings, status, st, money, next, tone]) => ({ id, co, title, service, part, owner, days, openings, status, state: st, ...money, next, tone }));
+  const R = ["Taylor Brooks", "Jordan Pike"];
+  const subs = [
+    ["JO-1001", "Evan Mitchell", 4, 10, 14, "Interview", "Not required", "Email", 1],
+    ["JO-1001", "Rachel Kim", 5, 15, 2, "Submitted", "Not required", "Email", null],
+    ["JO-1001", "Luis Ortega", 3, 11, 30, "Rejected", "Not required", "Email", 1],
+    ["JO-1002", "Darnell Hayes", 3, 9, 5, "Interview", "Signed", "Client portal", 1],
+    ["JO-1002", "Kyle Brennan", 2, 13, 20, "Submitted", "Signed", "Client portal", null],
+    ["JO-1002", "Marco Silva", 2, 14, 0, "Submitted", "Signed", "Client portal", null],
+    ["JO-1002", "Tyrell Moore", 1, 10, 45, "Submitted", "Sent, not signed", "Client portal", null],
+    ["JO-1002", "Ben Carter", 4, 16, 10, "Rejected", "Signed", "Client portal", 2],
+    ["JO-1003", "Hannah Price", 10, 10, 0, "Interview", "Not required", "Email", 2],
+    ["JO-1003", "Owen Patel", 9, 9, 40, "Offer", "Not required", "Email", 1],
+    ["JO-1003", "Grace Liu", 8, 14, 15, "Rejected", "Not required", "Email", 6],
+    ["JO-1003", "Sean Murphy", 7, 11, 0, "Submitted", "Not required", "Email", null],
+    ["JO-1004", "Nadia Rahman", 14, 10, 30, "Submitted", "Signed", "VMS", null],
+    ["JO-1005", "Chris Walton", 6, 9, 15, "Interview", "Signed", "Email", 2],
+    ["JO-1005", "Jose Martinez", 5, 15, 30, "Submitted", "Signed", "Email", null],
+    ["JO-1006", "Paul Jensen", 20, 10, 0, "Submitted", "Not required", "Email", null],
+    ["JO-1007", "Andre Wallace", 1, 9, 50, "Submitted", "Signed", "Email", null],
+    ["JO-1008", "Wes Carter", 28, 10, 20, "Placed", "Signed", "VMS", 20],
+    ["JO-1008", "Dylan Ross", 27, 13, 0, "Placed", "Signed", "VMS", 20],
+    ["JO-1008", "Ethan Cole", 12, 9, 30, "Interview", "Signed", "VMS", 3],
+    ["JO-1008", "Ian Fletcher", 6, 11, 10, "Submitted", "Missing", "VMS", null],
+    ["JO-1009", "Megan Doyle", 8, 10, 45, "Interview", "Not required", "Email", 4],
+    ["JO-1009", "Victor Huang", 3, 14, 0, "Submitted", "Not required", "Email", null, true],
+    ["JO-1010", "Lena Novak", 30, 10, 0, "Rejected", "Signed", "Email", 25],
+    ["JO-1011", "Pipeline batch (6 candidates)", 5, 9, 0, "Submitted", "Not required", "Client portal", 2],
+    ["JO-1013", "Brian Foster", 35, 9, 30, "Placed", "Not required", "Email", 28],
+    ["JO-1013", "Kara Simmons", 36, 15, 0, "Rejected", "Not required", "Email", 30],
+    ["JO-1004", "Omar Haddad", 16, 9, 0, "Rejected", "Signed", "VMS", 12],
+    ["JO-1006", "Laura Benson", 22, 14, 30, "Interview", "Not required", "Email", 18]
+  ].map(([jo, name, d, h, m, status, rtr, method, fb, noConsent], i) => {
+    const job = jobs.find((j) => j.id === jo), company = co.find((c) => c.id === job.co);
+    const sent = at(d, h, m), by = i % 4 === 3 && job.part !== "RPO" ? R[i % 2] : job.owner === "RPO team" ? "Kristin Cooney" : job.owner;
+    const consent = noConsent ? null : new Date(sent.getTime() - (2 + (i % 5) * 7) * 36e5);
+    return { id: "S" + (101 + i), jo, co: job.co, part: job.part, owner: job.owner, service: job.service, name, sent, by, to: company.contacts[0].name, method, status, rtr, consent,
+      feedback: fb == null ? null : at(fb, 11, 0), conf: method === "Email" ? "Original email saved" : method === "VMS" ? `VMS ID ${48200 + i * 7}` : `Portal ref ${7310 + i * 3}`,
+      file: `${name.split(" ")[0]}_${(name.split(" ")[1] || "batch")}_resume_as_sent.pdf` };
+  });
+  const placed = [
+    ["S118", 21, 69], ["S119", 21, 69], ["S126", -6, null]
+  ];
+  const starts = placed.map(([sid, d, len]) => {
+    const s = subs.find((x) => x.id === sid), job = jobs.find((j) => j.id === s.jo);
+    const start = at(d, 7, 0), end = len ? at(d - len, 17, 0) : null;
+    return { id: sid, name: s.name, jo: s.jo, co: s.co, part: s.part, owner: s.owner, service: job.service, start, end, title: job.title, gp: job.bill ? job.bill - job.pay : null, fee: job.fee || null };
+  });
+  // upcoming starts from offers
+  const offer = subs.find((s) => s.status === "Offer");
+  if (offer) { const job = jobs.find((j) => j.id === offer.jo); starts.push({ id: offer.id, name: offer.name, jo: offer.jo, co: offer.co, part: offer.part, owner: offer.owner, service: job.service, start: at(-12, 8, 0), end: null, title: job.title, fee: job.fee, gp: null, pending: true }); }
+  const iv = subs.find((s) => s.jo === "JO-1002" && s.status === "Interview");
+  if (iv) { const job = jobs.find((j) => j.id === iv.jo); starts.push({ id: iv.id + "b", name: "Field tech crew (2)", jo: iv.jo, co: iv.co, part: iv.part, owner: iv.owner, service: job.service, start: at(-19, 7, 0), end: at(-19 - 90, 17, 0), title: job.title, gp: job.bill - job.pay, fee: null, pending: true }); }
+  return { co, opps, jobs, subs, starts, updated: now };
+}
+
+/* ---------- filters ---------- */
+const sdCo = (id) => SD.data.co.find((c) => c.id === id) || { name: "Unknown", contacts: [], owners: {} };
+const sdJob = (id) => SD.data.jobs.find((j) => j.id === id);
+function sdPass(x) {
+  if (SD.part !== "all" && x.part !== SD.part) return false;
+  if (SD.owner !== "all" && x.owner !== SD.owner) return false;
+  if (SD.service !== "all" && x.service && x.service !== SD.service) return false;
+  return true;
+}
+const sdInPeriod = (d) => d && (Date.now() - d.getTime()) / 864e5 <= SD_PERIOD[SD.period][1];
+function sdView() {
+  const d = SD.data;
+  const opps = d.opps.filter((o) => (SD.part === "all" || o.part === SD.part) && (SD.owner === "all" || o.owner === SD.owner) && (SD.service === "all" || (SD.service === "RPO") === (o.part === "RPO")));
+  const jobs = d.jobs.filter(sdPass);
+  const subs = d.subs.filter(sdPass);
+  const starts = d.starts.filter(sdPass);
+  return { opps, jobs, subs, starts };
+}
+
+/* ---------- formatting ---------- */
+const sdMoney = (n) => n == null ? "—" : n >= 1000 ? "$" + (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, "") + "K" : "$" + n;
+const sdDay = (d) => d ? d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "—";
+const sdWhen = (d) => d ? d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) + ", " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "—";
+const sdAgo = (d) => { if (!d) return "—"; const n = Math.floor((Date.now() - d.getTime()) / 864e5); return n <= 0 ? "today" : n === 1 ? "1 day ago" : `${n} days ago`; };
+const sdPartTag = (p) => `<span class="sd-part sd-part-${p.toLowerCase()}">${esc(SD_PARTS[p] || p)}</span>`;
+const sdChip = (txt, tone) => `<span class="sd-chip tone-${tone}">${esc(txt)}</span>`;
+const sdAgeTone = (n) => n > 30 ? "red" : n > 14 ? "amber" : "green";
+const sdStTone = { Submitted: "blue", Interview: "violet", Offer: "amber", Placed: "green", Rejected: "gray" };
+const sdRtrTone = { Signed: "green", "Not required": "gray", "Sent, not signed": "amber", Missing: "red" };
+function sdMoneyLine(j) { return j.fee ? `${sdMoney(j.fee)} fee` : j.bill ? `$${j.bill - j.pay}/hr GP` : "—"; }
+const SD_I = {
+  ext: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  warn: '<path d="M12 3l9.5 16.5h-19z"/><path d="M12 10v4M12 17.5v.01"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  file: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>',
+  shield: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>'
+};
+
+/* ---------- render ---------- */
+function renderStaffing() {
+  const root = $("#sd-root"); if (!root || !sdCanSee()) return;
+  if (!SD.data) SD.data = sdSample();
+  const v = sdView();
+  const owners = [...new Set(SD.data.jobs.map((j) => j.owner))];
+  const head = `
+    <header class="sd-head">
+      <div>
+        <h1 class="hero-title">Staffing desk</h1>
+        <p class="hero-sub">Pipeline, job orders, submittals and starts in one place.</p>
+      </div>
+      <div class="sd-sample" title="These are made-up records to show the layout. Pipedrive and Workable connect later.">
+        <span class="sd-pulse"></span>Sample data <small>Pipedrive + Workable connect later</small>
+      </div>
+    </header>
+    <div class="sd-bar">
+      <div class="sd-parts" role="group" aria-label="Partnership">
+        ${[["all", "All HRA"], ["RPO", "RPO"], ["RS4TW", "RS4TW"], ["JS4TW", "JS4TW"]].map(([k, l]) => `<button type="button" class="sd-pbtn${SD.part === k ? " is-on" : ""}" data-sd-part="${k}">${l}</button>`).join("")}
+      </div>
+      <div class="sd-filters">
+        ${ddHTML("sd-owner", { label: "Owner", value: SD.owner, options: [{ value: "all", label: "Everyone" }, ...owners.map((o) => ({ value: o, label: o }))] })}
+        ${ddHTML("sd-service", { label: "Service", value: SD.service, options: [{ value: "all", label: "All" }, ...["Direct", "Contract", "Contract to hire", "RPO"].map((s) => ({ value: s, label: s }))] })}
+        ${ddHTML("sd-period", { label: "", value: SD.period, align: "right", options: Object.entries(SD_PERIOD).map(([k, [l]]) => ({ value: k, label: l })) })}
+        <span class="sd-upd">${svgI(SD_I.clock, 14)}Updated ${SD.data.updated.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>
+      </div>
+    </div>
+    <nav class="sd-tabs" role="tablist" aria-label="Staffing desk sections">
+      ${SD_TABS.map(([k, l]) => `<button type="button" role="tab" class="sd-tab${SD.tab === k ? " is-on" : ""}" data-sd-tab="${k}" aria-selected="${SD.tab === k}">${l}${k === "subs" ? `<span class="sd-tcount">${v.subs.filter((s) => sdInPeriod(s.sent)).length}</span>` : k === "jobs" ? `<span class="sd-tcount">${v.jobs.filter((j) => j.status === "Open").length}</span>` : ""}</button>`).join("")}
+    </nav>`;
+  const body = { overview: sdOverview, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, subs: sdSubs, starts: sdStarts }[SD.tab](v);
+  root.innerHTML = `<div class="sd${SD.animate ? " is-anim" : ""}">${head}<div class="sd-body" data-sd-body="${SD.tab}">${body}</div></div>`;
+  if (SD.animate) sdCountUp(root);
+  SD.animate = false;
+}
+function sdCountUp(root) {
+  if (reduceMotion) return;
+  $$("[data-sd-n]", root).forEach((el) => {
+    const end = Number(el.dataset.sdN), t0 = performance.now();
+    const step = (t) => { const p = Math.min(1, (t - t0) / 650), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(end * e); if (p < 1) requestAnimationFrame(step); };
+    el.textContent = "0"; requestAnimationFrame(step);
+  });
+}
+
+function sdAttention(v) {
+  const items = [];
+  for (const s of v.subs) if (!s.consent) items.push({ tone: "red", text: `Consent not documented: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
+  for (const s of v.subs) if (s.rtr === "Missing" || s.rtr === "Sent, not signed") items.push({ tone: s.rtr === "Missing" ? "red" : "amber", text: `RTR ${s.rtr === "Missing" ? "missing" : "not signed yet"}: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
+  for (const j of v.jobs) if (j.status === "Open" && j.service !== "Direct" && j.service !== "RPO" && SD_BLOCKED.includes(j.state)) items.push({ tone: "red", text: `${j.id} is contract work in ${j.state}: no starts until state-fund coverage`, open: `job:${j.id}` });
+  const waiting = v.subs.filter((s) => s.status === "Submitted" && !s.feedback && (Date.now() - s.sent) / 864e5 >= 3);
+  if (waiting.length) items.push({ tone: "amber", text: `${waiting.length} submittal${waiting.length > 1 ? "s" : ""} with no client reply in 3+ days`, go: "subs:waiting" });
+  for (const j of v.jobs) { const n = SD.data.subs.filter((s) => s.jo === j.id).length; if (j.status === "Open" && n === 0) items.push({ tone: "amber", text: `${j.id} ${j.title}: no submittals yet`, open: `job:${j.id}` }); else if (j.status === "Open" && j.days > 14 && n < 3) items.push({ tone: "amber", text: `${j.id} open ${j.days} days · ${n} submittal${n === 1 ? "" : "s"}`, open: `job:${j.id}` }); }
+  for (const o of v.opps) if (o.due < 0) items.push({ tone: "amber", text: `Follow-up overdue: ${sdCo(o.co).name} · ${o.next}`, open: `opp:${o.id}` });
+  if (SD.part === "all" && SD.owner === "all") for (const c of SD.data.co) if (!Object.keys(c.owners).length) items.push({ tone: "blue", text: `New lead with no owner: ${c.name}`, open: `co:${c.id}` });
+  const rank = { red: 0, amber: 1, blue: 2 };
+  return items.sort((a, b) => rank[a.tone] - rank[b.tone]);
+}
+
+function sdFunnel(rows, color) {
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  return `<div class="sd-funnel">${rows.map(([l, n], i) => `<div class="sd-frow"><span>${esc(l)}</span><span class="sd-ftrack"><i style="width:${Math.max(3, (n / max) * 100)}%;background:${color};animation-delay:${i * 60}ms"></i></span><b>${n}</b></div>`).join("")}</div>`;
+}
+function sdOverview(v) {
+  const reached = (i) => v.opps.filter((o) => SD_STAGES.indexOf(o.stage) >= i).length;
+  const ps = v.subs.filter((s) => sdInPeriod(s.sent));
+  const ix = (st) => ps.filter((s) => s.status !== "Rejected" ? SD_SUBST.indexOf(s.status) >= SD_SUBST.indexOf(st) : false).length;
+  const open = v.jobs.filter((j) => j.status === "Open");
+  const due = v.opps.filter((o) => o.due <= 0).length + v.subs.filter((s) => s.status === "Submitted" && (Date.now() - s.sent) / 864e5 >= 3).length;
+  const ivs = v.subs.filter((s) => s.status === "Interview").length;
+  const up = v.starts.filter((s) => { const d = (s.start - Date.now()) / 864e5; return d >= -1 && d <= 30; }).length;
+  const kpis = [
+    ["Qualified opportunities", reached(2), "pipeline"], ["Open job orders", open.length, "jobs"], ["Follow-ups due", due, "subs:waiting"],
+    ["Interviews in play", ivs, "subs:interview"], ["Upcoming starts", up, "starts"]
+  ];
+  const att = sdAttention(v);
+  const buckets = [["0-2", 0, 2], ["3-5", 3, 5], ["6-10", 6, 10], ["11-15", 11, 15], ["16-30", 16, 30], ["31-60", 31, 60], ["61+", 61, 1e9]].map(([l, a, b]) => [l, open.filter((j) => j.days >= a && j.days <= b).length]);
+  const bmax = Math.max(1, ...buckets.map((b) => b[1]));
+  const estFee = open.reduce((a, j) => a + (j.fee || 0), 0), estGp = open.reduce((a, j) => a + (j.bill ? (j.bill - j.pay) * 40 * j.openings : 0), 0);
+  const soon = v.starts.filter((s) => { const d = (s.start - Date.now()) / 864e5, e = s.end ? (s.end - Date.now()) / 864e5 : null; return (d >= -1 && d <= 45) || (e != null && e >= -1 && e <= 45); })
+    .flatMap((s) => [((s.start - Date.now()) / 864e5 >= -1 && (s.start - Date.now()) / 864e5 <= 45) ? { kind: "Start", d: s.start, s } : null, s.end && (s.end - Date.now()) / 864e5 >= -1 && (s.end - Date.now()) / 864e5 <= 45 ? { kind: "End", d: s.end, s } : null]).filter(Boolean).sort((a, b) => a.d - b.d);
+  return `
+    <section class="sd-kpis">${kpis.map(([l, n, go], i) => `<button type="button" class="sd-kpi" data-sd-go="${go}" style="--i:${i}"><b data-sd-n="${n}">${n}</b><span>${l}</span></button>`).join("")}</section>
+    <section class="sd-row3">
+      <article class="sd-card"><h3>Business development</h3><p class="sd-cap">Pipedrive deals that reached each stage</p>${sdFunnel(SD_STAGES.map((s, i) => [s === "Target" ? "Targets" : s, reached(i)]), "linear-gradient(90deg,#0A1E3F,#1F3B6E)")}</article>
+      <article class="sd-card"><h3>Recruiting activity</h3><p class="sd-cap">${esc(SD_PERIOD[SD.period][0])} · from submittals</p>${sdFunnel([["Submittals", ps.length], ["Interviews", ix("Interview")], ["Offers", ix("Offer")], ["Starts", ix("Placed")]], "linear-gradient(90deg,#3E6FA8,#6C9BD2)")}</article>
+      <article class="sd-card sd-att"><h3>Needs attention <span class="sd-count">${att.length}</span></h3>
+        <ul>${att.slice(0, 6).map((a) => `<li><button type="button" class="tone-${a.tone}" ${a.open ? `data-sd-open="${a.open}"` : `data-sd-go="${a.go}"`}>${esc(a.text)}</button></li>`).join("") || `<li class="sd-none">All clear. Nothing needs attention.</li>`}</ul>
+        ${att.length > 6 ? `<button type="button" class="sd-more" data-sd-allatt>Show all ${att.length}</button>` : ""}
+      </article>
+    </section>
+    <section class="sd-card sd-wide">
+      <div class="sd-card-head"><div><h3>Open job orders</h3><p class="sd-cap">Est. ${sdMoney(estFee)} in direct fees · ${sdMoney(estGp)} gross profit per week on contract</p></div><button type="button" class="sd-link" data-sd-go="jobs">See all</button></div>
+      ${sdJobTable(open.slice().sort((a, b) => b.days - a.days).slice(0, 6), true)}
+    </section>
+    <section class="sd-row2">
+      <article class="sd-card"><h3>Job order aging</h3><p class="sd-cap">Open job orders by days open</p>
+        <div class="sd-aging">${buckets.map(([l, n], i) => `<div class="sd-acol"><span class="sd-abar" style="height:${n ? Math.max(10, (n / bmax) * 100) : 0}%;--c:${["#3B82C4", "#3B82C4", "#E0A800", "#E0A800", "#F26A26", "#E5484D", "#8B5CF6"][i]};animation-delay:${i * 50}ms">${n ? `<b>${n}</b>` : ""}</span><small>${l}</small></div>`).join("")}</div>
+      </article>
+      <article class="sd-card"><div class="sd-card-head"><div><h3>Starts & ends</h3><p class="sd-cap">Next 45 days</p></div><button type="button" class="sd-link" data-sd-go="starts">Calendar</button></div>
+        <ul class="sd-se">${soon.map((x) => `<li><button type="button" data-sd-open="job:${x.s.jo}"><span class="sd-se-d"><b>${x.d.getDate()}</b><small>${x.d.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(x.s.name)}</b><small>${esc(x.s.title)} · ${esc(sdCo(x.s.co).name)}</small></span>${sdChip(x.kind + (x.s.pending ? " (pending)" : ""), x.kind === "Start" ? "green" : "orange")}</button></li>`).join("") || `<li class="sd-none">No starts or ends coming up.</li>`}</ul>
+      </article>
+    </section>`;
+}
+
+function sdJobTable(list, compact) {
+  if (!list.length) return `<p class="sd-empty">No job orders match these filters.</p>`;
+  const th = (k, l) => compact ? `<th>${l}</th>` : `<th><button type="button" data-sd-sort="${k}" class="${SD.sort.key === k ? "is-on" : ""}">${l}${SD.sort.key === k ? (SD.sort.dir > 0 ? " ↑" : " ↓") : ""}</button></th>`;
+  return `<div class="sd-tablewrap"><table class="sd-table">
+    <thead><tr>${th("id", "JO")}${th("client", "Client · role")}${th("service", "Service")}${th("owner", "Owner")}${compact ? "" : th("status", "Status")}${th("days", "Days")}${th("subs", "Subs")}${compact ? "" : th("money", "Est.")}<th>Next step</th><th>Open in</th></tr></thead>
+    <tbody>${list.map((j) => { const n = SD.data.subs.filter((s) => s.jo === j.id).length; return `<tr data-sd-open="job:${j.id}" tabindex="0">
+      <td class="sd-mono">${j.id.replace("JO-", "")}</td>
+      <td><b>${esc(sdCo(j.co).name)}</b> · ${esc(j.title)}${j.openings > 1 ? ` <span class="sd-muted">(${j.openings})</span>` : ""}</td>
+      <td>${esc(j.service)}</td><td>${sdPartTag(j.part)} <span class="sd-muted">${esc(j.owner)}</span></td>
+      ${compact ? "" : `<td>${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}</td>`}
+      <td><span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span></td><td>${n}</td>
+      ${compact ? "" : `<td class="sd-nowrap">${sdMoneyLine(j)}</td>`}
+      <td>${sdChip(j.next, j.tone)}</td>
+      <td class="sd-nowrap"><span class="sd-src" title="Opens the record once Pipedrive is connected">Pipedrive</span><span class="sd-src" title="Opens the job once Workable is connected">Workable</span></td>
+    </tr>`; }).join("")}</tbody></table></div>`;
+}
+
+function sdPipeline(v) {
+  const cols = SD_STAGES.map((st) => ({ st, list: v.opps.filter((o) => o.stage === st).sort((a, b) => a.due - b.due) }));
+  const total = v.opps.reduce((a, o) => a + o.value, 0);
+  return `<p class="sd-note">Read-only view of Pipedrive deals. Changes happen in Pipedrive, so nothing is counted twice. Total est. value ${sdMoney(total)}.</p>
+  <div class="sd-board">${cols.map((c, ci) => `<section class="sd-col" style="--i:${ci}">
+    <header><b>${c.st}</b><span>${c.list.length}</span><small>${sdMoney(c.list.reduce((a, o) => a + o.value, 0))}</small></header>
+    <div class="sd-col-list">${c.list.map((o) => `<button type="button" class="sd-deal" data-sd-open="opp:${o.id}">
+      <span class="sd-deal-top">${sdPartTag(o.part)}${o.value ? `<b>${sdMoney(o.value)}</b>` : ""}</span>
+      <strong>${esc(sdCo(o.co).name)}</strong><span class="sd-deal-t">${esc(o.title)}</span>
+      <span class="sd-deal-f"><span class="sd-muted">${esc(o.owner)} · ${o.days}d in stage</span><span class="sd-due tone-${o.due < 0 ? "red" : o.due === 0 ? "amber" : "gray"}">${o.due < 0 ? `${-o.due}d overdue` : o.due === 0 ? "Today" : `In ${o.due}d`}</span></span>
+    </button>`).join("") || `<p class="sd-empty">Nothing here</p>`}</div></section>`).join("")}</div>`;
+}
+
+function sdCompanies(v) {
+  const list = SD.data.co.filter((c) => (SD.part === "all" || c.owners[SD.part]) && (SD.owner === "all" || Object.values(c.owners).includes(SD.owner)));
+  const byStatus = ["Active customer", "Prospect", "New lead"].map((s) => [s, list.filter((c) => c.status === s).length]);
+  const smax = Math.max(1, ...byStatus.map((b) => b[1]));
+  const jobsOf = (c) => v.jobs.filter((j) => j.co === c.id && j.status === "Open");
+  const top = list.map((c) => [c.name, jobsOf(c).length]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const tmax = Math.max(1, ...top.map((t) => t[1]));
+  return `<section class="sd-row2">
+    <article class="sd-card"><h3>Companies by status</h3>${sdFunnel(byStatus.map(([s, n]) => [s, n]), "linear-gradient(90deg,#0E9F7E,#5CC9A7)")}</article>
+    <article class="sd-card"><h3>Companies by open job orders</h3>${top.length ? sdFunnel(top, "linear-gradient(90deg,#00377F,#2D6BFF)") : `<p class="sd-empty">No open job orders.</p>`}</article>
+  </section>
+  <section class="sd-cos">${list.map((c, i) => { const opps = v.opps.filter((o) => o.co === c.id), jobs = jobsOf(c); return `<button type="button" class="sd-co" data-sd-open="co:${c.id}" style="--i:${i}">
+    <span class="sd-co-top"><span class="sd-co-av">${esc(initials(c.name))}</span><span><b>${esc(c.name)}</b><small>${esc(c.city)}</small></span>${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}</span>
+    <span class="sd-co-own">${Object.entries(c.owners).map(([p, o]) => `<span>${sdPartTag(p)}<small>${esc(o)}</small></span>`).join("") || `<span class="sd-muted">No owner yet</span>`}</span>
+    <span class="sd-co-stats"><span><b>${jobs.length}</b> open orders</span><span><b>${opps.length}</b> deals</span><span><b>${SD.data.starts.filter((s) => s.co === c.id && !s.pending).length}</b> placements</span></span>
+  </button>`; }).join("") || `<p class="sd-empty">No companies match these filters.</p>`}</section>`;
+}
+
+function sdJobs(v) {
+  const q = SD.q.trim().toLowerCase();
+  const val = (j, k) => ({ id: j.id, client: sdCo(j.co).name + j.title, service: j.service, owner: j.owner, status: j.status, days: j.days, subs: SD.data.subs.filter((s) => s.jo === j.id).length, money: j.fee || (j.bill ? (j.bill - j.pay) * 2080 * j.openings / 52 : 0) })[k];
+  const list = v.jobs.filter((j) => !q || `${j.id} ${j.title} ${sdCo(j.co).name} ${j.owner} ${j.service} ${j.state}`.toLowerCase().includes(q))
+    .sort((a, b) => { const x = val(a, SD.sort.key), y = val(b, SD.sort.key); return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * SD.sort.dir; });
+  return `<div class="sd-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search job orders, clients, owners…" value="${esc(SD.q)}" autocomplete="off" /></label><span class="sd-muted">${list.length} job order${list.length === 1 ? "" : "s"}</span></div>
+  <section class="sd-card sd-wide">${sdJobTable(list, false)}</section>`;
+}
+
+function sdSubs(v) {
+  const F = {
+    all: ["All", () => true], waiting: ["Awaiting feedback", (s) => s.status === "Submitted" && !s.feedback && (Date.now() - s.sent) / 864e5 >= 3],
+    interview: ["Interviewing", (s) => s.status === "Interview" || s.status === "Offer"], gaps: ["Consent / RTR gaps", (s) => !s.consent || s.rtr === "Missing" || s.rtr === "Sent, not signed"]
+  };
+  const q = SD.q.trim().toLowerCase();
+  const base = v.subs.filter((s) => SD.subF !== "all" || sdInPeriod(s.sent));
+  const list = base.filter(F[SD.subF][1]).filter((s) => !q || `${s.name} ${s.jo} ${sdCo(s.co).name} ${s.by} ${s.to}`.toLowerCase().includes(q)).sort((a, b) => b.sent - a.sent);
+  return `<div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${SD.subF === k ? " is-on" : ""}" data-sd-subf="${k}">${l}<span>${(k === "all" ? base : v.subs).filter(fn).length}</span></button>`).join("")}</div>
+    <label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search candidates, job orders, clients…" value="${esc(SD.q)}" autocomplete="off" /></label></div>
+  <p class="sd-note">Every submittal keeps its proof: consent, RTR, the resume as sent, who sent it, to whom, when and how. Records lock once saved.</p>
+  <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table">
+    <thead><tr><th>Candidate</th><th>Job order</th><th>Sent</th><th>By → to</th><th>Method</th><th>Consent</th><th>RTR</th><th>Status</th></tr></thead>
+    <tbody>${list.map((s) => `<tr data-sd-open="sub:${s.id}" tabindex="0">
+      <td><b>${esc(s.name)}</b></td><td><span class="sd-mono">${s.jo}</span> <span class="sd-muted">${esc(sdCo(s.co).name)}</span></td>
+      <td class="sd-nowrap">${sdWhen(s.sent)}</td><td>${esc(s.by)} <span class="sd-muted">→ ${esc(s.to)}</span></td><td>${esc(s.method)}</td>
+      <td>${s.consent ? `<span class="sd-ok">${svgI(SD_I.check, 14)}${sdDay(s.consent)}</span>` : sdChip("Missing", "red")}</td>
+      <td>${sdChip(s.rtr, sdRtrTone[s.rtr])}</td><td>${sdChip(s.status, sdStTone[s.status])}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sd-empty">No submittals match these filters.</p>`}</section>`;
+}
+
+function sdStarts(v) {
+  const now = new Date();
+  if (!SD.cal) SD.cal = new Date(now.getFullYear(), now.getMonth(), 1);
+  const m = SD.cal, first = new Date(m.getFullYear(), m.getMonth(), 1), days = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  const ev = [];
+  for (const s of v.starts) { ev.push({ d: s.start, kind: "Start", s }); if (s.end) ev.push({ d: s.end, kind: "End", s }); }
+  const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const cells = [];
+  for (let i = 0; i < first.getDay(); i++) cells.push(`<span class="sd-cd is-out"></span>`);
+  for (let d = 1; d <= days; d++) {
+    const day = new Date(m.getFullYear(), m.getMonth(), d), es = ev.filter((e) => same(e.d, day));
+    cells.push(`<span class="sd-cd${same(day, now) ? " is-today" : ""}${es.length ? " has-ev" : ""}"><small>${d}</small>${es.map((e) => `<button type="button" class="sd-ev tone-${e.kind === "Start" ? "green" : "orange"}" data-sd-open="job:${e.s.jo}" title="${esc(e.kind + ": " + e.s.name)}">${esc(e.s.name.split(" ")[0])}</button>`).join("")}</span>`);
+  }
+  const month = ev.filter((e) => e.d.getMonth() === m.getMonth() && e.d.getFullYear() === m.getFullYear()).sort((a, b) => a.d - b.d);
+  return `<section class="sd-row2 sd-row-cal">
+    <article class="sd-card"><div class="sd-card-head"><h3>${m.toLocaleDateString("en-US", { month: "long", year: "numeric" })}</h3>
+      <span class="sd-calnav"><button type="button" class="hcard-btn" data-sd-cal="-1" aria-label="Previous month">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button><button type="button" class="hcard-btn" data-sd-cal="0" aria-label="This month">${svgI(SD_I.clock, 15)}</button><button type="button" class="hcard-btn" data-sd-cal="1" aria-label="Next month">${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</button></span></div>
+      <div class="sd-cal">${["S", "M", "T", "W", "T", "F", "S"].map((d) => `<b>${d}</b>`).join("")}${cells.join("")}</div>
+      <p class="sd-legend"><span class="tone-green"></span>Start <span class="tone-orange"></span>Assignment end</p>
+    </article>
+    <article class="sd-card"><h3>This month</h3><ul class="sd-se">${month.map((x) => `<li><button type="button" data-sd-open="job:${x.s.jo}"><span class="sd-se-d"><b>${x.d.getDate()}</b><small>${x.d.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(x.s.name)}</b><small>${esc(x.s.title)} · ${esc(sdCo(x.s.co).name)} · ${x.s.gp ? `$${x.s.gp}/hr GP` : sdMoney(x.s.fee) + " fee"}</small></span>${sdChip(x.kind + (x.s.pending ? " (pending)" : ""), x.kind === "Start" ? "green" : "orange")}</button></li>`).join("") || `<li class="sd-none">Nothing this month.</li>`}</ul></article>
+  </section>`;
+}
+
+/* ---------- pop-up cards ---------- */
+function sdCardHtml(key) {
+  const [kind, id] = key.split(":");
+  const d = SD.data;
+  const grid = (rows) => `<dl class="hcard-grid">${rows.map(([l, val]) => `<div><dt>${esc(l)}</dt><dd>${val || `<span class="muted">—</span>`}</dd></div>`).join("")}</dl>`;
+  const top = (av, title, sub, tags) => `<div class="hcard-top"><div class="hcard-id"><span class="hcard-av sd-av-${kind}">${esc(av)}</span><div><h3 id="sd-card-title">${esc(title)}</h3><p>${sub}</p></div></div>
+    <div class="hcard-nav">${SD.stack.length > 1 ? `<button type="button" class="hcard-btn" data-sd-back aria-label="Back" title="Back">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button>` : ""}<button type="button" class="hcard-btn" data-sd-close aria-label="Close" title="Close (Esc)">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div></div>${tags ? `<div class="hcard-tags">${tags}</div>` : ""}`;
+  const srcBtns = (a) => `<div class="sd-srcs">${a.map((s) => `<button type="button" class="sd-srcbtn" disabled title="Available once ${s} is connected">${svgI(SD_I.ext, 14)}Open in ${s}</button>`).join("")}</div>`;
+  if (kind === "job") {
+    const j = sdJob(id), c = sdCo(j.co), subs = d.subs.filter((s) => s.jo === id);
+    const groups = [...SD_SUBST, "Rejected"].map((st) => [st, subs.filter((s) => s.status === st)]);
+    const blocked = j.service !== "Direct" && j.service !== "RPO" && SD_BLOCKED.includes(j.state);
+    return top(j.id.replace("JO-", ""), `${j.id} · ${j.title}`, `${esc(c.name)} · ${esc(c.city)}`, `${sdPartTag(j.part)}${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}${sdChip(j.service, "gray")}${blocked ? sdChip("Workers' comp hold", "red") : ""}`)
+      + grid([["Owner", esc(j.owner)], ["Openings", String(j.openings)], ["Days open", `<span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span>`], ["Estimate", j.fee ? `${sdMoney(j.fee)} fee` : `Pay $${j.pay} · bill $${j.bill} · <b>$${j.bill - j.pay}/hr GP</b>`], ["Hiring contact", esc(c.contacts[0]?.name + " · " + c.contacts[0]?.title)], ["Next step", sdChip(j.next, j.tone)]])
+      + (blocked ? `<p class="sd-warn">${svgI(SD_I.warn, 16)}Contract work in ${j.state} needs state-fund workers' comp. No contractor starts until it's in place.</p>` : "")
+      + `<div class="sd-subgroups"><h4>Submissions on this job <span>${subs.length}</span></h4>${groups.map(([st, l]) => `<div class="sd-sg${l.length ? "" : " is-empty"}"><span class="sd-sg-h">${sdChip(st, sdStTone[st])}<small>${l.length}</small></span>${l.map((s) => `<button type="button" class="sd-sg-row" data-sd-open="sub:${s.id}"><b>${esc(s.name)}</b><span class="sd-muted">${sdWhen(s.sent)} · ${esc(s.by)}</span>${!s.consent || s.rtr === "Missing" ? `<span class="sd-dotwarn" title="Consent or RTR gap"></span>` : ""}</button>`).join("")}</div>`).join("")}</div>`
+      + srcBtns(["Pipedrive", "Workable"]);
+  }
+  if (kind === "sub") {
+    const s = d.subs.find((x) => x.id === id), j = sdJob(s.jo), c = sdCo(s.co);
+    const steps = [
+      [s.consent ? "done" : "miss", "Candidate consent", s.consent ? sdWhen(s.consent) : "Not documented"],
+      [s.rtr === "Signed" ? "done" : s.rtr === "Not required" ? "skip" : "miss", "Right to Represent", s.rtr === "Signed" ? "Signed in DocuSign" : s.rtr === "Not required" ? "Not required for this client" : s.rtr],
+      ["done", `Submitted by ${s.method.toLowerCase()}`, `${sdWhen(s.sent)} · ${esc(s.by)} → ${esc(s.to)}`],
+      ["done", "Submission confirmation", esc(s.conf)],
+      [s.feedback ? "done" : s.status === "Submitted" ? "wait" : "done", "Client feedback", s.feedback ? sdWhen(s.feedback) : `Waiting · sent ${sdAgo(s.sent)}`]
+    ];
+    if (s.status !== "Submitted") steps.push([s.status === "Rejected" ? "skip" : "done", s.status === "Rejected" ? "Not selected" : s.status, ""]);
+    return top(initials(s.name), s.name, `${esc(j.id)} · ${esc(j.title)} · ${esc(c.name)}`, `${sdChip(s.status, sdStTone[s.status])}${sdPartTag(s.part)}<span class="sd-lock">${svgI(SD_I.shield, 13)}Locked record</span>`)
+      + `<ol class="sd-proof">${steps.map(([st, l, sub]) => `<li class="is-${st}"><span class="sd-pdot">${st === "done" ? svgI(SD_I.check, 12) : st === "miss" ? "!" : ""}</span><b>${esc(l)}</b>${sub ? `<small>${sub}</small>` : ""}</li>`).join("")}</ol>`
+      + grid([["Resume as sent", `<span class="sd-file">${svgI(SD_I.file, 14)}${esc(s.file)}</span>`], ["Recipient", esc(s.to)], ["Method", esc(s.method)], ["Sent by", esc(s.by)]])
+      + srcBtns(["Workable", "SharePoint"]);
+  }
+  if (kind === "opp") {
+    const o = d.opps.find((x) => x.id === id), c = sdCo(o.co);
+    return top(initials(c.name), o.title, esc(c.name), `${sdPartTag(o.part)}${sdChip(o.stage, "blue")}`)
+      + grid([["Owner", esc(o.owner)], ["Est. value", o.value ? sdMoney(o.value) : "Not set"], ["Days in stage", String(o.days)], ["Next step", `${esc(o.next)} · <span class="sd-due tone-${o.due < 0 ? "red" : o.due === 0 ? "amber" : "gray"}">${o.due < 0 ? `${-o.due}d overdue` : o.due === 0 ? "today" : `in ${o.due}d`}</span>`], ["Contact", esc(c.contacts[0]?.name + " · " + c.contacts[0]?.title)], ["Company status", esc(c.status)]])
+      + `<div class="sd-stagebar">${SD_STAGES.map((st, i) => `<span class="${SD_STAGES.indexOf(o.stage) >= i ? "is-on" : ""}">${st}</span>`).join("")}</div>`
+      + `<p class="sd-cap"><button type="button" class="sd-link" data-sd-open="co:${c.id}">See everything at ${esc(c.name)}</button></p>` + srcBtns(["Pipedrive"]);
+  }
+  if (kind === "co") {
+    const c = sdCo(id), opps = d.opps.filter((o) => o.co === id), jobs = d.jobs.filter((j) => j.co === id);
+    return top(initials(c.name), c.name, `${esc(c.city)} · one company record for every service`, `${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}`)
+      + `<div class="sd-owners">${["RPO", "RS4TW", "JS4TW"].map((p) => `<div class="${c.owners[p] ? "" : "is-off"}">${sdPartTag(p)}<b>${esc(c.owners[p] || "No owner")}</b><small>${((n) => `${n} deal${n === 1 ? "" : "s"}`)(opps.filter((o) => o.part === p).length)} · ${((n) => `${n} job order${n === 1 ? "" : "s"}`)(jobs.filter((j) => j.part === p).length)}</small></div>`).join("")}</div>`
+      + `<div class="sd-mini"><h4>Contacts</h4>${c.contacts.map((p) => `<p><b>${esc(p.name)}</b> <span class="sd-muted">${esc(p.title)}</span></p>`).join("")}</div>`
+      + `<div class="sd-mini"><h4>Job orders</h4>${jobs.map((j) => `<button type="button" class="sd-sg-row" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><span class="sd-muted">${esc(j.owner)} · ${j.status} · ${j.days}d</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
+      + `<div class="sd-mini"><h4>Deals</h4>${opps.map((o) => `<button type="button" class="sd-sg-row" data-sd-open="opp:${o.id}"><b>${esc(o.title)}</b><span class="sd-muted">${esc(o.owner)} · ${o.stage}${o.value ? " · " + sdMoney(o.value) : ""}</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
+      + srcBtns(["Pipedrive"]);
+  }
+  if (kind === "att") {
+    const att = sdAttention(sdView());
+    return top("!", "Needs attention", `${att.length} item${att.length === 1 ? "" : "s"} across the desk`, "")
+      + `<ul class="sd-attlist">${att.map((a) => `<li><button type="button" class="tone-${a.tone}" ${a.open ? `data-sd-open="${a.open}"` : `data-sd-go="${a.go}"`}>${esc(a.text)}</button></li>`).join("")}</ul>`;
+  }
+  return "";
+}
+function sdOpen(key, push = true) {
+  if (push) SD.stack.push(key);
+  let layer = $(".sd-layer"); const fresh = !layer;
+  if (fresh) { layer = document.createElement("div"); layer.className = "sd-layer"; document.body.appendChild(layer); document.addEventListener("keydown", sdKey, true); }
+  layer.innerHTML = `<div class="hist-card sd-cardpop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sd-card-title">${sdCardHtml(key)}</div>`;
+  if (fresh) requestAnimationFrame(() => layer.classList.add("is-open")); else layer.firstElementChild.classList.add("is-swap");
+  layer.firstElementChild.focus({ preventScroll: true });
+}
+function sdClose() {
+  const layer = $(".sd-layer"); if (!layer) return;
+  SD.stack = []; document.removeEventListener("keydown", sdKey, true);
+  layer.classList.remove("is-open"); setTimeout(() => layer.remove(), reduceMotion ? 0 : 220);
+}
+function sdKey(e) { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); if (SD.stack.length > 1) { SD.stack.pop(); sdOpen(SD.stack[SD.stack.length - 1], false); } else sdClose(); } }
+function sdGo(go) {
+  const [tab, f] = go.split(":");
+  sdClose(); SD.tab = tab; SD.q = ""; if (tab === "subs") SD.subF = f || "all"; SD.animate = true; renderStaffing();
+  window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+}
+function sdFilter(k, val) { SD[k] = val; SD.animate = true; renderStaffing(); }
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  if (t.classList?.contains("sd-layer")) { sdClose(); return; }
+  if (!t.closest?.("#sd-root, .sd-layer")) return;
+  const op = t.closest("[data-sd-open]"); if (op) { sdOpen(op.dataset.sdOpen); return; }
+  const go = t.closest("[data-sd-go]"); if (go) { sdGo(go.dataset.sdGo); return; }
+  if (t.closest("[data-sd-close]")) { sdClose(); return; }
+  if (t.closest("[data-sd-back]")) { SD.stack.pop(); sdOpen(SD.stack[SD.stack.length - 1], false); return; }
+  if (t.closest("[data-sd-allatt]")) { sdOpen("att:all"); return; }
+  const tb = t.closest("[data-sd-tab]"); if (tb) { SD.tab = tb.dataset.sdTab; SD.q = ""; SD.animate = true; renderStaffing(); return; }
+  const pb = t.closest("[data-sd-part]"); if (pb) { sdFilter("part", pb.dataset.sdPart); return; }
+  const sf = t.closest("[data-sd-subf]"); if (sf) { SD.subF = sf.dataset.sdSubf; renderStaffing(); return; }
+  const so = t.closest("[data-sd-sort]"); if (so) { const k = so.dataset.sdSort; SD.sort = { key: k, dir: SD.sort.key === k ? -SD.sort.dir : (k === "days" || k === "subs" || k === "money" ? -1 : 1) }; renderStaffing(); return; }
+  const cal = t.closest("[data-sd-cal]"); if (cal) { const n = Number(cal.dataset.sdCal), now = new Date(); SD.cal = n ? new Date(SD.cal.getFullYear(), SD.cal.getMonth() + n, 1) : new Date(now.getFullYear(), now.getMonth(), 1); renderStaffing(); return; }
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("#sd-root tr[data-sd-open]")) { e.preventDefault(); sdOpen(e.target.dataset.sdOpen); }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "sd-q") return;
+  const pos = e.target.selectionStart; SD.q = e.target.value; renderStaffing();
+  const i = $("#sd-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} }
 });
