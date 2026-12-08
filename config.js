@@ -36,6 +36,14 @@ window.HRA_CONFIG = {
   // Clients with a "History" button in the Client Pipeline: older records from the weekly hiring spreadsheet
   // (imported by an admin from that button; stored privately in Firebase, never in this public repo).
   clientHistory: ["S and J Plumbing"],
+
+  // Staffing desk (RS4TW · JS4TW). People listed here sign in and see ONLY the Staffing desk.
+  // The super admin also sees it. For now it shows sample data; Pipedrive and Workable connect later.
+  staffingDesk: {
+    enabled: true,
+    users: ["rszymanski@hunterrecruitment.net"],
+    blockedStates: ["OH", "WA", "ND", "WY"]   // contract work needs state-fund workers' comp here
+  },
   // Super admins (must also be in admins): get the Super admin page to turn tools on/off,
   // see everyone's access and erase archived requests. Keep in sync with firestore.rules → superAdminEmails().
   superAdmins: [
