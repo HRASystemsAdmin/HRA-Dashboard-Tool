@@ -2496,6 +2496,7 @@ function applyAccess() {
   const su = $('#rail [data-tool="super"]'); if (su) su.hidden = !state.isSuper || sjHidden("superPage");
   const rp = $("#rail-present"); if (rp && state.isAdmin && !state.staffOnly) rp.hidden = sjHidden("present");
   const sdr = $('#rail [data-tool="staffing"]'); if (sdr) sdr.hidden = !sdCanSee() || SDC.enabled === false;
+  const nar = $('#rail [data-tool="needs"]'); if (nar) nar.hidden = !state.isSuper || state.staffOnly || sjHidden("needs");
   if (state.staffOnly) {   // staffing-only people: nothing else in the sidebar
     $$("#rail .rail-item").forEach((b) => { if (b.dataset.tool !== "staffing") b.hidden = true; });
     const more = $("[data-rail-more]"); if (more) more.hidden = true;
@@ -2517,7 +2518,7 @@ const SJ_ITEMS = [
   ["superPage", "Super admin page", "The whole Super admin tab. They'd see the dashboard like a regular admin."],
   ["staffing", "Staffing desk", "The Staffing desk in the menu."],
   ["present", "Presentation", "The presentation, in Super admin and in the menu. Also hides it from admins."],
-  ["needs", "Needs assessment", "Your needs list. Locked in the database too, not just hidden."],
+  ["needs", "Needs assessment", "The Needs assessment page in the menu. Locked in the database too, not just hidden."],
   ["tools", "Tools", "The switches that choose who sees each tool. Locked in the database too."],
   ["people", "People", "The list of everyone with access."],
   ["archive", "Archived requests", "Erasing archived requests."]
@@ -2530,6 +2531,7 @@ function sjApply() {
   applyAccess();
   if (currentTool === "super" && (!state.isSuper || sjHidden("superPage"))) setTool("requests");
   else if (currentTool === "staffing" && !sdCanSee()) setTool("requests");
+  else if (currentTool === "needs" && sjHidden("needs")) setTool("requests");
   else if (currentTool === "super") renderSuper();
   if (sjHidden("needs") && !$("#na")?.hidden) closeOverlay($("#na"));
 }
@@ -2590,12 +2592,6 @@ function renderSuper() {
         <button type="button" class="su-pr-btn" data-pz-open>${svgI('<path d="M8 5.5v13l10.5-6.5L8 5.5z"/>', 16)}Start presentation</button>
       </section>`}
 
-      ${H("needs") ? "" : `<section class="su-present su-na">
-        <span class="su-pr-ico">${svgI(NA_ICON, 22)}</span>
-        <span><strong>Needs assessment</strong><small>Type what you heard from each leader, score it 1 to 5, and get the ranked list.${state.isOwner ? (SJ.hide.needs ? " Only you can see it." : " Super admins can see it.") : ""}</small></span>
-        <button type="button" class="su-pr-btn" data-na-open>${svgI('<path d="M5 12h14M13 6l6 6-6 6"/>', 16)}Open</button>
-      </section>`}
-
       ${H("tools") ? "" : `<section class="su-card">
         <div class="su-card-head"><h2>Tools</h2><p>Choose who can see each tool. Changes apply right away for everyone who's signed in.</p></div>
         <div class="su-tools">${TOOLS.filter((t) => t.id !== "meetings" || CFG.meetingAssistant?.enabled).map((t) => { const m = toolMode(t.id); return `
@@ -2620,7 +2616,7 @@ function renderSuper() {
         <div class="su-card-head"><h2>Archived requests</h2><p>${archived.length ? `${archived.length} archived request${archived.length === 1 ? "" : "s"}${oldest ? `, the oldest archived ${esc(ago(oldest))}` : ""}. Erasing deletes them and their attachments for good.` : "The archive is empty."}</p></div>
         <div class="su-actions"><button type="button" class="btn su-danger" data-su-erase ${archived.length ? "" : "disabled"}><span class="btn-text">Erase ${archived.length || ""} archived request${archived.length === 1 ? "" : "s"}</span><span class="spinner" aria-hidden="true"></span></button></div>
       </section>`}
-      ${!state.isOwner && ["present", "needs", "tools", "people", "archive"].every(H) ? `<p class="su-note">Nothing to manage here right now.</p>` : ""}
+      ${!state.isOwner && ["present", "tools", "people", "archive"].every(H) ? `<p class="su-note">Nothing to manage here right now.</p>` : ""}
     </div>`;
 }
 async function setToolMode(id, mode, btn) {
@@ -2772,8 +2768,9 @@ function setTool(id, silent) {
   if (id === "org" && !state.isAdmin) id = "requests";
   if (id === "super" && (!state.isSuper || sjHidden("superPage"))) id = "requests";
   if (id === "staffing" && !sdCanSee()) id = "requests";
+  if (id === "needs" && (!state.isSuper || sjHidden("needs"))) id = "requests";
   if (state.staffOnly) id = "staffing";
-  if (id !== "super" && id !== "staffing" && toolAccess(id) === "hidden") id = firstOpenTool();
+  if (id !== "super" && id !== "staffing" && id !== "needs" && toolAccess(id) === "hidden") id = firstOpenTool();
   const changed = id !== currentTool;
   currentTool = id;
   try { localStorage.setItem(TOOL_KEY, id); } catch {}
@@ -2797,6 +2794,7 @@ function setTool(id, silent) {
   if (id === "training") { renderTraining(); } else { document.body.classList.remove("in-course"); stopTeamWatch(); }
   if (id === "super") renderSuper();
   if (id === "staffing") { SD.animate = true; renderStaffing(); }
+  if (id === "needs") naOpenPage();
   if (id === "meetings") mtLoad();
   if (id === "org") startOrg();
   if (id === "contacts") { renderContacts(); if (!silent && matchMedia("(pointer: fine)").matches) setTimeout(() => $("#ct-q")?.focus({ preventScroll: true }), 350); }
@@ -7869,10 +7867,11 @@ function naRanked(items = NA.items) {
 }
 const NA_ICON = '<path d="M9 11l2 2 4-4"/><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 17h8"/>';
 
-async function naOpen() {
+// The ranked list is a full page (menu → Needs assessment). Adding or editing a need opens a pop-up.
+function naOpen() { if (state.isSuper && !sjHidden("needs")) setTool("needs"); }
+async function naOpenPage() {
   if (!state.isSuper || sjHidden("needs")) return;
-  NA.view = "list"; NA.edit = null;
-  openOverlay($("#na"));
+  if (NA.view !== "form") { NA.view = "list"; NA.edit = null; }
   if (!NA.loaded) {
     NA.loading = true; naRender();
     try { const d = await state.store.getNeeds(); NA.items = Array.isArray(d?.items) ? d.items : []; NA.rate = Number(d?.rate) > 0 ? Number(d.rate) : null; NA.loaded = true; }
@@ -7889,15 +7888,22 @@ async function naSave(msg) {
   catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); return false; }
 }
 function naRender(dir) {
-  const body = $("#na-body"); if (!body) return;
-  body.innerHTML = NA.view === "form" ? naFormHtml() : naListHtml();
-  if (dir && !reduceMotion) { body.classList.remove("swap-fwd", "swap-back"); void body.offsetWidth; body.classList.add(dir === "back" ? "swap-back" : "swap-fwd"); }
-  $("#na .sheet").scrollTop = 0;
-  if (NA.view === "form") { naLive(); naCbLive(); setTimeout(() => $("#na-need")?.focus({ preventScroll: true }), 260); }
+  const page = $("#needs-root"), ov = $("#na");
+  if (NA.view === "form") {
+    const body = $("#na-body"); if (!body) return;
+    body.innerHTML = naFormHtml();
+    if (ov.hidden) openOverlay(ov);
+    $("#na .sheet").scrollTop = 0;
+    naLive(); naCbLive(); setTimeout(() => $("#na-need")?.focus({ preventScroll: true }), 260);
+    return;
+  }
+  if (ov && !ov.hidden) closeOverlay(ov);
+  if (!page) return;
+  page.innerHTML = `<div class="na-page${dir ? "" : " is-anim"}">${naListHtml()}</div>`;
   if (NA.flash) { const row = $(`[data-na-row="${NA.flash}"]`); if (row) { row.classList.add("is-flash"); setTimeout(() => row.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" }), 120); } NA.flash = null; }
 }
 function naListHtml() {
-  const head = `<div class="modal-head na-head"><span class="type-icon">${svgI(NA_ICON, 22)}</span><div><h2 id="na-title">Needs assessment</h2><p>Type what you heard, score it, and the list ranks itself. Only you can see this.</p></div></div>`;
+  const head = `<header class="na-phead"><div><h1 class="hero-title">Needs assessment</h1><p class="hero-sub">Type what you heard, score it, and the list ranks itself.</p></div>${NA.items.length && !NA.loading ? `<div class="na-actions"><button type="button" class="btn btn-ghost" data-na-xlsx><span class="btn-text">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Excel</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div>` : ""}</header>`;
   if (NA.loading) return head + `<div class="na-empty"><span class="spinner na-spin"></span></div>`;
   if (NA.error) return head + `<div class="na-empty"><p>${esc(NA.error)}</p></div>`;
   if (!NA.items.length) return head + `<div class="na-empty">
@@ -7922,8 +7928,6 @@ function naListHtml() {
   return head + `
     <div class="na-bar-top">
       <p class="na-sum"><strong>${active.length}</strong> ranked${done.length ? ` · ${done.length} completed` : ""}<span>Ranked by score (Impact × Urgency ÷ Effort × Value from each need's cost &amp; benefit). Use the arrows to move a need by hand; tick it when it's done.</span></p>
-      <div class="na-actions">
-        <button type="button" class="btn btn-ghost" data-na-xlsx><span class="btn-text">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Excel</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div>
     </div>
     <div class="na-cols" aria-hidden="true"><span></span><span>#</span><span>Need</span><span class="na-iue"><i>I</i><i>U</i><i>E</i></span><span>Score</span><span>Year 1</span><span>Status</span><span>Move</span></div>
     <div class="na-list">${active.length ? active.map((n, i) => row(n, i, i === active.length - 1)).join("") : `<p class="na-allclear">Everything is complete. Nice work.</p>`}</div>
@@ -7939,7 +7943,6 @@ function naFormHtml() {
       <small class="na-hint">${n[s.key] ? esc(s.hint[n[s.key] - 1]) : "Pick 1 to 5"}</small>
     </div>`;
   return `
-    <button type="button" class="back-link" data-na-back>${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}Ranked list</button>
     <div class="modal-head"><span class="type-icon">${svgI(NA_ICON, 22)}</span><div><h2 id="na-title">${isNew ? "Add a need" : "Edit need"}</h2><p>What's the problem, who raised it, and how does it score?</p></div></div>
     <div class="na-form">
       <label class="field"><span class="field-label">Need</span><input id="na-need" maxlength="160" value="${esc(n.need)}" placeholder="e.g. Billable hours don't always reach invoices" /></label>
@@ -8117,7 +8120,7 @@ async function naExcel(btn) {
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element)) return;
   if (t.closest("[data-na-open]")) { naOpen(); return; }
-  if (!t.closest("#na")) return;
+  if (!t.closest("#na, #needs-root")) return;
   if (t.closest("[data-na-new]")) { naNew(); return; }
   if (t.closest("[data-na-seed]")) { naSeed(t.closest("[data-na-seed]")); return; }
   if (t.closest("[data-na-xlsx]")) { naExcel(t.closest("[data-na-xlsx]")); return; }
@@ -8138,7 +8141,7 @@ document.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("change", (e) => { if (e.target instanceof Element && e.target.closest("#na .na-form") && NA.edit) { naReadForm(); naLive(); } });
-document.addEventListener("keydown", (e) => { const r = e.target instanceof Element && e.target.matches("#na [data-na-row]") ? e.target : null; if (r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); naEditOpen(r.dataset.naRow); } });
+document.addEventListener("keydown", (e) => { const r = e.target instanceof Element && e.target.matches("#needs-root [data-na-row]") ? e.target : null; if (r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); naEditOpen(r.dataset.naRow); } });
 // Move a need by hand (arrows). It keeps that place until "Back to score order".
 function naMove(id, dir) {
   const { active } = naRanked(); const i = active.findIndex((x) => x.id === id); const j = dir === "up" ? i - 1 : i + 1;

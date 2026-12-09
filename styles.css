@@ -5176,3 +5176,15 @@ html.staff-only .user-profile { pointer-events: none; }
 .na-dl-eff { font-size: 13px; font-weight: 600; color: #C4521B; }
 .na-dl-eff.is-soon { color: #C0392B; }
 .na-dl.is-soon { color: #C0392B; }
+
+/* Needs assessment: full page list; add/edit in a pop-up */
+.na-page { display: grid; gap: 14px; padding-bottom: 40px; }
+.na-page.is-anim > * { animation: rowIn .45s var(--ease-out) both; }
+.na-phead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 6px; }
+.na-phead .hero-title { margin: 0 0 6px; }
+.na-phead .hero-sub { margin: 0; }
+.na-phead .na-actions { display: flex; gap: 10px; }
+.na-page .na-bar-top { margin-bottom: 0; }
+.na-page .na-list { gap: 8px; }
+.na-page .na-row { background: #fff; }
+.na-page .na-empty { padding: 60px 20px; border: 1px dashed var(--line-strong); border-radius: 18px; background: #fff; }
