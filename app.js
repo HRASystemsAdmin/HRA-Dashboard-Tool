@@ -7807,7 +7807,7 @@ const NA_SCALE = [
 const NA_STATUS = ["New", "In progress", "Done", "Parked"];
 const NA_SEED = [
   ["Billable hours don't always reach invoices", "Kristin", 5, 5, 3, false, "Taylor 115 hours over; Kebaka ~50 hours short"],
-  ["Staffing launch Jan 1: payroll, HR, systems", "Ryan, John", 5, 5, 4, true, "Hard date: January 1, 2027"],
+  ["Staffing launch Jan 1: payroll, HR, systems", "Ryan, John", 5, 5, 4, "2027-01-01", "Hard date: January 1, 2027"],
   ["Warning when an account runs over hours", "Kristin", 4, 4, 3, false, "AMBAC at 68 hours a week"],
   ["Pick a new ATS", "Jeff", 5, 4, 4, false, ""],
   ["Move to QuickBooks Online", "Kristin", 4, 4, 4, false, ""],
@@ -7822,7 +7822,24 @@ const NA_SEED = [
   ["Easier access to Zoom recordings", "Aaron", 2, 2, 2, false, ""]
 ];
 const naId = () => "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const naScore = (n) => (n.impact && n.urgency && n.effort) ? Math.round((n.impact * n.urgency / n.effort) * naValue(n).f * 10) / 10 : 0;
+const naScore = (n) => (n.impact && n.urgency && n.effort) ? Math.round((n.impact * n.urgency / n.effort) * naValue(n).f * naDeadline(n).f * 10) / 10 : 0;
+/* Hard deadline: the closer the date, the bigger the boost. The boost is fixed when you save the date
+   (n.deadlineF for n.deadlineFor); it doesn't change on its own as the date gets closer. Change the date to recalculate. */
+const NA_DL = [
+  { max: 7, f: 1.5, label: "Due within a week (or overdue)" },
+  { max: 30, f: 1.3, label: "Due within a month" },
+  { max: 90, f: 1.15, label: "Due within 3 months" },
+  { max: Infinity, f: 1.05, label: "Due in more than 3 months" }
+];
+function naDeadline(n) {
+  if (!n?.deadline || !n.deadlineDate) return { f: 1, none: true, label: n?.deadline ? "No date yet: no change" : "" };
+  const due = new Date(n.deadlineDate + "T12:00"), today = new Date(); today.setHours(12, 0, 0, 0);
+  const days = Math.round((due - today) / 864e5);
+  const frozen = n.deadlineFor === n.deadlineDate && Number(n.deadlineF) > 0;
+  const band = frozen ? (NA_DL.find((b) => b.f === Number(n.deadlineF)) || { f: Number(n.deadlineF), label: "Set when saved" }) : NA_DL.find((b) => days <= b.max);
+  const when = days < 0 ? `${-days} day${days === -1 ? "" : "s"} overdue` : days === 0 ? "due today" : `in ${days} day${days === 1 ? "" : "s"}`;
+  return { f: band.f, days, when, frozen, setOn: n.deadlineSetOn, label: band.label, date: due.toLocaleDateString("en-US", { month: "short", day: "numeric", year: due.getFullYear() !== today.getFullYear() ? "numeric" : undefined }) };
+}
 /* Value: each need's own cost & benefit adjusts its score. No numbers yet (or still to confirm) = no change. */
 const NA_VALUE = [
   { f: 0.8, label: "Loses money in year 1" },
@@ -7895,7 +7912,7 @@ function naListHtml() {
     <div role="button" tabindex="0" class="na-row${n.status === "Parked" ? " is-parked" : ""}${isDone ? " is-done" : ""}${n.manualRank && !isDone ? " is-moved" : ""}" data-na-row="${esc(n.id)}" style="--i:${Math.min(i, 20)}" aria-label="Edit ${esc(n.need)}">
       <button type="button" class="na-tick${isDone ? " is-on" : ""}" data-na-done="${esc(n.id)}" aria-pressed="${isDone}" title="${isDone ? "Mark as not complete" : "Mark complete"}" aria-label="${isDone ? "Mark as not complete" : "Mark complete"}">${TICK}</button>
       <span class="na-rank${n._rank && n._rank <= 3 ? " is-top" : ""}">${n._rank ?? "✓"}</span>
-      <span class="na-main"><strong>${esc(n.need)}</strong><small>${esc(n.by || "No one named")}${n.deadline ? ` · <em class="na-dl">Deadline</em>` : ""}${isDone && n.completedAt ? ` · Completed ${esc(new Date(n.completedAt).toLocaleDateString())}` : ""}${n.manualRank && !isDone ? ` · <em class="na-moved">Moved by hand</em> <button type="button" class="na-reset" data-na-reset="${esc(n.id)}" title="Put it back where its score places it">Back to score order</button>` : ""}</small></span>
+      <span class="na-main"><strong>${esc(n.need)}</strong><small>${esc(n.by || "No one named")}${n.deadline ? ((d) => ` · <em class="na-dl" title="${esc(d.label)}">${d.none ? "Deadline" : `Deadline ${esc(d.date)}${isDone ? "" : ` ×${d.f}`}`}</em>`)(naDeadline(n)) : ""}${isDone && n.completedAt ? ` · Completed ${esc(new Date(n.completedAt).toLocaleDateString())}` : ""}${n.manualRank && !isDone ? ` · <em class="na-moved">Moved by hand</em> <button type="button" class="na-reset" data-na-reset="${esc(n.id)}" title="Put it back where its score places it">Back to score order</button>` : ""}</small></span>
       <span class="na-iue" aria-label="Impact ${n.impact}, Urgency ${n.urgency}, Effort ${n.effort}"><i title="Impact">${n.impact}</i><i title="Urgency">${n.urgency}</i><i title="Effort">${n.effort}</i></span>
       <span class="na-score"><b>${naFmt(s)}${naValue(n).none ? "" : `<small class="na-vf ${naValue(n).f < 1 ? "is-down" : "is-up"}" title="${esc(naValue(n).label)}">×${naValue(n).f}</small>`}</b><span class="na-bar"><span style="width:${Math.max(6, (s / max) * 100)}%"></span></span></span>
       <span class="na-y1">${naCbTag(n)}</span>
@@ -7942,7 +7959,10 @@ function naFormHtml() {
 
       <div class="na-score-box">
         <div class="na-scales">${NA_SCALE.map(scale).join("")}</div>
-        <label class="na-deadline"><input type="checkbox" id="na-deadline"${n.deadline ? " checked" : ""} /><span class="na-sw"></span><span><strong>Has a hard deadline</strong><small>Shows a Deadline tag. The rank still follows the score; move it by hand if it must go first.</small></span></label>
+        <div class="na-dlbox">
+          <label class="na-deadline"><input type="checkbox" id="na-deadline"${n.deadline ? " checked" : ""} /><span class="na-sw"></span><span><strong>Has a hard deadline</strong><small>The sooner the date, the higher it ranks.</small></span></label>
+          <div class="na-dl-row" id="na-dl-row"${n.deadline ? "" : " hidden"}><label class="na-dl-date"><span>Due</span><input type="date" id="na-dl-date" value="${esc(n.deadlineDate || "")}" aria-label="Deadline date" /></label><span class="na-dl-eff" id="na-dl-eff"></span></div>
+        </div>
         <div class="na-result" id="na-result" aria-live="polite"></div>
       </div>
     </div>
@@ -7959,18 +7979,21 @@ function naReadForm() {
   n.example = $("#na-ex")?.value.trim() ?? n.example;
   n.status = $("#na-status")?.value || n.status;
   n.deadline = Boolean($("#na-deadline")?.checked);
+  n.deadlineDate = $("#na-dl-date")?.value ?? n.deadlineDate ?? "";
   n.answers = NA_Q.map((_, i) => $(`[data-na-ans="${i}"]`)?.value.trim() ?? n.answers?.[i] ?? "");
 }
 function naLive() {
   const box = $("#na-result"); if (!box) return;
   const n = NA.edit; const s = naScore(n);
+  const dlRow = $("#na-dl-row"); if (dlRow) dlRow.hidden = !n.deadline;
+  const dlEff = $("#na-dl-eff"); if (dlEff) { const d = naDeadline(n); dlEff.textContent = !n.deadline ? "" : d.none ? "Pick a date to raise its priority." : d.frozen ? `Score ×${d.f} · set ${d.setOn ? new Date(d.setOn).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "when saved"}` : `${d.when[0].toUpperCase() + d.when.slice(1)} · score ×${d.f}`; dlEff.className = "na-dl-eff"; }
   if (!s) { box.innerHTML = `<span class="na-res-wait">Pick all three grades to see the score and where it ranks.</span>`; box.classList.remove("is-ready"); return; }
   const others = NA.items.filter((x) => x.id !== n.id);
   const { active } = naRanked([...others.map((x) => ({ ...x })), { ...n, status: n.status === "Done" ? "Done" : n.status }]);
   const me = active.find((x) => x.id === n.id);
   box.classList.add("is-ready");
   box.innerHTML = `
-    <div class="na-res-score"><span>Score</span><b>${naFmt(s)}</b><small>${n.impact} × ${n.urgency} ÷ ${n.effort}${naValue(n).none ? "" : ` × ${naValue(n).f} value`}</small></div>
+    <div class="na-res-score"><span>Score</span><b>${naFmt(s)}</b><small>${n.impact} × ${n.urgency} ÷ ${n.effort}${naValue(n).none ? "" : ` × ${naValue(n).f} value`}${naDeadline(n).none ? "" : ` × ${naDeadline(n).f} deadline`}</small></div>
     <div class="na-res-rank"><span>Ranks</span><b>${me ? `#${me._rank}` : "Done"}</b><small>${me ? `of ${active.length}${n.manualRank ? " · moved by hand" : ""}` : "not ranked"}</small></div>
     <p class="na-res-say">${naValue(n).none ? "" : `<b class="na-res-val">Value ×${naValue(n).f}: ${esc(naValue(n).label)}.</b> `}${me ? (me._rank <= 3 ? "Top three: this is what you work on next." : me._rank <= Math.ceil(active.length / 2) ? "Upper half: worth planning soon." : "Lower half: it waits until the items above are done.") : "Marked complete, so it moves to the Completed archive."}</p>`;
 }
@@ -7991,6 +8014,8 @@ async function naCommit(btn) {
   btn.classList.add("is-loading"); btn.disabled = true;
   const prev = NA.items;
   n.updatedAt = new Date().toISOString();
+  if (n.deadline && n.deadlineDate) { if (n.deadlineFor !== n.deadlineDate || !(Number(n.deadlineF) > 0)) { const live = naDeadline({ deadline: true, deadlineDate: n.deadlineDate }); n.deadlineF = live.f; n.deadlineFor = n.deadlineDate; n.deadlineSetOn = n.updatedAt; } }
+  else { n.deadlineF = null; n.deadlineFor = null; n.deadlineSetOn = null; }
   if (n.status === "Done" && !n.completedAt) { n.completedAt = n.updatedAt; n.manualRank = null; }
   if (n.status !== "Done") n.completedAt = null;
   NA.items = prev.some((x) => x.id === n.id) ? prev.map((x) => x.id === n.id ? n : x) : [...prev, n];
@@ -8011,7 +8036,7 @@ async function naDelete() {
 async function naSeed(btn) {
   btn.disabled = true;
   const now = Date.now();
-  NA.items = NA_SEED.map(([need, by, impact, urgency, effort, deadline, example, status], i) => ({ id: naId() + i, need, by, impact, urgency, effort, deadline, example, status: status || "New", answers: NA_Q.map(() => ""), qv: 2, createdAt: new Date(now + i).toISOString() }));
+  NA.items = NA_SEED.map(([need, by, impact, urgency, effort, deadline, example, status], i) => ({ id: naId() + i, need, by, impact, urgency, effort, deadline: Boolean(deadline), deadlineDate: typeof deadline === "string" ? deadline : "", ...(typeof deadline === "string" ? { deadlineF: naDeadline({ deadline: true, deadlineDate: deadline }).f, deadlineFor: deadline, deadlineSetOn: new Date(now).toISOString() } : {}), example, status: status || "New", answers: NA_Q.map(() => ""), qv: 2, createdAt: new Date(now + i).toISOString() }));
   if (!(await naSave("Starting list loaded"))) { NA.items = []; btn.disabled = false; return; }
   naRender();
 }
@@ -8025,7 +8050,7 @@ async function naExcel(btn) {
     const title = (ws, t, s) => { ws.getCell("A1").value = t; ws.getCell("A1").font = { name: "Arial", bold: true, size: 16, color: { argb: "FF0A1E3F" } }; ws.getCell("A2").value = s; ws.getCell("A2").font = { name: "Arial", size: 10, color: { argb: "FF62789A" } }; };
     const { active, done } = naRanked(); const all = [...active, ...done];
     // Cost & benefit columns: numbers (with a Year-1 formula) when every line is a single value; text ranges otherwise.
-    const CBH = ["Build cost ($)", "Ongoing / yr ($)", "Benefit / yr ($)", "Year-1 savings ($)", "ROI", "Payback (months)", "Confidence", "To confirm", "Value ×"];
+    const CBH = ["Build cost ($)", "Ongoing / yr ($)", "Benefit / yr ($)", "Year-1 savings ($)", "ROI", "Payback (months)", "Confidence", "To confirm", "Value ×", "Deadline date", "Deadline ×"];
     const cbCells = (ws, row, r, n, c0) => {
       const c = naCb(n), col = (i) => ws.getColumn(c0 + i).letter;
       const b = naLine(n, "build"), o = naLine(n, "ongoing"), g = naLine(n, "benefit");
@@ -8037,11 +8062,11 @@ async function naExcel(btn) {
         single ? { formula: `${col(2)}${r}-${col(0)}${r}-${col(1)}${r}`, result: c.y1.lo } : c.ok ? naRange(c.y1) : "",
         c.ok && c.roi != null ? (single ? { formula: `IF((${col(0)}${r}+${col(1)}${r})=0,"",${col(3)}${r}/(${col(0)}${r}+${col(1)}${r}))`, result: c.roi / 100 } : Math.round(c.roi) / 100) : "",
         c.ok ? (c.pay == null ? "Never" : Math.round(c.pay * 10) / 10) : "",
-        c.ok ? NA_CONF[c.conf][0] : NA_CONF[c.conf][0], tbcTxt, naValue(n).f];
+        c.ok ? NA_CONF[c.conf][0] : NA_CONF[c.conf][0], tbcTxt, naValue(n).f, n.deadline && n.deadlineDate ? new Date(n.deadlineDate + "T12:00") : "", naDeadline(n).f];
       out.forEach((v, i) => { const cell = row.getCell(c0 + i); cell.value = v; cell.border = box; cell.font = { name: "Arial", size: 10, bold: i === 3, color: { argb: i === 3 ? NAVY : "FF0A1E3F" } }; cell.alignment = { vertical: "middle", horizontal: i === 7 ? "left" : "center", wrapText: i === 7 };
         if (i <= 3 && (typeof v === "number" || v?.formula)) cell.numFmt = '"$"#,##0;[Red]-"$"#,##0';
-        if (i === 4) cell.numFmt = "0%"; if (i === 8) { cell.numFmt = "0.00"; cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5F6EF" } }; } });
-      ws.getCell(`G${r}`).value = { formula: `ROUND(D${r}*E${r}/F${r}*${col(8)}${r},1)`, result: naScore(n) };
+        if (i === 4) cell.numFmt = "0%"; if (i === 8 || i === 10) { cell.numFmt = "0.00"; cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: i === 8 ? "FFE5F6EF" : "FFFFF1E6" } }; } if (i === 9) cell.numFmt = "mmm d, yyyy"; });
+      ws.getCell(`G${r}`).value = { formula: `ROUND(D${r}*E${r}/F${r}*${col(8)}${r}*${col(10)}${r},1)`, result: naScore(n) };
     };
     const sheet = (name, heading, sub, list, isDone) => {
       const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
@@ -8059,9 +8084,9 @@ async function naExcel(btn) {
         cbCells(ws, row, r, n, isDone ? 10 : 11);
         [4, 5, 6].forEach((col) => { row.getCell(col).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF7CC" } }; });
       });
-      (isDone ? [12, 46, 16, 9, 9, 9, 9, 10, 40] : [7, 46, 16, 9, 9, 9, 9, 14, 10, 40]).concat([14, 14, 14, 15, 9, 11, 12, 24, 9]).forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+      (isDone ? [12, 46, 16, 9, 9, 9, 9, 10, 40] : [7, 46, 16, 9, 9, 9, 9, 14, 10, 40]).concat([14, 14, 14, 15, 9, 11, 12, 24, 9, 13, 11]).forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     };
-    sheet("Register", "Register: ranked list", `Ranked by score (Impact × Urgency ÷ Effort × Value); "Moved by hand" rows were placed manually. Same order as the dashboard. Exported ${new Date().toLocaleString()} by ${state.user?.name || ""}.`, active, false);
+    sheet("Register", "Register: ranked list", `Ranked by score (Impact × Urgency ÷ Effort × Value × Deadline); "Moved by hand" rows were placed manually. Same order as the dashboard. Exported ${new Date().toLocaleString()} by ${state.user?.name || ""}.`, active, false);
     if (done.length) sheet("Completed", "Completed needs", "Ticked as complete on the dashboard, newest first.", done, true);
 
     const qa = wb.addWorksheet("What I heard", { views: [{ state: "frozen", ySplit: 4, xSplit: 2, showGridLines: false }] });
@@ -8075,8 +8100,8 @@ async function naExcel(btn) {
     title(sc, "How the score works", "Three grades from 1 to 5. Higher score = do it first.");
     head(sc, 4, ["Grade", "1", "3", "5"]);
     NA_SCALE.forEach((s, i) => { const row = sc.getRow(5 + i); row.values = [`${s.label}: ${s.q.toLowerCase()}`, s.hint[0], s.hint[2], s.hint[4]]; row.eachCell((c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 }; c.alignment = { vertical: "middle", horizontal: col === 1 ? "left" : "center" }; }); });
-    sc.getCell("A9").value = "Score = Impact × Urgency ÷ Effort × Value"; sc.getCell("A9").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
-    sc.getCell("A10").value = "Ranked by score, highest first (ties: the one added first). A need can be moved by hand when something is urgent; Deadline is a tag."; sc.getCell("A10").font = { name: "Arial", size: 10 };
+    sc.getCell("A9").value = "Score = Impact × Urgency ÷ Effort × Value × Deadline"; sc.getCell("A9").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
+    sc.getCell("A10").value = `Ranked by score, highest first (ties: the one added first). Deadline (days until the date, fixed when the date was saved): within a week or overdue ×1.5 · within a month ×1.3 · within 3 months ×1.15 · later ×1.05 · no date ×1. A need can also be moved by hand.`; sc.getCell("A10").font = { name: "Arial", size: 10 }; sc.getCell("A10").alignment = { wrapText: true, vertical: "top" }; sc.mergeCells("A10:D10"); sc.getRow(10).height = 45;
     sc.getCell("A12").value = "Cost & benefit"; sc.getCell("A12").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
     sc.getCell("A13").value = `Year-1 savings = yearly benefit − cost to build − ongoing cost. Hours are turned into dollars at each need's own hourly rate (default $${NA_RATE_DEFAULT}/hr; time saved: hours/week × people × rate × 52). Value on the score: loses money ×0.8 · up to 50% return ×1.1 · 50–150% ×1.25 · over 150% or no build cost ×1.5 · no numbers yet ×1. Estimates use size ranges: Small $0–1,000, Medium $1,000–5,000, Large $5,000–15,000, Extra large $15,000–50,000. "To confirm" lines are left out of totals.`;
     sc.getCell("A13").font = { name: "Arial", size: 10 }; sc.getCell("A13").alignment = { wrapText: true, vertical: "top" }; sc.mergeCells("A13:D13"); sc.getRow(13).height = 80;

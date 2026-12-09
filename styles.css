@@ -5166,3 +5166,13 @@ html.staff-only .user-profile { pointer-events: none; }
 .na-cbx .na-cb { border: 0; border-radius: 0; background: none; padding: 4px 16px 16px; }
 .na-cbx .na-cb-top { justify-content: flex-end; }
 #na .field input, #na .field textarea, #na .field select, #na .na-cb input { box-sizing: border-box; max-width: 100%; }
+/* Hard deadline date */
+.na-dlbox { display: grid; gap: 10px; }
+.na-dl-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-left: 52px; animation: reveal .25s var(--ease-out); }
+.na-dl-row[hidden] { display: none; }
+.na-dl-date { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.na-dl-date input { box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; font: 600 14px var(--body); color: var(--ink); background: #fff; outline: 0; }
+.na-dl-date input:focus { border-color: var(--navy); box-shadow: 0 0 0 3px rgba(0,55,127,.1); }
+.na-dl-eff { font-size: 13px; font-weight: 600; color: #C4521B; }
+.na-dl-eff.is-soon { color: #C0392B; }
+.na-dl.is-soon { color: #C0392B; }
