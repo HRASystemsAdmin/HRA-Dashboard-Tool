@@ -8199,7 +8199,7 @@ function naCbTag(n) {
 /* form */
 function naCbHtml() {
   const n = NA.edit; n.cb = n.cb || {};
-  const L = (k) => (n.cb[k] = n.cb[k] || { st: k === "ongoing" ? "known" : "" });
+  const L = (k) => (n.cb[k] = n.cb[k] || { st: "" });
   const line = ([key, label, sub, kind]) => {
     const l = L(key); const st = l.st;
     const seg = [["known", "Known"], ["est", "Estimate"], ["unknown", "Don't know yet"]].map(([v, t]) => `<button type="button" role="radio" aria-checked="${st === v}" class="${st === v ? "is-on" : ""}" data-cb-st="${key}:${v}">${t}</button>`).join("");
@@ -8233,7 +8233,7 @@ function naCbLive() {
     const el = $(`[data-cb-val="${key}"]`); if (!el) continue;
     const v = naLine(n, key), L = n.cb?.[key] || {};
     el.className = "na-cb-val " + NA_CONF[v.conf][1];
-    el.textContent = v.conf === "empty" ? (key === "ongoing" ? "None" : "") : v.conf === "unknown" ? `To confirm${L.who ? " · " + L.who : ""}${L.when ? " · by " + new Date(L.when + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""}`
+    el.textContent = v.conf === "empty" ? (key === "ongoing" && L.st === "known" ? "None" : "") : v.conf === "unknown" ? `To confirm${L.who ? " · " + L.who : ""}${L.when ? " · by " + new Date(L.when + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""}`
       : `${naRange(v)}${kind === "once" ? "" : " per year"}${v.conf === "est" ? (naNum(L.amt) ? "" : naNum(L.hrs) ? (key === "benefit" ? ` · ${naNum(L.hrs)} hrs × ${Math.max(1, naNum(L.ppl) || 1)} × $${naRate(n)} × 52 wks` : ` · ${naNum(L.hrs)} hrs × $${naRate(n)}`) + " · estimated" : " · estimated") : ""}`;
   }
   naLive();
