@@ -7788,7 +7788,7 @@ document.addEventListener("click", async (e) => {
    Type a need, score Impact / Urgency / Effort (1-5), get the ranked list.
    Saved privately in Firestore needs/register (super admins only).
    ========================================================================== */
-const NA = { items: [], view: "list", edit: null, loaded: false, loading: false, flash: null };
+const NA = { items: [], view: "list", edit: null, loaded: false, loading: false, flash: null, rate: null, sortBy: "score" };
 const NA_Q = [
   "Goals: What are your area's top priorities for 2027, and which single metric will tell us whether we're succeeding?",
   "Time: Which manual tasks consume the most hours for you or your team each week, and roughly how many hours do they take?",
@@ -7844,7 +7844,7 @@ async function naOpen() {
   openOverlay($("#na"));
   if (!NA.loaded) {
     NA.loading = true; naRender();
-    try { const d = await state.store.getNeeds(); NA.items = Array.isArray(d?.items) ? d.items : []; NA.loaded = true; }
+    try { const d = await state.store.getNeeds(); NA.items = Array.isArray(d?.items) ? d.items : []; NA.rate = Number(d?.rate) > 0 ? Number(d.rate) : null; NA.loaded = true; }
     catch (e) { console.error(e); NA.error = e?.code === "permission-denied" ? "Reading is blocked. Publish the latest firestore.rules." : "Couldn't load. Check your connection."; }
     NA.loading = false;
   }
@@ -7854,7 +7854,7 @@ let naSaveTimer = null;
 function naSaveSoon() { clearTimeout(naSaveTimer); naSaveTimer = setTimeout(() => naSave(), 700); }
 async function naSave(msg) {
   clearTimeout(naSaveTimer);
-  try { await state.store.saveNeeds({ items: NA.items.map(({ _rank, ...n }) => n), updatedAt: new Date().toISOString(), updatedBy: state.user?.name || "" }); if (msg) toast(msg, "var(--s-done)"); return true; }
+  try { await state.store.saveNeeds({ items: NA.items.map(({ _rank, ...n }) => n), rate: NA.rate || null, updatedAt: new Date().toISOString(), updatedBy: state.user?.name || "" }); if (msg) toast(msg, "var(--s-done)"); return true; }
   catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); return false; }
 }
 function naRender(dir) {
@@ -7862,7 +7862,7 @@ function naRender(dir) {
   body.innerHTML = NA.view === "form" ? naFormHtml() : naListHtml();
   if (dir && !reduceMotion) { body.classList.remove("swap-fwd", "swap-back"); void body.offsetWidth; body.classList.add(dir === "back" ? "swap-back" : "swap-fwd"); }
   $("#na .sheet").scrollTop = 0;
-  if (NA.view === "form") { naLive(); setTimeout(() => $("#na-need")?.focus({ preventScroll: true }), 260); }
+  if (NA.view === "form") { naLive(); naCbLive(); setTimeout(() => $("#na-need")?.focus({ preventScroll: true }), 260); }
   if (NA.flash) { const row = $(`[data-na-row="${NA.flash}"]`); if (row) { row.classList.add("is-flash"); setTimeout(() => row.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" }), 120); } NA.flash = null; }
 }
 function naListHtml() {
@@ -7875,6 +7875,18 @@ function naListHtml() {
       <div class="na-empty-btns"><button type="button" class="btn btn-ghost" data-na-seed>Load starting list (14)</button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div></div>`;
   const { active, done } = naRanked();
   const max = Math.max(...active.map(naScore), 1);
+  const bySav = NA.sortBy === "savings";
+  const shown = bySav ? active.slice().sort((a, b) => { const x = naCb(a), y = naCb(b); return (y.ok ? y.mid : -Infinity) - (x.ok ? x.mid : -Infinity) || a._rank - b._rank; }) : active;
+  const cbs = active.map((n) => [n, naCb(n)]);
+  const okc = cbs.filter(([, c]) => c.ok), miss = cbs.filter(([, c]) => !c.ok);
+  const tot = okc.reduce((a, [, c]) => ({ lo: a.lo + c.y1.lo, hi: a.hi + c.y1.hi }), { lo: 0, hi: 0 });
+  const anyEst = okc.some(([, c]) => c.conf === "est");
+  const tbc = active.flatMap((n) => NA_CB_LINES.filter(([k]) => n.cb?.[k]?.st === "unknown").map(([k, label]) => ({ n, k, label, L: n.cb[k] })));
+  const savingsBar = okc.length ? `<div class="na-sav ${tot.lo + tot.hi >= 0 ? "is-pos" : "is-neg"}">
+      <span class="na-sav-ico">${svgI('<path d="M12 3v18M16.5 7.5c0-1.9-2-3-4.5-3s-4.5 1.2-4.5 3.2c0 4.6 9 2.4 9 7 0 2-2 3.3-4.5 3.3S7.5 15.9 7.5 14"/>', 20)}</span>
+      <span><small>If we complete everything on the list</small><b>${esc(naRange(tot))}</b> saved in year 1${anyEst ? ` <em>· includes estimates</em>` : ""}</span>
+      <span class="na-sav-side">${okc.length} of ${active.length} needs have numbers${miss.length ? ` · <b>${miss.length}</b> still missing costs` : ""}</span>
+    </div>` : `<div class="na-sav is-empty"><span class="na-sav-ico">${svgI('<path d="M12 3v18M16.5 7.5c0-1.9-2-3-4.5-3s-4.5 1.2-4.5 3.2c0 4.6 9 2.4 9 7 0 2-2 3.3-4.5 3.3S7.5 15.9 7.5 14"/>', 20)}</span><span><small>Cost &amp; benefit</small>Open a need and add its cost and benefit to see the savings here.</span></div>`;
   const UP = svgI('<path d="M6 15l6-6 6 6"/>', 16), DOWN = svgI('<path d="M6 9l6 6 6-6"/>', 16), TICK = svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 15);
   const row = (n, i, last) => { const s = naScore(n); const isDone = n.status === "Done"; return `
     <div role="button" tabindex="0" class="na-row${n.status === "Parked" ? " is-parked" : ""}${isDone ? " is-done" : ""}${n.manualRank && !isDone ? " is-moved" : ""}" data-na-row="${esc(n.id)}" style="--i:${Math.min(i, 20)}" aria-label="Edit ${esc(n.need)}">
@@ -7883,17 +7895,22 @@ function naListHtml() {
       <span class="na-main"><strong>${esc(n.need)}</strong><small>${esc(n.by || "No one named")}${n.deadline ? ` · <em class="na-dl">Deadline</em>` : ""}${isDone && n.completedAt ? ` · Completed ${esc(new Date(n.completedAt).toLocaleDateString())}` : ""}${n.manualRank && !isDone ? ` · <em class="na-moved">Moved by hand</em> <button type="button" class="na-reset" data-na-reset="${esc(n.id)}" title="Put it back where its score places it">Back to score order</button>` : ""}</small></span>
       <span class="na-iue" aria-label="Impact ${n.impact}, Urgency ${n.urgency}, Effort ${n.effort}"><i title="Impact">${n.impact}</i><i title="Urgency">${n.urgency}</i><i title="Effort">${n.effort}</i></span>
       <span class="na-score"><b>${naFmt(s)}</b><span class="na-bar"><span style="width:${Math.max(6, (s / max) * 100)}%"></span></span></span>
+      <span class="na-y1">${naCbTag(n)}</span>
       <span class="na-st st-${esc(n.status.toLowerCase().replace(/\s+/g, "-"))}">${esc(isDone ? "Complete" : n.status)}</span>
-      ${isDone ? `<span class="na-move"></span>` : `<span class="na-move"><button type="button" data-na-move="${esc(n.id)}:up" ${i === 0 ? "disabled" : ""} title="Move up" aria-label="Move up">${UP}</button><button type="button" data-na-move="${esc(n.id)}:down" ${last ? "disabled" : ""} title="Move down" aria-label="Move down">${DOWN}</button></span>`}
+      ${isDone || bySav ? `<span class="na-move"></span>` : `<span class="na-move"><button type="button" data-na-move="${esc(n.id)}:up" ${i === 0 ? "disabled" : ""} title="Move up" aria-label="Move up">${UP}</button><button type="button" data-na-move="${esc(n.id)}:down" ${last ? "disabled" : ""} title="Move down" aria-label="Move down">${DOWN}</button></span>`}
     </div>`; };
   return head + `
     <div class="na-bar-top">
-      <p class="na-sum"><strong>${active.length}</strong> ranked${done.length ? ` · ${done.length} completed` : ""}<span>Ranked by score (Impact × Urgency ÷ Effort). Use the arrows to move a need by hand; tick it when it's done.</span></p>
-      <div class="na-actions"><button type="button" class="btn btn-ghost" data-na-xlsx><span class="btn-text">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Excel</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div>
+      <p class="na-sum"><strong>${active.length}</strong> ranked${done.length ? ` · ${done.length} completed` : ""}<span>${bySav ? "Sorted by first-year savings. The rank numbers still follow the score." : "Ranked by score (Impact × Urgency ÷ Effort). Use the arrows to move a need by hand; tick it when it's done."}</span></p>
+      <div class="na-actions">
+        <div class="su-seg na-sortseg" role="radiogroup" aria-label="Sort by"><button type="button" role="radio" aria-checked="${!bySav}" class="${!bySav ? "is-on" : ""}" data-na-sort="score">Score</button><button type="button" role="radio" aria-checked="${bySav}" class="${bySav ? "is-on" : ""}" data-na-sort="savings">Savings</button></div>
+        <span class="na-rate-edit"><button type="button" class="na-rate-btn" data-na-rate title="Default hourly rate used for hours">$${naRate({})}/hr</button></span><button type="button" class="btn btn-ghost" data-na-xlsx><span class="btn-text">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Excel</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div>
     </div>
-    <div class="na-cols" aria-hidden="true"><span></span><span>#</span><span>Need</span><span class="na-iue"><i>I</i><i>U</i><i>E</i></span><span>Score</span><span>Status</span><span>Move</span></div>
-    <div class="na-list">${active.length ? active.map((n, i) => row(n, i, i === active.length - 1)).join("") : `<p class="na-allclear">Everything is complete. Nice work.</p>`}</div>
-    ${done.length ? `<details class="na-archive"${NA.archiveOpen ? " open" : ""}><summary>${svgI('<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>', 17)}<span>Completed</span><b>${done.length}</b>${CHEV}</summary><div class="na-list">${done.map((n, i) => row(n, i, false)).join("")}</div></details>` : ""}`;
+    ${savingsBar}
+    <div class="na-cols" aria-hidden="true"><span></span><span>#</span><span>Need</span><span class="na-iue"><i>I</i><i>U</i><i>E</i></span><span>Score</span><span>Year 1</span><span>Status</span><span>${bySav ? "" : "Move"}</span></div>
+    <div class="na-list">${shown.length ? shown.map((n, i) => row(n, i, i === shown.length - 1)).join("") : `<p class="na-allclear">Everything is complete. Nice work.</p>`}</div>
+    ${done.length ? `<details class="na-archive"${NA.archiveOpen ? " open" : ""}><summary>${svgI('<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>', 17)}<span>Completed</span><b>${done.length}</b>${CHEV}</summary><div class="na-list">${done.map((n, i) => row(n, i, false)).join("")}</div></details>` : ""}
+    ${tbc.length ? `<div class="na-tbc"><h4>${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 16)}Costs to confirm <b>${tbc.length}</b></h4>${tbc.map(({ n, label, L }) => `<button type="button" class="na-tbc-row" data-na-row="${esc(n.id)}"><span><strong>${esc(n.need)}</strong><small>${esc(label)}</small></span><span class="na-tbc-who">${esc(L.who || "No one named")}${L.when ? ` · by ${esc(new Date(L.when + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }))}` : ""}</span></button>`).join("")}</div>` : ""}`;
 }
 function naFormHtml() {
   const n = NA.edit;
@@ -7924,6 +7941,7 @@ function naFormHtml() {
         <label class="na-deadline"><input type="checkbox" id="na-deadline"${n.deadline ? " checked" : ""} /><span class="na-sw"></span><span><strong>Has a hard deadline</strong><small>Shows a Deadline tag. The rank still follows the score; move it by hand if it must go first.</small></span></label>
         <div class="na-result" id="na-result" aria-live="polite"></div>
       </div>
+      ${naCbHtml()}
     </div>
     <div class="modal-actions na-foot">
       ${isNew ? "" : `<button type="button" class="btn su-danger na-del" data-na-del>Delete</button>`}
@@ -8003,10 +8021,28 @@ async function naExcel(btn) {
     const head = (ws, r, labels) => { const row = ws.getRow(r); labels.forEach((l, i) => { const c = row.getCell(i + 1); c.value = l; c.font = { name: "Arial", bold: true, color: { argb: "FFFFFFFF" }, size: 10 }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } }; c.alignment = { vertical: "middle", horizontal: "center", wrapText: true }; c.border = box; }); row.height = 22; };
     const title = (ws, t, s) => { ws.getCell("A1").value = t; ws.getCell("A1").font = { name: "Arial", bold: true, size: 16, color: { argb: "FF0A1E3F" } }; ws.getCell("A2").value = s; ws.getCell("A2").font = { name: "Arial", size: 10, color: { argb: "FF62789A" } }; };
     const { active, done } = naRanked(); const all = [...active, ...done];
+    // Cost & benefit columns: numbers (with a Year-1 formula) when every line is a single value; text ranges otherwise.
+    const CBH = ["Build cost ($)", "Ongoing / yr ($)", "Benefit / yr ($)", "Year-1 savings ($)", "ROI", "Payback (months)", "Confidence", "To confirm"];
+    const cbCells = (ws, row, r, n, c0) => {
+      const c = naCb(n), col = (i) => ws.getColumn(c0 + i).letter;
+      const b = naLine(n, "build"), o = naLine(n, "ongoing"), g = naLine(n, "benefit");
+      const val = (x) => x.conf === "unknown" ? "To confirm" : x.conf === "empty" ? "" : x.lo === x.hi ? x.lo : `${naUsd(x.lo)} to ${naUsd(x.hi)}`;
+      const vals = [val(b), o.conf === "empty" ? 0 : val(o), val(g)];
+      const single = vals.every((v) => typeof v === "number") && c.ok;
+      const tbcTxt = NA_CB_LINES.filter(([k]) => n.cb?.[k]?.st === "unknown").map(([k, label]) => `${label}: ${n.cb[k].who || "?"}${n.cb[k].when ? " by " + n.cb[k].when : ""}`).join("; ");
+      const out = [...vals,
+        single ? { formula: `${col(2)}${r}-${col(0)}${r}-${col(1)}${r}`, result: c.y1.lo } : c.ok ? naRange(c.y1) : "",
+        c.ok && c.roi != null ? (single ? { formula: `IF((${col(0)}${r}+${col(1)}${r})=0,"",${col(3)}${r}/(${col(0)}${r}+${col(1)}${r}))`, result: c.roi / 100 } : Math.round(c.roi) / 100) : "",
+        c.ok ? (c.pay == null ? "Never" : Math.round(c.pay * 10) / 10) : "",
+        c.ok ? NA_CONF[c.conf][0] : NA_CONF[c.conf][0], tbcTxt];
+      out.forEach((v, i) => { const cell = row.getCell(c0 + i); cell.value = v; cell.border = box; cell.font = { name: "Arial", size: 10, bold: i === 3, color: { argb: i === 3 ? NAVY : "FF0A1E3F" } }; cell.alignment = { vertical: "middle", horizontal: i === 7 ? "left" : "center", wrapText: i === 7 };
+        if (i <= 3 && (typeof v === "number" || v?.formula)) cell.numFmt = '"$"#,##0;[Red]-"$"#,##0';
+        if (i === 4) cell.numFmt = "0%"; });
+    };
     const sheet = (name, heading, sub, list, isDone) => {
       const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
       title(ws, heading, sub);
-      head(ws, 4, [isDone ? "Completed" : "Rank", "Need", "Raised by", "Impact", "Urgency", "Effort", "Score", isDone ? "Deadline" : "Placed by", "Deadline", "Example and number"].filter((_, k) => !(isDone && k === 8)));
+      head(ws, 4, [isDone ? "Completed" : "Rank", "Need", "Raised by", "Impact", "Urgency", "Effort", "Score", isDone ? "Deadline" : "Placed by", "Deadline", "Example and number"].filter((_, k) => !(isDone && k === 8)).concat(CBH));
       list.forEach((n, i) => {
         const r = 5 + i; const row = ws.getRow(r);
         const first = isDone ? (n.completedAt ? new Date(n.completedAt).toLocaleDateString() : "") : n._rank;
@@ -8016,9 +8052,10 @@ async function naExcel(btn) {
         const wide = isDone ? 9 : 10;
         row.eachCell({ includeEmpty: true }, (c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 || col === 7, color: { argb: col === 7 || col === 1 ? NAVY : "FF0A1E3F" } }; c.alignment = { vertical: "middle", wrapText: col === 2 || col === wide, horizontal: col === 2 || col === 3 || col === wide ? "left" : "center" }; });
         ws.getCell(`G${r}`).numFmt = "0.0";
+        cbCells(ws, row, r, n, isDone ? 10 : 11);
         [4, 5, 6].forEach((col) => { row.getCell(col).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF7CC" } }; });
       });
-      (isDone ? [12, 46, 16, 9, 9, 9, 9, 10, 40] : [7, 46, 16, 9, 9, 9, 9, 14, 10, 40]).forEach((w, k) => { ws.getColumn(k + 1).width = w; });
+      (isDone ? [12, 46, 16, 9, 9, 9, 9, 10, 40] : [7, 46, 16, 9, 9, 9, 9, 14, 10, 40]).concat([14, 14, 14, 15, 9, 11, 12, 24]).forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     };
     sheet("Register", "Register: ranked list", `Ranked by score (Impact × Urgency ÷ Effort); "Moved by hand" rows were placed manually. Same order as the dashboard. Exported ${new Date().toLocaleString()} by ${state.user?.name || ""}.`, active, false);
     if (done.length) sheet("Completed", "Completed needs", "Ticked as complete on the dashboard, newest first.", done, true);
@@ -8036,6 +8073,9 @@ async function naExcel(btn) {
     NA_SCALE.forEach((s, i) => { const row = sc.getRow(5 + i); row.values = [`${s.label}: ${s.q.toLowerCase()}`, s.hint[0], s.hint[2], s.hint[4]]; row.eachCell((c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 }; c.alignment = { vertical: "middle", horizontal: col === 1 ? "left" : "center" }; }); });
     sc.getCell("A9").value = "Score = Impact × Urgency ÷ Effort"; sc.getCell("A9").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
     sc.getCell("A10").value = "Ranked by score, highest first (ties: the one added first). A need can be moved by hand when something is urgent; Deadline is a tag."; sc.getCell("A10").font = { name: "Arial", size: 10 };
+    sc.getCell("A12").value = "Cost & benefit"; sc.getCell("A12").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
+    sc.getCell("A13").value = `Year-1 savings = yearly benefit − cost to build − ongoing cost. Hours are turned into dollars at $${naRate({})}/hr (time saved: hours/week × people × rate × 52). Estimates use size ranges: Small $0–1,000, Medium $1,000–5,000, Large $5,000–15,000, Extra large $15,000–50,000. "To confirm" lines are left out of totals.`;
+    sc.getCell("A13").font = { name: "Arial", size: 10 }; sc.getCell("A13").alignment = { wrapText: true, vertical: "top" }; sc.mergeCells("A13:D13"); sc.getRow(13).height = 60;
     [34, 18, 18, 22].forEach((w, i) => { sc.getColumn(i + 1).width = w; });
 
     const buf = await wb.xlsx.writeBuffer();
@@ -8052,6 +8092,9 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-na-new]")) { naNew(); return; }
   if (t.closest("[data-na-seed]")) { naSeed(t.closest("[data-na-seed]")); return; }
   if (t.closest("[data-na-xlsx]")) { naExcel(t.closest("[data-na-xlsx]")); return; }
+  const so = t.closest("[data-na-sort]"); if (so) { if (NA.sortBy !== so.dataset.naSort) { NA.sortBy = so.dataset.naSort; naRender(); } return; }
+  if (t.closest("[data-na-rate]")) { naSetRate(); return; }
+  if (t.closest(".na-rate-edit")) return;
   const tick = t.closest("[data-na-done]"); if (tick) { naToggleDone(tick.dataset.naDone, tick); return; }
   const mv = t.closest("[data-na-move]"); if (mv) { const [id, dir] = mv.dataset.naMove.split(":"); naMove(id, dir); return; }
   const rs = t.closest("[data-na-reset]"); if (rs) { naResetMove(rs.dataset.naReset); return; }
@@ -8099,6 +8142,132 @@ async function naToggleDone(id, btn) {
   naRender();
   if (!(await naSave(n.status === "Done" ? "Completed: moved to the archive" : `Back on the list at #${naRanked().active.find((x) => x.id === id)?._rank}`))) { Object.assign(n, was); naRender(); }
 }
+
+/* ---------- Needs: cost & benefit ----------
+   Each need can carry n.cb = { rate, build, ongoing, benefit }. Each line: { st: "known"|"est"|"unknown", amt, hrs, ppl, size, who, when }.
+   known + $ amount = exact; known + hours only = estimated (hours × rate); est = a size range; unknown = left out of totals. */
+const NA_RATE_DEFAULT = 50;
+const NA_SIZES = { S: ["Small", 0, 1000], M: ["Medium", 1000, 5000], L: ["Large", 5000, 15000], XL: ["Extra large", 15000, 50000] };
+const NA_CB_LINES = [
+  ["build", "Cost to build", "One-time: labor plus any software, setup or training", "once"],
+  ["ongoing", "Ongoing cost", "Per year: subscriptions or upkeep. Leave empty if none", "year"],
+  ["benefit", "Benefit", "Per year: time saved, money saved or recovered", "benefit"]
+];
+const naRate = (n) => Number(n?.cb?.rate) > 0 ? Number(n.cb.rate) : (Number(NA.rate) > 0 ? Number(NA.rate) : NA_RATE_DEFAULT);
+const naNum = (v) => { const x = Number(String(v ?? "").replace(/[$,\s]/g, "")); return Number.isFinite(x) && x > 0 ? x : 0; };
+// One line → { lo, hi, conf } (conf: known | est | unknown | empty)
+function naLine(n, key) {
+  const L = n?.cb?.[key]; const rate = naRate(n);
+  if (!L || !L.st) return { lo: 0, hi: 0, conf: "empty" };
+  if (L.st === "unknown") return { lo: null, hi: null, conf: "unknown" };
+  if (L.st === "est") { const s = NA_SIZES[L.size]; return s ? { lo: s[1], hi: s[2], conf: "est" } : { lo: 0, hi: 0, conf: "empty" }; }
+  const amt = naNum(L.amt);
+  if (amt) return { lo: amt, hi: amt, conf: "known" };
+  const hrs = naNum(L.hrs);
+  if (hrs) { const v = key === "benefit" ? hrs * Math.max(1, naNum(L.ppl) || 1) * rate * 52 : hrs * rate; return { lo: v, hi: v, conf: "est" }; }
+  return { lo: 0, hi: 0, conf: "empty" };
+}
+function naCb(n) {
+  const b = naLine(n, "build"), o = naLine(n, "ongoing"), g = naLine(n, "benefit");
+  const missing = [];
+  if (b.conf === "unknown" || b.conf === "empty") missing.push("cost");
+  if (g.conf === "unknown" || g.conf === "empty") missing.push("benefit");
+  if (o.conf === "unknown") missing.push("ongoing cost");
+  if (missing.length) return { ok: false, missing, b, o, g, conf: [b, o, g].some((x) => x.conf === "unknown") ? "unknown" : "empty" };
+  const y1 = { lo: g.lo - b.hi - o.hi, hi: g.hi - b.lo - o.lo };
+  const mid = (x) => (x.lo + x.hi) / 2;
+  const cost = mid(b) + mid(o), netYear = mid(g) - mid(o);
+  const roi = cost > 0 ? (mid(y1) / cost) * 100 : null;
+  const pay = mid(b) > 0 ? (netYear > 0 ? (mid(b) / netYear) * 12 : null) : 0;
+  const y3 = { lo: 3 * (g.lo - o.hi) - b.hi, hi: 3 * (g.hi - o.lo) - b.lo };
+  const conf = [b, o, g].some((x) => x.conf === "est") ? "est" : "known";
+  return { ok: true, b, o, g, y1, roi, pay, y3, conf, mid: mid(y1) };
+}
+const naUsd = (v) => (v < 0 ? "−" : "") + "$" + Math.round(Math.abs(v)).toLocaleString("en-US");
+const naShort = (v) => { const a = Math.abs(v), s = v < 0 ? "−" : "+"; return s + "$" + (a >= 1e6 ? (a / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : a >= 1e4 ? Math.round(a / 1e3) + "K" : a >= 1e3 ? (a / 1e3).toFixed(1).replace(/\.0$/, "") + "K" : Math.round(a)); };
+const naRange = (r, fmt = naUsd) => Math.round(r.lo) === Math.round(r.hi) ? fmt(r.lo) : `${fmt(r.lo)} to ${fmt(r.hi)}`;
+const NA_CONF = { known: ["Known", "is-known"], est: ["Estimated", "is-est"], unknown: ["To confirm", "is-tbc"], empty: ["Not added", "is-none"] };
+function naCbTag(n) {
+  const c = naCb(n);
+  if (!c.ok) return c.conf === "unknown" ? `<span class="na-cbtag is-tbc" title="${esc("Still to confirm: " + c.missing.join(", "))}">To confirm</span>` : `<span class="na-cbtag is-none" title="No cost and benefit added yet">—</span>`;
+  const lo = Math.round(c.y1.lo), hi = Math.round(c.y1.hi);
+  const txt = lo === hi ? naShort(lo) : `${naShort(lo)}…${naShort(hi).replace(/^\+/, "")}`;
+  return `<span class="na-cbtag ${c.mid >= 0 ? "is-pos" : "is-neg"}${c.conf === "est" ? " is-estv" : ""}" title="Year 1: ${esc(naRange(c.y1))}${c.conf === "est" ? " (estimated)" : ""}">${esc(txt)}</span>`;
+}
+
+/* form */
+function naCbHtml() {
+  const n = NA.edit; n.cb = n.cb || {};
+  const L = (k) => (n.cb[k] = n.cb[k] || { st: k === "ongoing" ? "known" : "" });
+  const line = ([key, label, sub, kind]) => {
+    const l = L(key); const st = l.st;
+    const seg = [["known", "Known"], ["est", "Estimate"], ["unknown", "Don't know yet"]].map(([v, t]) => `<button type="button" role="radio" aria-checked="${st === v}" class="${st === v ? "is-on" : ""}" data-cb-st="${key}:${v}">${t}</button>`).join("");
+    let body = "";
+    if (st === "known") body = kind === "benefit"
+      ? `<div class="na-cb-in"><label class="na-money"><span>$</span><input inputmode="decimal" data-cb="${key}.amt" value="${esc(l.amt || "")}" placeholder="0" aria-label="${label} in dollars per year" /><em>per year</em></label><span class="na-or">or time saved</span><label class="na-unit"><input inputmode="decimal" data-cb="${key}.hrs" value="${esc(l.hrs || "")}" placeholder="0" aria-label="Hours saved per week" /><em>hrs / week</em></label><span class="na-x">×</span><label class="na-unit"><input inputmode="numeric" data-cb="${key}.ppl" value="${esc(l.ppl || "")}" placeholder="1" aria-label="People" /><em>people</em></label></div>`
+      : `<div class="na-cb-in"><label class="na-money"><span>$</span><input inputmode="decimal" data-cb="${key}.amt" value="${esc(l.amt || "")}" placeholder="0" aria-label="${label} in dollars" /><em>${kind === "year" ? "per year" : "total"}</em></label><span class="na-or">or</span><label class="na-unit"><input inputmode="decimal" data-cb="${key}.hrs" value="${esc(l.hrs || "")}" placeholder="0" aria-label="Hours" /><em>${kind === "year" ? "hrs / year" : "hours"}</em></label>${kind === "once" ? `<span class="na-cb-tip">Built in-house? Enter just your hours.</span>` : ""}</div>`;
+    else if (st === "est") body = `<div class="na-sizes" role="radiogroup" aria-label="${label} size">${Object.entries(NA_SIZES).map(([k, [t, lo, hi]]) => `<button type="button" role="radio" aria-checked="${l.size === k}" class="${l.size === k ? "is-on" : ""}" data-cb-size="${key}:${k}"><b>${t}</b><small>${naUsd(lo)} – ${naUsd(hi)}${kind === "once" ? "" : " / yr"}</small></button>`).join("")}</div>`;
+    else if (st === "unknown") body = `<div class="na-cb-in"><label class="na-unit na-who"><input data-cb="${key}.who" value="${esc(l.who || "")}" maxlength="60" placeholder="Who will find out" aria-label="Who will find out" /></label><label class="na-unit na-when"><em>by</em><input type="date" data-cb="${key}.when" value="${esc(l.when || "")}" aria-label="By when" /></label></div>`;
+    else body = `<p class="na-cb-empty">Choose Known, Estimate or Don't know yet.</p>`;
+    return `<div class="na-cb-line" data-cb-line="${key}"><div class="na-cb-head"><span><strong>${label}</strong><small>${sub}</small></span><div class="su-seg na-cb-seg" role="radiogroup" aria-label="${label}">${seg}</div></div>${body}<small class="na-cb-val" data-cb-val="${key}"></small></div>`;
+  };
+  return `<div class="na-cb" id="na-cb">
+    <div class="na-cb-top"><div><strong>Cost &amp; benefit</strong><small>Optional. Real numbers where you have them, a range when you don't.</small></div>
+      <label class="na-rate"><span>Hourly rate</span><b>$</b><input inputmode="decimal" data-cb="rate" value="${esc(n.cb.rate || "")}" placeholder="${naRate({})}" aria-label="Hourly rate for this need" /><em>/hr</em></label></div>
+    ${NA_CB_LINES.map(line).join("")}
+    <div class="na-cb-res" id="na-cb-res" aria-live="polite"></div>
+  </div>`;
+}
+function naCbLive() {
+  const n = NA.edit; if (!n) return;
+  for (const [key, , , kind] of NA_CB_LINES) {
+    const el = $(`[data-cb-val="${key}"]`); if (!el) continue;
+    const v = naLine(n, key), L = n.cb?.[key] || {};
+    el.className = "na-cb-val " + NA_CONF[v.conf][1];
+    el.textContent = v.conf === "empty" ? (key === "ongoing" ? "None" : "") : v.conf === "unknown" ? `To confirm${L.who ? " · " + L.who : ""}${L.when ? " · by " + new Date(L.when + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""}`
+      : `${naRange(v)}${kind === "once" ? "" : " per year"}${v.conf === "est" ? (naNum(L.amt) ? "" : naNum(L.hrs) ? (key === "benefit" ? ` · ${naNum(L.hrs)} hrs × ${Math.max(1, naNum(L.ppl) || 1)} × $${naRate(n)} × 52 wks` : ` · ${naNum(L.hrs)} hrs × $${naRate(n)}`) + " · estimated" : " · estimated") : ""}`;
+  }
+  const box = $("#na-cb-res"); if (!box) return;
+  const c = naCb(n);
+  if (!c.ok) { box.className = "na-cb-res is-wait"; box.innerHTML = c.conf === "unknown" ? `<span>Savings can't be calculated yet: <b>${esc(c.missing.join(" and "))}</b> to confirm. The need still ranks by its score.</span>` : `<span>Add the cost and the benefit to see first-year savings, ROI and payback.</span>`; return; }
+  const pos = c.mid >= 0;
+  box.className = "na-cb-res " + (pos ? "is-pos" : "is-neg");
+  const pay = c.pay === 0 ? "Right away" : c.pay == null ? "Doesn't pay back" : c.pay < 1 ? "Under a month" : `${Math.round(c.pay)} month${Math.round(c.pay) === 1 ? "" : "s"}`;
+  box.innerHTML = `
+    <div><span>First-year ${pos ? "savings" : "cost"}</span><b>${esc(naRange(c.y1))}</b><small>${esc(naRange(c.g))} benefit − ${esc(naRange(c.b))} build${c.o.hi ? ` − ${esc(naRange(c.o))} ongoing` : ""}</small></div>
+    <div><span>Return (ROI)</span><b>${c.roi == null ? "—" : Math.round(c.roi) + "%"}</b><small>year 1</small></div>
+    <div><span>Pays for itself in</span><b>${esc(pay)}</b><small>&nbsp;</small></div>
+    <div><span>3-year value</span><b>${esc(naRange(c.y3))}</b><small>&nbsp;</small></div>
+    <em class="na-conf ${NA_CONF[c.conf][1]}">${NA_CONF[c.conf][0]}</em>`;
+}
+function naCbRefresh() { const box = $("#na-cb"); if (!box) return; box.outerHTML = naCbHtml(); naCbLive(); }
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element) || !t.closest("#na") || !NA.edit) return;
+  const st = t.closest("[data-cb-st]"); if (st) { const [k, v] = st.dataset.cbSt.split(":"); NA.edit.cb = NA.edit.cb || {}; NA.edit.cb[k] = { ...(NA.edit.cb[k] || {}), st: v }; naCbRefresh(); setTimeout(() => $(`[data-cb-line="${k}"] input`)?.focus({ preventScroll: true }), 30); return; }
+  const sz = t.closest("[data-cb-size]"); if (sz) { const [k, v] = sz.dataset.cbSize.split(":"); NA.edit.cb[k] = { ...(NA.edit.cb[k] || {}), st: "est", size: v }; naCbRefresh(); }
+});
+document.addEventListener("input", (e) => {
+  const el = e.target; if (!(el instanceof Element) || !el.matches("#na [data-cb]") || !NA.edit) return;
+  const [k, f] = el.dataset.cb.split("."); NA.edit.cb = NA.edit.cb || {};
+  if (!f) NA.edit.cb[k] = el.value.trim(); else NA.edit.cb[k] = { ...(NA.edit.cb[k] || {}), [f]: el.value.trim() };
+  naCbLive();
+});
+// Default hourly rate for all needs (list header)
+async function naSetRate() {
+  const v = await promptRate(); if (v == null) return;
+  NA.rate = v; naRender(); if (await naSave(`Default rate: $${v}/hr`)) return;
+}
+function promptRate() {
+  return new Promise((resolve) => {
+    const wrap = $(".na-rate-edit"); if (!wrap) return resolve(null);
+    wrap.innerHTML = `<b>$</b><input inputmode="decimal" id="na-rate-in" value="${naRate({})}" aria-label="Default hourly rate" /><em>/hr</em><button type="button" class="na-rate-ok">Save</button>`;
+    const i = $("#na-rate-in"); i.focus(); i.select();
+    const done = (ok) => { const v = naNum(i.value); resolve(ok && v ? Math.round(v * 100) / 100 : null); if (!ok || !v) naRender(); };
+    i.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") { e.stopPropagation(); done(false); } });
+    wrap.querySelector(".na-rate-ok").addEventListener("click", () => done(true));
+  });
+}
+
 document.addEventListener("input", (e) => { if (e.target instanceof Element && e.target.matches("#na [data-na-ans]")) { const d = e.target.closest("details"); const n = $$("[data-na-ans]", d).filter((x) => x.value.trim()).length; const sm = $("summary small", d); if (sm) sm.textContent = `${n} of ${NA_Q.length} answered · optional`; } });
 
 /* ==========================================================================
