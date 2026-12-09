@@ -7820,7 +7820,14 @@ const NA_SEED = [
   ["Easier access to Zoom recordings", "Aaron", 2, 2, 2, false, ""]
 ];
 const naId = () => "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const naScore = (n) => (n.impact && n.urgency && n.effort) ? Math.round((n.impact * n.urgency / n.effort) * naValue(n).f * naDeadline(n).f * 10) / 10 : 0;
+/* Score out of 10.
+   Base = Impact × Urgency × Effort multiplier (under a day ×1 … a month or more ×0.5), so it runs from 0.5 to 25.
+   Base 0.5 scores 1 and base 25 scores 10 (proportional in between); then Value and Deadline adjust it, kept between 1 and 10.
+   Ranking uses the unrounded, uncapped number so ties at 10 still order sensibly. */
+const NA_EFF = [0, 1, 0.875, 0.75, 0.625, 0.5];
+const naBase = (n) => n.impact * n.urgency * NA_EFF[n.effort];
+const naRaw = (n) => (n.impact && n.urgency && n.effort) ? (1 + 9 * (naBase(n) - 0.5) / 24.5) * naValue(n).f * naDeadline(n).f : 0;
+const naScore = (n) => { const r = naRaw(n); return r ? Math.min(10, Math.max(1, Math.round(r * 10) / 10)) : 0; };
 /* Hard deadline: the closer the date, the bigger the boost. The boost is fixed when you save the date
    (n.deadlineF for n.deadlineFor); it doesn't change on its own as the date gets closer. Change the date to recalculate. */
 const NA_DL = [
@@ -7857,7 +7864,7 @@ const naFmt = (v) => (Math.round(v * 10) / 10).toFixed(1);
    place (manualRank) until you reset it. Completed needs leave the ranking and go to the archive. */
 function naRanked(items = NA.items) {
   const open = items.filter((n) => n.status !== "Done");
-  const auto = open.filter((n) => !n.manualRank).sort((a, b) => (naScore(b) - naScore(a)) || String(a.createdAt).localeCompare(String(b.createdAt)));
+  const auto = open.filter((n) => !n.manualRank).sort((a, b) => (naRaw(b) - naRaw(a)) || String(a.createdAt).localeCompare(String(b.createdAt)));
   const manual = open.filter((n) => n.manualRank).sort((a, b) => (a.manualRank - b.manualRank) || String(a.movedAt || "").localeCompare(String(b.movedAt || "")));
   const active = [...auto];
   manual.forEach((n) => active.splice(Math.min(Math.max(n.manualRank - 1, 0), active.length), 0, n));
@@ -7911,7 +7918,7 @@ function naListHtml() {
       <h3>No needs yet</h3><p>Start with the 14 needs already gathered from Aaron's guide, or add your first one.</p>
       <div class="na-empty-btns"><button type="button" class="btn btn-ghost" data-na-seed>Load starting list (14)</button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div></div>`;
   const { active, done } = naRanked();
-  const max = Math.max(...active.map(naScore), 1);
+  const max = 10;
 
   const UP = svgI('<path d="M6 15l6-6 6 6"/>', 16), DOWN = svgI('<path d="M6 9l6 6 6-6"/>', 16), TICK = svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 15);
   const row = (n, i, last) => { const s = naScore(n); const isDone = n.status === "Done"; return `
@@ -7927,7 +7934,7 @@ function naListHtml() {
     </div>`; };
   return head + `
     <div class="na-bar-top">
-      <p class="na-sum"><strong>${active.length}</strong> ranked${done.length ? ` · ${done.length} completed` : ""}<span>Ranked by score (Impact × Urgency ÷ Effort × Value from each need's cost &amp; benefit). Use the arrows to move a need by hand; tick it when it's done.</span></p>
+      <p class="na-sum"><strong>${active.length}</strong> ranked${done.length ? ` · ${done.length} completed` : ""}<span>Score out of 10: Impact × Urgency, reduced by Effort, then adjusted by Value and Deadline. Use the arrows to move a need by hand; tick it when it's done.</span></p>
     </div>
     <div class="na-cols" aria-hidden="true"><span></span><span>#</span><span>Need</span><span class="na-iue"><i>I</i><i>U</i><i>E</i></span><span>Score</span><span>Year 1</span><span>Status</span><span>Move</span></div>
     <div class="na-list">${active.length ? active.map((n, i) => row(n, i, i === active.length - 1)).join("") : `<p class="na-allclear">Everything is complete. Nice work.</p>`}</div>
@@ -7996,7 +8003,7 @@ function naLive() {
   const me = active.find((x) => x.id === n.id);
   box.classList.add("is-ready");
   box.innerHTML = `
-    <div class="na-res-score"><span>Score</span><b>${naFmt(s)}</b><small>${n.impact} × ${n.urgency} ÷ ${n.effort}${naValue(n).none ? "" : ` × ${naValue(n).f} value`}${naDeadline(n).none ? "" : ` × ${naDeadline(n).f} deadline`}</small></div>
+    <div class="na-res-score"><span>Score</span><b>${naFmt(s)}<em class="na-of10">/10</em></b><small>${n.impact} × ${n.urgency} × ${NA_EFF[n.effort]} = ${naFmt(naBase(n))} of 25${naValue(n).none ? "" : ` × ${naValue(n).f} value`}${naDeadline(n).none ? "" : ` × ${naDeadline(n).f} deadline`}</small></div>
     <div class="na-res-rank"><span>Ranks</span><b>${me ? `#${me._rank}` : "Done"}</b><small>${me ? `of ${active.length}${n.manualRank ? " · moved by hand" : ""}` : "not ranked"}</small></div>
     <p class="na-res-say">${naValue(n).none ? "" : `<b class="na-res-val">Value ×${naValue(n).f}: ${esc(naValue(n).label)}.</b> `}${me ? (me._rank <= 3 ? "Top three: this is what you work on next." : me._rank <= Math.ceil(active.length / 2) ? "Upper half: worth planning soon." : "Lower half: it waits until the items above are done.") : "Marked complete, so it moves to the Completed archive."}</p>`;
 }
@@ -8069,7 +8076,7 @@ async function naExcel(btn) {
       out.forEach((v, i) => { const cell = row.getCell(c0 + i); cell.value = v; cell.border = box; cell.font = { name: "Arial", size: 10, bold: i === 3, color: { argb: i === 3 ? NAVY : "FF0A1E3F" } }; cell.alignment = { vertical: "middle", horizontal: i === 7 ? "left" : "center", wrapText: i === 7 };
         if (i <= 3 && (typeof v === "number" || v?.formula)) cell.numFmt = '"$"#,##0;[Red]-"$"#,##0';
         if (i === 4) cell.numFmt = "0%"; if (i === 8 || i === 10) { cell.numFmt = "0.00"; cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: i === 8 ? "FFE5F6EF" : "FFFFF1E6" } }; } if (i === 9) cell.numFmt = "mmm d, yyyy"; });
-      ws.getCell(`G${r}`).value = { formula: `ROUND(D${r}*E${r}/F${r}*${col(8)}${r}*${col(10)}${r},1)`, result: naScore(n) };
+      ws.getCell(`G${r}`).value = { formula: `MIN(10,MAX(1,ROUND((1+9*(D${r}*E${r}*CHOOSE(F${r},1,0.875,0.75,0.625,0.5)-0.5)/24.5)*${col(8)}${r}*${col(10)}${r},1)))`, result: naScore(n) };
     };
     const sheet = (name, heading, sub, list, isDone) => {
       const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
@@ -8079,8 +8086,8 @@ async function naExcel(btn) {
         const r = 5 + i; const row = ws.getRow(r);
         const first = isDone ? (n.completedAt ? new Date(n.completedAt).toLocaleDateString() : "") : n._rank;
         row.values = isDone
-          ? [first, n.need, n.by, n.impact, n.urgency, n.effort, { formula: `ROUND(D${r}*E${r}/F${r},1)`, result: naScore(n) }, n.deadline ? "Yes" : "", n.example || ""]
-          : [first, n.need, n.by, n.impact, n.urgency, n.effort, { formula: `ROUND(D${r}*E${r}/F${r},1)`, result: naScore(n) }, n.manualRank ? "Moved by hand" : "Score", n.deadline ? "Yes" : "", n.example || ""];
+          ? [first, n.need, n.by, n.impact, n.urgency, n.effort, { formula: `MIN(10,MAX(1,ROUND(1+9*(D${r}*E${r}*CHOOSE(F${r},1,0.875,0.75,0.625,0.5)-0.5)/24.5,1)))`, result: naScore(n) }, n.deadline ? "Yes" : "", n.example || ""]
+          : [first, n.need, n.by, n.impact, n.urgency, n.effort, { formula: `MIN(10,MAX(1,ROUND(1+9*(D${r}*E${r}*CHOOSE(F${r},1,0.875,0.75,0.625,0.5)-0.5)/24.5,1)))`, result: naScore(n) }, n.manualRank ? "Moved by hand" : "Score", n.deadline ? "Yes" : "", n.example || ""];
         const wide = isDone ? 9 : 10;
         row.eachCell({ includeEmpty: true }, (c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 || col === 7, color: { argb: col === 7 || col === 1 ? NAVY : "FF0A1E3F" } }; c.alignment = { vertical: "middle", wrapText: col === 2 || col === wide, horizontal: col === 2 || col === 3 || col === wide ? "left" : "center" }; });
         ws.getCell(`G${r}`).numFmt = "0.0";
@@ -8089,7 +8096,7 @@ async function naExcel(btn) {
       });
       (isDone ? [12, 46, 16, 9, 9, 9, 9, 10, 40] : [7, 46, 16, 9, 9, 9, 9, 14, 10, 40]).concat([14, 14, 14, 15, 9, 11, 12, 24, 9, 13, 11]).forEach((w, k) => { ws.getColumn(k + 1).width = w; });
     };
-    sheet("Register", "Register: ranked list", `Ranked by score (Impact × Urgency ÷ Effort × Value × Deadline); "Moved by hand" rows were placed manually. Same order as the dashboard. Exported ${new Date().toLocaleString()} by ${state.user?.name || ""}.`, active, false);
+    sheet("Register", "Register: ranked list", `Ranked by score out of 10 (Impact × Urgency, reduced by Effort, then Value and Deadline); "Moved by hand" rows were placed manually. Same order as the dashboard. Exported ${new Date().toLocaleString()} by ${state.user?.name || ""}.`, active, false);
     if (done.length) sheet("Completed", "Completed needs", "Ticked as complete on the dashboard, newest first.", done, true);
 
     const qa = wb.addWorksheet("What I heard", { views: [{ state: "frozen", ySplit: 4, xSplit: 2, showGridLines: false }] });
@@ -8103,8 +8110,8 @@ async function naExcel(btn) {
     title(sc, "How the score works", "Three grades from 1 to 5. Higher score = do it first.");
     head(sc, 4, ["Grade", "1", "3", "5"]);
     NA_SCALE.forEach((s, i) => { const row = sc.getRow(5 + i); row.values = [`${s.label}: ${s.q.toLowerCase()}`, s.hint[0], s.hint[2], s.hint[4]]; row.eachCell((c, col) => { c.border = box; c.font = { name: "Arial", size: 10, bold: col === 1 }; c.alignment = { vertical: "middle", horizontal: col === 1 ? "left" : "center" }; }); });
-    sc.getCell("A9").value = "Score = Impact × Urgency ÷ Effort × Value × Deadline"; sc.getCell("A9").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
-    sc.getCell("A10").value = `Ranked by score, highest first (ties: the one added first). Deadline (days until the date, fixed when the date was saved): within a week or overdue ×1.5 · within a month ×1.3 · within 3 months ×1.15 · later ×1.05 · no date ×1. A need can also be moved by hand.`; sc.getCell("A10").font = { name: "Arial", size: 10 }; sc.getCell("A10").alignment = { wrapText: true, vertical: "top" }; sc.mergeCells("A10:D10"); sc.getRow(10).height = 45;
+    sc.getCell("A9").value = "Score (1 to 10): base = Impact × Urgency × Effort multiplier (0.5 to 25), scaled so 0.5 → 1 and 25 → 10, then × Value × Deadline"; sc.getCell("A9").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } }; sc.getCell("A9").alignment = { wrapText: true, vertical: "top" }; sc.mergeCells("A9:D9"); sc.getRow(9).height = 40;
+    sc.getCell("A10").value = `Effort multiplier: under a day ×1 · a few days ×0.875 · 1–2 weeks ×0.75 · 3–4 weeks ×0.625 · a month or more ×0.5. Example: 5 × 2 × 1 = 10 of 25 → 4.5 out of 10. Ranked by score, highest first (ties: the one added first). Deadline (days until the date, fixed when the date was saved): within a week or overdue ×1.5 · within a month ×1.3 · within 3 months ×1.15 · later ×1.05 · no date ×1. A need can also be moved by hand.`; sc.getCell("A10").font = { name: "Arial", size: 10 }; sc.getCell("A10").alignment = { wrapText: true, vertical: "top" }; sc.mergeCells("A10:D10"); sc.getRow(10).height = 45;
     sc.getCell("A12").value = "Cost & benefit"; sc.getCell("A12").font = { name: "Arial", bold: true, size: 13, color: { argb: NAVY } };
     sc.getCell("A13").value = `Year-1 savings = yearly benefit − cost to build − ongoing cost. Hours are turned into dollars at each need's own hourly rate (default $${NA_RATE_DEFAULT}/hr; time saved: hours/week × people × rate × 52). Value on the score: loses money ×0.8 · up to 50% return ×1.1 · 50–150% ×1.25 · over 150% or no build cost ×1.5 · no numbers yet ×1. Estimates use size ranges: Small $0–1,000, Medium $1,000–5,000, Large $5,000–15,000, Extra large $15,000–50,000. "To confirm" lines are left out of totals.`;
     sc.getCell("A13").font = { name: "Arial", size: 10 }; sc.getCell("A13").alignment = { wrapText: true, vertical: "top" }; sc.mergeCells("A13:D13"); sc.getRow(13).height = 80;

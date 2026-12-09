@@ -5188,3 +5188,4 @@ html.staff-only .user-profile { pointer-events: none; }
 .na-page .na-list { gap: 8px; }
 .na-page .na-row { background: #fff; }
 .na-page .na-empty { padding: 60px 20px; border: 1px dashed var(--line-strong); border-radius: 18px; background: #fff; }
+.na-of10 { font-style: normal; font-size: .5em; opacity: .65; margin-left: 2px; font-weight: 600; }
