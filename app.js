@@ -10,6 +10,7 @@ const lower = (s) => String(s || "").trim().toLowerCase();
 const ADMINS = (CFG.admins || []).map(lower);
 const MEMBERS = (CFG.members || []).map(lower);
 const SUPERS = (CFG.superAdmins || []).map(lower);
+const OWNERS = (CFG.superJAdmins || []).map(lower);   // "Super J admin": above super admin; can hide things from other super admins
 
 const STATUS = {
   open:        { label: "Submitted",   n: 0, color: "var(--s-open)" },
@@ -206,6 +207,18 @@ function createDemoStore() {
     // Needs assessment (demo)
     async getNeeds() { try { return JSON.parse(localStorage.getItem("hra_demo_needs")) || null; } catch { return null; } },
     async saveNeeds(data) { localStorage.setItem("hra_demo_needs", JSON.stringify(data)); },
+    // Super J settings (demo)
+    watchSuperJ(cb) {
+      const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_superj")) || {}; } catch { return {}; } };
+      const fn = (e) => { if (!e || e.key === "hra_demo_superj") cb(read()); };
+      addEventListener("storage", fn); setListeners.add(fn); setTimeout(() => fn(), 0);
+      return () => { removeEventListener("storage", fn); setListeners.delete(fn); };
+    },
+    async saveSuperJ(data) {
+      const cur = JSON.parse(localStorage.getItem("hra_demo_superj") || "{}");
+      localStorage.setItem("hra_demo_superj", JSON.stringify({ ...cur, ...data, hide: { ...(cur.hide || {}), ...(data.hide || {}) } }));
+      setListeners.forEach((fn) => fn());
+    },
     // Settings (demo)
     watchSettings(cb) {
       const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_settings")) || {}; } catch { return {}; } };
@@ -459,6 +472,10 @@ async function createFirebaseStore() {
       return fsMod.onSnapshot(fsMod.doc(db, "settings", "tools"), (s) => cb(s.exists() ? s.data() : {}), (e) => console.warn("Settings unavailable", e));
     },
     saveSettings(data) { return fsMod.setDoc(fsMod.doc(db, "settings", "tools"), data, { merge: true }); },
+    watchSuperJ(cb) {
+      return fsMod.onSnapshot(fsMod.doc(db, "settings", "superj"), (s) => cb(s.exists() ? s.data() : {}), (e) => { console.warn("Super J settings unavailable", e); cb({}); });
+    },
+    saveSuperJ(data) { return fsMod.setDoc(fsMod.doc(db, "settings", "superj"), data, { merge: true }); },
     watchProfiles(cb) {
       return fsMod.onSnapshot(fsMod.collection(db, "profiles"), (s) => cb(s.docs.map((d) => ({ uid: d.id, ...d.data() }))), (e) => console.warn("Profiles unavailable", e));
     },
@@ -606,6 +623,7 @@ function handleUser(u) {
   state.user = { uid: u.uid, email, name: u.name || nameFromEmail(email) };
   state.isAdmin = isAdmin;
   state.isSuper = isAdmin && SUPERS.includes(email);
+  state.isOwner = state.isSuper && OWNERS.includes(email);
   state.tab = "mine";
 
   state.user.baseName = state.user.name;
@@ -1965,8 +1983,9 @@ function bind() {
     if (t.closest("[data-rail-toggle]")) { toggleRail(); return; }
     const inSync = t.closest("[data-in-sync]"); if (inSync) { if (!IN.loading) loadInsightsData(inSync); return; }
     if (t.closest("[data-pl-top]")) { t.closest(".pl-scroll-box")?.querySelector("[data-pl-scroll]")?.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" }); return; }
-    if (t.closest("[data-pz-open]")) { pzOpen(0); return; }
-    const suM = t.closest("[data-su-mode]"); if (suM) { const [id, mode] = suM.dataset.suMode.split(":"); if (toolMode(id) !== mode) setToolMode(id, mode, suM); return; }
+    if (t.closest("[data-pz-open]")) { if (!sjHidden("present")) pzOpen(0); return; }
+    const sjB = t.closest("[data-sj]"); if (sjB) { const [k, v] = sjB.dataset.sj.split(":"); if (state.isOwner && Boolean(SJ.hide[k]) !== (v === "hide")) sjToggle(k, v === "hide"); return; }
+    const suM = t.closest("[data-su-mode]"); if (suM && !sjHidden("tools")) { const [id, mode] = suM.dataset.suMode.split(":"); if (toolMode(id) !== mode) setToolMode(id, mode, suM); return; }
     const suE = t.closest("[data-su-erase]"); if (suE) { eraseArchived(suE); return; }
     if (t.closest("[data-range-clear]")) { PL.range = { preset: "all", from: "", to: "" }; saveRange(); PL.animate = true; renderPipeline(); return; }
     if (t.closest("[data-profile]")) { openProfile(); return; }
@@ -2440,7 +2459,8 @@ function toolAccess(id) {
   if (id === "meetings" && !CFG.meetingAssistant?.enabled) return "hidden";   // switched off in config.js: hidden from everyone, even super admins
   if (id === "org" && !state.isAdmin) return "hidden";
   const m = toolMode(id);
-  if (state.isSuper) return "on";
+  if (state.isOwner || (state.isSuper && !OWNERS.length)) return "on";
+  if (state.isSuper) return m === "off" ? "hidden" : m === "maint" ? "maint" : "on";   // "Only me" and Maintenance now mean the Super J admin only
   if (m === "all") return "on";
   if (m === "admins") return state.isAdmin ? "on" : "hidden";
   if (m === "maint") return "maint";
@@ -2473,7 +2493,8 @@ function applyAccess() {
       if (!maint) cover?.remove();
     }
   }
-  const su = $('#rail [data-tool="super"]'); if (su) su.hidden = !state.isSuper;
+  const su = $('#rail [data-tool="super"]'); if (su) su.hidden = !state.isSuper || sjHidden("superPage");
+  const rp = $("#rail-present"); if (rp && state.isAdmin && !state.staffOnly) rp.hidden = sjHidden("present");
   const sdr = $('#rail [data-tool="staffing"]'); if (sdr) sdr.hidden = !sdCanSee() || SDC.enabled === false;
   if (state.staffOnly) {   // staffing-only people: nothing else in the sidebar
     $$("#rail .rail-item").forEach((b) => { if (b.dataset.tool !== "staffing") b.hidden = true; });
@@ -2485,10 +2506,39 @@ function applyAccess() {
   moveRailGlow();
 }
 function startSettings() {
-  SET.unsub?.();
+  SET.unsub?.(); SJ.unsub?.();
   SET.unsub = state.store.watchSettings((d) => { SET.tools = d?.tools || {}; applyAccess(); if (currentTool === "super") renderSuper(); });
+  SJ.unsub = state.store.watchSuperJ((d) => { SJ.hide = { ...SJ_DEFAULT, ...(d?.hide || {}) }; SJ.loaded = true; sjApply(); });
 }
-function stopSettings() { SET.unsub?.(); SET.unsub = null; SET.tools = {}; }
+function stopSettings() { SET.unsub?.(); SET.unsub = null; SET.tools = {}; SJ.unsub?.(); SJ.unsub = null; SJ.loaded = false; }
+
+/* ---------- Super J admin: hide parts of the dashboard from the other super admins ---------- */
+const SJ_ITEMS = [
+  ["superPage", "Super admin page", "The whole Super admin tab. They'd see the dashboard like a regular admin."],
+  ["staffing", "Staffing desk", "The Staffing desk in the menu."],
+  ["present", "Presentation", "The presentation, in Super admin and in the menu. Also hides it from admins."],
+  ["needs", "Needs assessment", "Your needs list. Locked in the database too, not just hidden."],
+  ["tools", "Tools", "The switches that choose who sees each tool. Locked in the database too."],
+  ["people", "People", "The list of everyone with access."],
+  ["archive", "Archived requests", "Erasing archived requests."]
+];
+const SJ_DEFAULT = { superPage: false, staffing: true, present: true, needs: true, tools: false, people: false, archive: false };
+const SJ = { hide: { ...SJ_DEFAULT }, loaded: false, unsub: null };
+// True when this part should be hidden for the signed-in person. Until the setting loads, hide (safer).
+const sjHidden = (k) => !state.isOwner && (!SJ.loaded || Boolean(SJ.hide[k]));
+function sjApply() {
+  applyAccess();
+  if (currentTool === "super" && (!state.isSuper || sjHidden("superPage"))) setTool("requests");
+  else if (currentTool === "staffing" && !sdCanSee()) setTool("requests");
+  else if (currentTool === "super") renderSuper();
+  if (sjHidden("needs") && !$("#na")?.hidden) closeOverlay($("#na"));
+}
+async function sjToggle(k, hide) {
+  const prev = SJ.hide[k];
+  SJ.hide = { ...SJ.hide, [k]: hide }; renderSuper();
+  try { await state.store.saveSuperJ({ hide: { [k]: hide }, updatedAt: new Date().toISOString() }); toast(`${SJ_ITEMS.find((i) => i[0] === k)[1]}: ${hide ? "hidden from other super admins" : "visible to super admins"}`, "var(--s-done)"); }
+  catch (e) { console.error(e); SJ.hide = { ...SJ.hide, [k]: prev }; renderSuper(); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
+}
 
 const SUPER_ICONS = {
   meetings: '<rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l5-3v9l-5-3"/>',
@@ -2506,7 +2556,7 @@ function peopleList() {
   const all = [...new Set([...SUPERS, ...ADMINS, ...MEMBERS])];
   return all.map((e) => {
     const p = PROF.byEmail.get(e);
-    return { email: e, name: p?.name || nameFromEmail(e), uid: p?.uid, role: SUPERS.includes(e) && ADMINS.includes(e) ? "super" : ADMINS.includes(e) ? "admin" : "member", hasProfile: Boolean(p) };
+    return { email: e, name: p?.name || nameFromEmail(e), uid: p?.uid, role: OWNERS.includes(e) && SUPERS.includes(e) && ADMINS.includes(e) && state.isOwner ? "owner" : SUPERS.includes(e) && ADMINS.includes(e) ? "super" : ADMINS.includes(e) ? "admin" : "member", hasProfile: Boolean(p) };
   }).sort((a, b) => ({ super: 0, admin: 1, member: 2 }[a.role] - { super: 0, admin: 1, member: 2 }[b.role]) || a.name.localeCompare(b.name));
 }
 function renderSuper() {
@@ -2515,24 +2565,38 @@ function renderSuper() {
   const count = (r) => people.filter((p) => p.role === r).length;
   const archived = state.tickets.filter((t) => t.archived);
   const oldest = archived.map((t) => t.archivedAt || "").filter(Boolean).sort()[0];
-  const ROLE = { super: "Super admin", admin: "Admin", member: "Member" };
+  const ROLE = { owner: "Super J admin", super: "Super admin", admin: "Admin", member: "Member" };
+  const H = (k) => sjHidden(k);
+  const otherSupers = SUPERS.filter((e) => !OWNERS.includes(e)).map((e) => displayName(nameFromEmail(e), null, e).split(" ")[0]);
+  const whoElse = otherSupers.length ? otherSupers.join(otherSupers.length === 2 ? " and " : ", ") : "Other super admins";
+  const sjCard = state.isOwner ? `
+      <section class="su-card su-sj">
+        <div class="su-card-head"><h2><span class="su-sj-badge">J</span>Super J admin</h2><p>Only you see this. Choose what ${esc(whoElse)} can see as super admin${otherSupers.length === 1 ? "" : "s"}. You always see everything.</p></div>
+        <div class="su-tools">${SJ_ITEMS.map(([k, label, hint]) => { const hid = Boolean(SJ.hide[k]); return `
+          <div class="su-tool">
+            <span class="su-tool-ico">${svgI(hid ? '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.5 9.5 6-.5.8-1.6 2.2-3.1 3.5M6.6 7.6C4.7 8.9 3.2 10.8 2.5 12c1 1.5 4.5 6 9.5 6 1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>' : '<path d="M2.5 12c1-1.5 4.5-6 9.5-6s8.5 4.5 9.5 6c-1 1.5-4.5 6-9.5 6s-8.5-4.5-9.5-6z"/><circle cx="12" cy="12" r="3"/>', 19)}</span>
+            <span class="su-tool-text"><strong>${esc(label)}</strong><small>${esc(hint)}</small></span>
+            <div class="su-seg" role="radiogroup" aria-label="${esc(label)} for other super admins"><button type="button" role="radio" aria-checked="${!hid}" class="${!hid ? "is-on" : ""} m-all" data-sj="${k}:show">Show</button><button type="button" role="radio" aria-checked="${hid}" class="${hid ? "is-on" : ""} m-off" data-sj="${k}:hide">Hide</button></div>
+          </div>`; }).join("")}</div>
+      </section>` : "";
   root.innerHTML = `
     <div class="su">
-      <header class="su-head"><h1 class="hero-title">Super admin</h1><p class="hero-sub">Only you can see this page.</p></header>
+      <header class="su-head"><h1 class="hero-title">Super admin</h1><p class="hero-sub">${state.isOwner ? `${esc(whoElse)} can see this page too, except what you hide below.` : "Only super admins can see this page."}</p></header>
+      ${sjCard}
 
-      <section class="su-present">
+      ${H("present") ? "" : `<section class="su-present">
         <span class="su-pr-ico">${svgI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/><path d="M10 8.5v4l3.5-2-3.5-2z"/>', 22)}</span>
         <span><strong>Presentation mode</strong><small>A guided, full-screen walkthrough of the dashboard for leadership, with jumps into the live screens. Admins can open it too, from Presentation in the menu.</small></span>
         <button type="button" class="su-pr-btn" data-pz-open>${svgI('<path d="M8 5.5v13l10.5-6.5L8 5.5z"/>', 16)}Start presentation</button>
-      </section>
+      </section>`}
 
-      <section class="su-present su-na">
+      ${H("needs") ? "" : `<section class="su-present su-na">
         <span class="su-pr-ico">${svgI(NA_ICON, 22)}</span>
-        <span><strong>Needs assessment</strong><small>Type what you heard from each leader, score it 1 to 5, and get the ranked list. Only you can see it.</small></span>
+        <span><strong>Needs assessment</strong><small>Type what you heard from each leader, score it 1 to 5, and get the ranked list.${state.isOwner ? (SJ.hide.needs ? " Only you can see it." : " Super admins can see it.") : ""}</small></span>
         <button type="button" class="su-pr-btn" data-na-open>${svgI('<path d="M5 12h14M13 6l6 6-6 6"/>', 16)}Open</button>
-      </section>
+      </section>`}
 
-      <section class="su-card">
+      ${H("tools") ? "" : `<section class="su-card">
         <div class="su-card-head"><h2>Tools</h2><p>Choose who can see each tool. Changes apply right away for everyone who's signed in.</p></div>
         <div class="su-tools">${TOOLS.filter((t) => t.id !== "meetings" || CFG.meetingAssistant?.enabled).map((t) => { const m = toolMode(t.id); return `
           <div class="su-tool">
@@ -2540,22 +2604,23 @@ function renderSuper() {
             <span class="su-tool-text"><strong>${esc(t.label)}</strong><small>${esc(MODE_EFFECT[m])}</small></span>
             <div class="su-seg" role="radiogroup" aria-label="${esc(t.label)} visibility">${t.modes.map((x) => `<button type="button" role="radio" aria-checked="${x === m}" class="${x === m ? "is-on" : ""} m-${x}" data-su-mode="${t.id}:${x}">${esc(MODE_LABEL[x])}</button>`).join("")}</div>
           </div>`; }).join("")}</div>
-      </section>
+      </section>`}
 
-      <section class="su-card">
-        <div class="su-card-head"><h2>People</h2><p>${people.length} ${people.length === 1 ? "person has" : "people have"} access: ${count("super")} super admin, ${count("admin")} admin${count("admin") === 1 ? "" : "s"}, ${count("member")} member${count("member") === 1 ? "" : "s"}.</p></div>
+      ${H("people") ? "" : `<section class="su-card">
+        <div class="su-card-head"><h2>People</h2><p>${people.length} ${people.length === 1 ? "person has" : "people have"} access: ${count("super") + count("owner")} super admin${count("super") + count("owner") === 1 ? "" : "s"}, ${count("admin")} admin${count("admin") === 1 ? "" : "s"}, ${count("member")} member${count("member") === 1 ? "" : "s"}.</p></div>
         <div class="su-people">${people.map((p) => `
           <div class="su-person"><span class="ldr-avatar su-av">${avatarInner(p.name, p.uid, p.email)}</span>
             <span class="su-person-text"><strong>${esc(p.name)}</strong><small>${esc(p.email)}</small></span>
             ${p.hasProfile ? "" : `<span class="su-hint">No profile yet</span>`}
             <span class="su-role is-${p.role}">${ROLE[p.role]}</span></div>`).join("")}</div>
         <p class="su-note">To add someone or change an access type, update the lists in <code>config.js</code> and <code>firestore.rules</code> (then publish the rules), and add their login in Firebase → Authentication.</p>
-      </section>
+      </section>`}
 
-      <section class="su-card">
+      ${H("archive") ? "" : `<section class="su-card">
         <div class="su-card-head"><h2>Archived requests</h2><p>${archived.length ? `${archived.length} archived request${archived.length === 1 ? "" : "s"}${oldest ? `, the oldest archived ${esc(ago(oldest))}` : ""}. Erasing deletes them and their attachments for good.` : "The archive is empty."}</p></div>
         <div class="su-actions"><button type="button" class="btn su-danger" data-su-erase ${archived.length ? "" : "disabled"}><span class="btn-text">Erase ${archived.length || ""} archived request${archived.length === 1 ? "" : "s"}</span><span class="spinner" aria-hidden="true"></span></button></div>
-      </section>
+      </section>`}
+      ${!state.isOwner && ["present", "needs", "tools", "people", "archive"].every(H) ? `<p class="su-note">Nothing to manage here right now.</p>` : ""}
     </div>`;
 }
 async function setToolMode(id, mode, btn) {
@@ -2590,7 +2655,7 @@ function refreshUserUI() {
   const me = PROF.byUid.get(state.user.uid);
   state.user.name = me?.name || state.user.baseName || state.user.name;
   $("#user-name").textContent = state.user.name;
-  $("#user-role").textContent = state.staffOnly ? "Staffing desk" : state.isSuper ? "Super admin" : state.isAdmin ? "Admin" : "Team member";
+  $("#user-role").textContent = state.staffOnly ? "Staffing desk" : state.isOwner ? "Super J admin" : state.isSuper ? "Super admin" : state.isAdmin ? "Admin" : "Team member";
   const av = $("#user-avatar"); av.innerHTML = avatarInner(state.user.name, state.user.uid, state.user.email); av.classList.toggle("has-photo", Boolean(me?.photo));
   const h = new Date().getHours();
   $("#greeting").textContent = `${h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"}, ${state.user.name.split(" ")[0]}`;
@@ -2705,7 +2770,7 @@ function setTool(id, silent) {
   if (id === "am") { const last = (() => { try { return localStorage.getItem(HUB_KEY); } catch { return ""; } })(); const list = hubOpen(); id = (list.find((h) => h.id === last) || list[0] || { id: "requests" }).id; }
   if (!$(`[data-tool-panel="${id}"]`)) id = "requests";
   if (id === "org" && !state.isAdmin) id = "requests";
-  if (id === "super" && !state.isSuper) id = "requests";
+  if (id === "super" && (!state.isSuper || sjHidden("superPage"))) id = "requests";
   if (id === "staffing" && !sdCanSee()) id = "requests";
   if (state.staffOnly) id = "staffing";
   if (id !== "super" && id !== "staffing" && toolAccess(id) === "hidden") id = firstOpenTool();
@@ -7774,7 +7839,7 @@ function naRanked(items = NA.items) {
 const NA_ICON = '<path d="M9 11l2 2 4-4"/><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 17h8"/>';
 
 async function naOpen() {
-  if (!state.isSuper) return;
+  if (!state.isSuper || sjHidden("needs")) return;
   NA.view = "list"; NA.edit = null;
   openOverlay($("#na"));
   if (!NA.loaded) {
@@ -8501,7 +8566,7 @@ const SD_PARTS = { RPO: "HRA · RPO", RS4TW: "RS4TW", JS4TW: "JS4TW" };
 const SD_STAGES = ["Target", "Engaged", "Qualified", "Proposal", "Approved"];
 const SD_SUBST = ["Submitted", "Interview", "Offer", "Placed"];
 const SD_PERIOD = { week: ["This week", 7], month: ["This month", 31], quarter: ["This quarter", 92], all: ["All time", 9999] };
-const sdCanSee = () => Boolean(state.user) && (state.isSuper || state.staffOnly);
+const sdCanSee = () => Boolean(state.user) && ((state.isSuper && !sjHidden("staffing")) || state.staffOnly);
 
 function sdSample() {
   const now = new Date(), D = 864e5;

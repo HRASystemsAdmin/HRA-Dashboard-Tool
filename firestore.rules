@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-08 (Aaron Wynn added as super admin; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
+// RULES VERSION: 2026-12-09 (Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -9,10 +9,18 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // Super admins (also listed in adminEmails): can change dashboard-wide settings.
+    // Super J admin (one level above super admin): sees everything, decides what other super admins see.
+    function superJEmails() {
+      return [
+        'jrochin@hunterrecruitment.net'
+      ];
+    }
+
     function superAdminEmails() {
       return [
         'jrochin@hunterrecruitment.net',
-        'aaronwynn@hunterrecruitment.net'
+        'aaronwynn@hunterrecruitment.net',
+        'kcooney@hunterrecruitment.net'
       ];
     }
 
@@ -47,6 +55,12 @@ service cloud.firestore {
     function isAdmin()  { return signedIn() && email() in adminEmails(); }
     function isMember() { return signedIn() && (isAdmin() || email() in memberEmails()); }
     function isSuperAdmin() { return isAdmin() && email() in superAdminEmails(); }
+    function isSuperJ()     { return isSuperAdmin() && email() in superJEmails(); }
+    // What the Super J admin hid from the other super admins (settings/superj → hide.<part>).
+    function sjHidden(part, dflt) {
+      let p = /databases/$(database)/documents/settings/superj;
+      return exists(p) ? get(p).data.get('hide', {}).get(part, dflt) == true : dflt;
+    }
     function isTrainer() { return isAdmin() || (isMember() && email() in trainerEmails()); }
 
     function ticket(ticketId) {
@@ -185,13 +199,14 @@ service cloud.firestore {
 
     // Needs assessment register: private to super admins.
     match /needs/{docId} {
-      allow read, write: if isSuperAdmin();
+      allow read, write: if isSuperJ() || (isSuperAdmin() && !sjHidden('needs', true));
     }
 
     // Dashboard settings (which tools are on). Everyone reads them; only super admins change them.
+    // settings/superj (what's hidden from other super admins) can only be changed by the Super J admin.
     match /settings/{docId} {
       allow read: if isMember();
-      allow write: if isSuperAdmin();
+      allow write: if isSuperJ() || (isSuperAdmin() && docId != 'superj' && !(docId == 'tools' && sjHidden('tools', false)));
     }
 
     // Profiles: name and a small photo. Everyone on the team can see them; people edit only their own.

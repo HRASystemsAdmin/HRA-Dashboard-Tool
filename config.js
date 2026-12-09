@@ -48,7 +48,14 @@ window.HRA_CONFIG = {
   // see everyone's access and erase archived requests. Keep in sync with firestore.rules → superAdminEmails().
   superAdmins: [
     "jrochin@hunterrecruitment.net",
-    "aaronwynn@hunterrecruitment.net"
+    "aaronwynn@hunterrecruitment.net",
+    "kcooney@hunterrecruitment.net"
+  ],
+  // Super J admin: one level above super admin. Sees everything and can hide parts of the
+  // dashboard from the other super admins (Super admin page → Super J admin). Must also be in superAdmins.
+  // Keep in sync with firestore.rules → superJEmails().
+  superJAdmins: [
+    "jrochin@hunterrecruitment.net"
   ],
   members: [
     "jomohundro@hunterrecruitment.net",

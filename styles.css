@@ -5075,3 +5075,10 @@ html.staff-only .user-profile { pointer-events: none; }
 .sd-att .tone-blue, .sd-attlist .tone-blue { border-left-color: #2D6BFF !important; }
 .sd-cal > .sd-cd:nth-child(7n+1):not(.is-out) { border-left: 1px solid var(--sd-line); }
 .sd-cal > .sd-cd.is-out + .sd-cd:not(.is-out) { border-left: 1px solid var(--sd-line); }
+
+/* Super J admin card */
+.su-sj { border-color: rgba(10,30,63,.18); background: linear-gradient(180deg, #FBFCFE, #fff); }
+.su-sj h2 { display: flex; align-items: center; gap: 10px; }
+.su-sj-badge { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; background: var(--ink); color: #fff; font: 700 13px var(--display); }
+.su-seg button.is-on.m-off { color: #8A3B12; }
+.su-role.is-owner { background: linear-gradient(135deg, #0A1E3F, #24406E); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
