@@ -8148,7 +8148,7 @@ const NA_RATE_DEFAULT = 50;
 const NA_SIZES = { S: ["Small", 0, 1000], M: ["Medium", 1000, 5000], L: ["Large", 5000, 15000], XL: ["Extra large", 15000, 50000] };
 const NA_CB_LINES = [
   ["build", "Cost to build", "One-time: labor plus any software, setup or training", "once"],
-  ["ongoing", "Ongoing cost", "Per year: subscriptions or upkeep. Leave empty if none", "year"],
+  ["ongoing", "Ongoing cost", "", "year"],
   ["benefit", "Benefit", "Per year: time saved, money saved or recovered", "benefit"]
 ];
 const naRate = (n) => Number(n?.cb?.rate) > 0 ? Number(n.cb.rate) : NA_RATE_DEFAULT;
@@ -8206,11 +8206,11 @@ function naCbHtml() {
       : `<div class="na-cb-in"><label class="na-money"><span>$</span><input inputmode="decimal" data-cb="${key}.amt" value="${esc(l.amt || "")}" placeholder="0" aria-label="${label} in dollars" /><em>${kind === "year" ? "per year" : "total"}</em></label><span class="na-or">or</span><label class="na-unit"><input inputmode="decimal" data-cb="${key}.hrs" value="${esc(l.hrs || "")}" placeholder="0" aria-label="Hours" /><em>${kind === "year" ? "hrs / year" : "hours"}</em></label>${kind === "once" ? `<span class="na-cb-tip">Built in-house? Enter just your hours.</span>` : ""}</div>`;
     else if (st === "est") body = `<div class="na-sizes" role="radiogroup" aria-label="${label} size">${Object.entries(NA_SIZES).map(([k, [t, lo, hi]]) => `<button type="button" role="radio" aria-checked="${l.size === k}" class="${l.size === k ? "is-on" : ""}" data-cb-size="${key}:${k}"><b>${t}</b><small>${naUsd(lo)} – ${naUsd(hi)}${kind === "once" ? "" : " / yr"}</small></button>`).join("")}</div>`;
     else if (st === "unknown") body = `<div class="na-cb-in"><label class="na-unit na-who"><input data-cb="${key}.who" value="${esc(l.who || "")}" maxlength="60" placeholder="Who will find out" aria-label="Who will find out" /></label><label class="na-unit na-when"><em>by</em><input type="date" data-cb="${key}.when" value="${esc(l.when || "")}" aria-label="By when" /></label></div>`;
-    else body = `<p class="na-cb-empty">Choose Known, Estimate or Don't know yet.</p>`;
-    return `<div class="na-cb-line" data-cb-line="${key}"><div class="na-cb-head"><span><strong>${label}</strong><small>${sub}</small></span><div class="su-seg na-cb-seg" role="radiogroup" aria-label="${label}">${seg}</div></div>${body}<small class="na-cb-val" data-cb-val="${key}"></small></div>`;
+    else body = "";
+    return `<div class="na-cb-line" data-cb-line="${key}"><div class="na-cb-head"><span><strong>${label}</strong>${sub ? `<small>${sub}</small>` : ""}</span><div class="su-seg na-cb-seg" role="radiogroup" aria-label="${label}">${seg}</div></div>${body}<small class="na-cb-val" data-cb-val="${key}"></small></div>`;
   };
   return `<div class="na-cb" id="na-cb">
-    <div class="na-cb-top"><div><strong>Cost &amp; benefit</strong><small>Optional. Real numbers where you have them, a range when you don't. The result adjusts this need's score.</small></div>
+    <div class="na-cb-top"><div><strong>Cost &amp; benefit</strong></div>
       <label class="na-rate"><span>Hourly rate</span><b>$</b><input inputmode="decimal" data-cb="rate" value="${esc(n.cb.rate || NA_RATE_DEFAULT)}" placeholder="${NA_RATE_DEFAULT}" aria-label="Hourly rate for this need" /><em>/hr</em></label></div>
     ${NA_CB_LINES.map(line).join("")}
     <div class="na-cb-res" id="na-cb-res" aria-live="polite"></div>
@@ -8228,7 +8228,8 @@ function naCbLive() {
   naLive();
   const box = $("#na-cb-res"); if (!box) return;
   const c = naCb(n);
-  if (!c.ok) { box.className = "na-cb-res is-wait"; box.innerHTML = c.conf === "unknown" ? `<span>Savings can't be calculated yet: <b>${esc(c.missing.join(" and "))}</b> to confirm. Until then the score isn't adjusted (×1).</span>` : `<span>Add the cost and the benefit to see first-year savings, ROI and payback. Until then the score isn't adjusted (×1).</span>`; return; }
+  if (!c.ok) { box.className = "na-cb-res is-wait"; box.innerHTML = ""; box.hidden = true; return; }
+  box.hidden = false;
   const pos = c.mid >= 0;
   box.className = "na-cb-res " + (pos ? "is-pos" : "is-neg");
   const pay = c.pay === 0 ? "Right away" : c.pay == null ? "Doesn't pay back" : c.pay < 1 ? "Under a month" : `${Math.round(c.pay)} month${Math.round(c.pay) === 1 ? "" : "s"}`;

@@ -5160,3 +5160,5 @@ html.staff-only .user-profile { pointer-events: none; }
 .na-vf.is-up { background: #E5F6EF; color: #0B7A5E; } .na-vf.is-down { background: #FDECEC; color: #C0392B; }
 .na-res-val { font-weight: 700; }
 .na-cb-val-note { grid-column: 1 / -1; margin: 2px 0 0; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.2); font-size: 12.5px; font-weight: 600; }
+.na-cb-res.is-wait span { display: inline; font-size: 13.5px; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: 1; }
+.na-cb-res[hidden] { display: none; }
