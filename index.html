@@ -136,6 +136,10 @@
           <span class="rail-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l2 2 4-4"/><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 17h8"/></svg></span>
           <span class="rail-text"><span class="rail-label">Needs assessment</span><span class="rail-sub">Ranked needs · 2027</span></span>
         </button>
+        <button class="rail-item" data-tool="hours" aria-label="Hours bank" data-short="Hours" hidden>
+          <span class="rail-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9.5 2.5h5"/></svg></span>
+          <span class="rail-text"><span class="rail-label">Hours bank</span><span class="rail-sub">Sold · used · left</span></span>
+        </button>
         <span class="rail-spacer" aria-hidden="true"></span>
         <button type="button" class="rail-more-btn" data-rail-more aria-expanded="false" aria-controls="rail-more" aria-label="Show more tools" title="More tools">
           <span class="rmb-line" aria-hidden="true"></span>
@@ -301,6 +305,10 @@
 
     <main class="main tool-needs" data-tool-panel="needs" hidden>
       <div id="needs-root"></div>
+    </main>
+
+    <main class="main tool-hours" data-tool-panel="hours" hidden>
+      <div id="hb-root"></div>
     </main>
     </div>
   </section>

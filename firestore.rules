@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-09 (Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
+// RULES VERSION: 2026-12-09b (Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -198,6 +198,11 @@ service cloud.firestore {
     }
 
     // Needs assessment register: private to super admins.
+    // Hours bank: client hours sold/used/left (from the Schedule Maker). Super J admin only, unless shown to super admins.
+    match /hours_bank/{docId} {
+      allow read, write: if isSuperJ() || (isSuperAdmin() && !sjHidden('hoursbank', true));
+    }
+
     match /needs/{docId} {
       allow read, write: if isSuperJ() || (isSuperAdmin() && !sjHidden('needs', true));
     }

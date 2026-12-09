@@ -207,6 +207,9 @@ function createDemoStore() {
     // Needs assessment (demo)
     async getNeeds() { try { return JSON.parse(localStorage.getItem("hra_demo_needs")) || null; } catch { return null; } },
     async saveNeeds(data) { localStorage.setItem("hra_demo_needs", JSON.stringify(data)); },
+    // Hours bank (demo)
+    async getHoursBank() { try { return JSON.parse(localStorage.getItem("hra_demo_hours") || "null") || {}; } catch { return {}; } },
+    async saveHoursBank(part) { const cur = JSON.parse(localStorage.getItem("hra_demo_hours") || "{}"); localStorage.setItem("hra_demo_hours", JSON.stringify({ ...cur, ...part })); },
     // Super J settings (demo)
     watchSuperJ(cb) {
       const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_superj")) || {}; } catch { return {}; } };
@@ -472,6 +475,14 @@ async function createFirebaseStore() {
       return fsMod.onSnapshot(fsMod.doc(db, "settings", "tools"), (s) => cb(s.exists() ? s.data() : {}), (e) => console.warn("Settings unavailable", e));
     },
     saveSettings(data) { return fsMod.setDoc(fsMod.doc(db, "settings", "tools"), data, { merge: true }); },
+    async getHoursBank() {
+      const [a, b] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "hours_bank", "main")), fsMod.getDoc(fsMod.doc(db, "hours_bank", "manual"))]);
+      return { main: a.exists() ? a.data() : null, manual: b.exists() ? b.data() : null };
+    },
+    async saveHoursBank(part) {
+      if (part.main) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "main"), part.main);
+      if (part.manual) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "manual"), part.manual);
+    },
     watchSuperJ(cb) {
       return fsMod.onSnapshot(fsMod.doc(db, "settings", "superj"), (s) => cb(s.exists() ? s.data() : {}), (e) => { console.warn("Super J settings unavailable", e); cb({}); });
     },
@@ -2498,6 +2509,7 @@ function applyAccess() {
   const rp = $("#rail-present"); if (rp && state.isAdmin && !state.staffOnly) rp.hidden = sjHidden("present");
   const sdr = $('#rail [data-tool="staffing"]'); if (sdr) sdr.hidden = !sdCanSee() || SDC.enabled === false;
   const nar = $('#rail [data-tool="needs"]'); if (nar) nar.hidden = !state.isSuper || state.staffOnly || sjHidden("needs");
+  const hbr = $('#rail [data-tool="hours"]'); if (hbr) hbr.hidden = !hbCanSee();
   if (state.staffOnly) {   // staffing-only people: nothing else in the sidebar
     $$("#rail .rail-item").forEach((b) => { if (b.dataset.tool !== "staffing") b.hidden = true; });
     const more = $("[data-rail-more]"); if (more) more.hidden = true;
@@ -2519,12 +2531,13 @@ const SJ_ITEMS = [
   ["superPage", "Super admin page", "The whole Super admin tab. They'd see the dashboard like a regular admin."],
   ["staffing", "Staffing desk", "The Staffing desk in the menu."],
   ["present", "Presentation", "The presentation, in Super admin and in the menu. Also hides it from admins."],
+  ["hoursbank", "Hours bank", "Hours sold, used and left per client. Locked in the database too."],
   ["needs", "Needs assessment", "The Needs assessment page in the menu. Locked in the database too, not just hidden."],
   ["tools", "Tools", "The switches that choose who sees each tool. Locked in the database too."],
   ["people", "People", "The list of everyone with access."],
   ["archive", "Archived requests", "Erasing archived requests."]
 ];
-const SJ_DEFAULT = { superPage: false, staffing: true, present: true, needs: true, tools: false, people: false, archive: false };
+const SJ_DEFAULT = { superPage: false, staffing: true, hoursbank: true, present: true, needs: true, tools: false, people: false, archive: false };
 const SJ = { hide: { ...SJ_DEFAULT }, loaded: false, unsub: null };
 // True when this part should be hidden for the signed-in person. Until the setting loads, hide (safer).
 const sjHidden = (k) => !state.isOwner && (!SJ.loaded || Boolean(SJ.hide[k]));
@@ -2533,6 +2546,8 @@ function sjApply() {
   if (currentTool === "super" && (!state.isSuper || sjHidden("superPage"))) setTool("requests");
   else if (currentTool === "staffing" && !sdCanSee()) setTool("requests");
   else if (currentTool === "needs" && sjHidden("needs")) setTool("requests");
+  else if (currentTool === "hours" && !hbCanSee()) setTool("requests");
+  if (!hbCanSee()) hbClose();
   else if (currentTool === "super") renderSuper();
   if (sjHidden("needs") && !$("#na")?.hidden) closeOverlay($("#na"));
 }
@@ -2770,8 +2785,9 @@ function setTool(id, silent) {
   if (id === "super" && (!state.isSuper || sjHidden("superPage"))) id = "requests";
   if (id === "staffing" && !sdCanSee()) id = "requests";
   if (id === "needs" && (!state.isSuper || sjHidden("needs"))) id = "requests";
+  if (id === "hours" && !hbCanSee()) id = "requests";
   if (state.staffOnly) id = "staffing";
-  if (id !== "super" && id !== "staffing" && id !== "needs" && toolAccess(id) === "hidden") id = firstOpenTool();
+  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && toolAccess(id) === "hidden") id = firstOpenTool();
   const changed = id !== currentTool;
   currentTool = id;
   try { localStorage.setItem(TOOL_KEY, id); } catch {}
@@ -2796,6 +2812,7 @@ function setTool(id, silent) {
   if (id === "super") renderSuper();
   if (id === "staffing") { SD.animate = true; renderStaffing(); }
   if (id === "needs") naOpenPage();
+  if (id === "hours") hbOpenPage();
   if (id === "meetings") mtLoad();
   if (id === "org") startOrg();
   if (id === "contacts") { renderContacts(); if (!silent && matchMedia("(pointer: fine)").matches) setTimeout(() => $("#ct-q")?.focus({ preventScroll: true }), 350); }
@@ -9225,3 +9242,260 @@ document.addEventListener("input", (e) => {
   const pos = e.target.selectionStart; SD.q = e.target.value; renderStaffing();
   const i = $("#sd-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} }
 });
+
+/* ==========================================================================
+   Hours bank (Super J admin only unless shown): hours sold, used and left per client,
+   imported from the Schedule Maker (+ Operations Updates for start dates). Data lives in Firebase only.
+   ========================================================================== */
+const HB = { data: null, manual: {}, loaded: false, loading: false, f: "active", q: "", imp: null, sort: "status" };
+const HB_STOP = new Set(["and", "the", "llc", "inc", "co", "company", "service", "services", "plumbing", "heating", "air", "hvac", "electric", "home", "nexhire", "nexstar", "sons", "mgmnt", "formerly", "conditioning", "cooling", "logistics", "warehouse", "logistoics", "oh", "sewer", "drain", "defense"]);
+const hbTokens = (s) => String(s || "").toLowerCase().replace(/([a-z])\s*&\s*([a-z])\b/g, "$1$2").replace(/&/g, " ").replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean).map((w) => w.length > 3 ? w.replace(/s$/, "") : w).filter((w) => w.length > 1 && !HB_STOP.has(w) && !HB_STOP.has(w + "s"));   // "S&J" → "sj"
+const hbCanSee = () => Boolean(state.user) && state.isSuper && !state.staffOnly && !sjHidden("hoursbank");
+const hbHas = (n) => Number.isFinite(n);
+const hbH = (n) => (n < 0 ? "−" : "") + Math.abs(Math.round(n * 10) / 10).toLocaleString("en-US") + "";
+const hbDay = (iso, y) => { if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return ""; const d = new Date(iso.slice(0, 10) + "T12:00"); return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(y || d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) }); };
+// --- parsing (same logic as tested offline) ---
+const hbVal = (c) => { const v = c?.value; if (v == null) return null; if (typeof v === "object" && !(v instanceof Date)) { if ("result" in v) return v.result ?? null; if (v.richText) return v.richText.map((t) => t.text).join(""); if (v.text) return v.text; return null; } return v; };
+const hbNum = (v) => { const n = typeof v === "number" ? v : Number(String(v ?? "").replace(/[,\s]/g, "")); return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0; };
+const hbWeekDate = (s) => { const m = String(s || "").trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/); if (!m) return null; const y = +m[3] < 100 ? 2000 + +m[3] : +m[3]; return new Date(y, +m[1] - 1, +m[2]); };
+const hbIso = (d) => d instanceof Date && !isNaN(d) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "";
+const hbKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+const HB_ROLES = ["Director", "SRC / RC", "Recruiter 1", "Recruiter 2", "Recruiter 3 (Project Lead)", "US Contractors", "PHP Recruiter 1", "PHP Recruiter 2", "PHP Recruiter 3", "Coordinator"];
+function hbParseSchedule(wb, today = new Date()) {
+  const pf = wb.worksheets.find((w) => /^pro\s*forma\s*hours$/i.test(w.name.trim()));
+  if (!pf) return { error: "This file has no “Pro Forma Hours” tab. Is it the Schedule Maker?" };
+  const label = (r) => String(hbVal(pf.getRow(r).getCell(1)) ?? "").trim();
+  const clients = []; const head = pf.getRow(1);
+  for (let c = 2; c <= Math.min(pf.columnCount, 400); c++) { const n = String(hbVal(head.getCell(c)) ?? "").trim(); if (n) clients.push({ c, name: n }); }
+  const weeks = []; let remStart = 0; const rows = {};
+  for (let r = 1; r <= pf.rowCount; r++) {
+    const l = label(r);
+    if (hbWeekDate(l)) weeks.push({ r, label: l, d: hbWeekDate(l) });
+    else if (/^remaining hours$/i.test(l)) remStart = r;
+    else if (remStart && /^adjustment/i.test(l)) rows.adj = r;
+    else if (remStart && /^total hours/i.test(l)) rows.used = r;
+    else if (/^hours remaining$/i.test(l)) rows.left = r;
+    else if (/^date hours are recorded/i.test(l)) rows.recorded = r;
+    else if (/^date invoiced/i.test(l)) rows.invoiced = r;
+    else if (/^months used/i.test(l)) rows.months = r;
+    else if (/^paused/i.test(l)) rows.paused = r;
+    else if (/^total hours/i.test(l) && !weeks.length && !rows.sold) rows.sold = r;
+  }
+  if (!rows.left || !clients.length) return { error: "Couldn't find the hours totals in the Pro Forma Hours tab." };
+  const roleRows = (start) => { const out = {}; for (let r = start + 1; r < start + 12; r++) { const l = label(r); const role = HB_ROLES.find((x) => x.toLowerCase() === l.toLowerCase()); if (role) out[role] = r; } return out; };
+  const soldRoles = roleRows(1), usedRoles = remStart ? roleRows(remStart) : {};
+  const monday = new Date(today); monday.setHours(0, 0, 0, 0);
+  const cur = weeks.filter((w) => w.d <= monday).pop() || weeks[0];
+  const out = clients.map(({ c, name }) => {
+    const v = (r) => r ? hbVal(pf.getRow(r).getCell(c)) : null;
+    const dv = (r) => { const x = v(r); return x instanceof Date ? hbIso(x) : (x ? String(x) : ""); };
+    return { name, key: hbKey(name), sold: hbNum(v(rows.sold)), used: hbNum(v(rows.used)), left: hbNum(v(rows.left)), adj: hbNum(v(rows.adj)),
+      recorded: dv(rows.recorded), invoiced: dv(rows.invoiced), months: v(rows.months) != null ? String(v(rows.months)) : "",
+      paused: v(rows.paused) != null && String(v(rows.paused)).trim() !== "" ? String(v(rows.paused)).slice(0, 120) : "",
+      roles: HB_ROLES.map((role) => ({ role, sold: hbNum(v(soldRoles[role])), used: hbNum(v(usedRoles[role])) })).filter((x) => x.sold || x.used),
+      weeks: weeks.map((w) => ({ w: hbIso(w.d), h: hbNum(hbVal(pf.getRow(w.r + 11).getCell(c))) })) };
+  });
+  const tab = cur && wb.getWorksheet(cur.label);
+  if (tab) {
+    const hdr = tab.getRow(1); const col = {}; for (let c = 1; c <= 34; c++) { const h = String(hbVal(hdr.getCell(c)) ?? "").trim(); if (h && !col[h]) col[h] = c; }
+    for (let r = 2; r <= Math.min(tab.rowCount, 400); r++) {
+      const row = tab.getRow(r); const n = String(hbVal(row.getCell(1)) ?? "").trim(); if (!n) continue;
+      const cl = out.find((x) => x.name === n) || out.find((x) => x.key === hbKey(n)); if (!cl) continue;
+      cl.billing = String(hbVal(row.getCell(col["Billing Status Frequency"] || 2)) ?? "").trim();
+      cl.weeklyAvg = hbNum(hbVal(row.getCell(col["Weekly Average Hours"] || 4)));
+      cl.thisWeek = hbNum(hbVal(row.getCell(col["Client Hours Scheduled"] || 25)));
+      cl.active = String(hbVal(row.getCell(col["Active?"] || 27)) ?? "").trim().toUpperCase() === "Y";
+      const team = []; for (let c = 5; c <= 23; c += 2) { const who = String(hbVal(row.getCell(c)) ?? "").trim(); const h = hbNum(hbVal(row.getCell(c + 1))); const role = String(hbVal(hdr.getCell(c)) ?? "").trim(); if (who && who !== "0") team.push({ role, who, h }); }
+      cl.team = team;
+    }
+  }
+  return { clients: out, week: cur ? hbIso(cur.d) : "", weekLabel: cur?.label || "" };
+}
+function hbParseOps(wb) {
+  const dated = wb.worksheets.map((w) => ({ w, d: hbWeekDate(w.name) })).filter((x) => x.d).sort((a, b) => b.d - a.d);
+  const ws = dated[0]?.w; if (!ws) return { error: "No dated tabs (like 12.4.26) in this file. Is it the Operations Updates?" };
+  const hdr = ws.getRow(1); const col = {};
+  for (let c = 1; c <= Math.min(ws.columnCount, 80); c++) { const h = String(hbVal(hdr.getCell(c)) ?? "").trim().toLowerCase(); if (h && !(h in col)) col[h] = c; }
+  const find = (re) => { const k = Object.keys(col).find((h) => re.test(h)); return k ? col[k] : 0; };
+  const C = { start: find(/estimated start/), stop: find(/stop|pause/), billed: find(/how billed/), am: find(/account manager/), rec: find(/^recruiter/), notes: find(/notes|concern/), loc: find(/city|state/), roles: find(/names of roles/) };
+  const rows = [];
+  for (let r = 2; r <= Math.min(ws.rowCount, 600); r++) {
+    const row = ws.getRow(r); const n = String(hbVal(row.getCell(1)) ?? "").trim(); if (!n) continue;
+    const g = (c) => c ? hbVal(row.getCell(c)) : null;
+    const t = (c) => { const x = g(c); return x == null ? "" : x instanceof Date ? hbIso(x) : String(x).trim(); };
+    const stopRaw = g(C.stop);
+    rows.push({ name: n, start: g(C.start) instanceof Date ? hbIso(g(C.start)) : "", stopDate: stopRaw instanceof Date ? hbIso(stopRaw) : "", stop: stopRaw instanceof Date ? "" : t(C.stop).slice(0, 120), billed: t(C.billed), am: t(C.am), rec: t(C.rec), notes: t(C.notes).slice(0, 400), loc: t(C.loc), roles: t(C.roles).slice(0, 160) });
+  }
+  return { rows, tab: ws.name };
+}
+// Match each Schedule Maker client to its Operations row by name words (greedy, best match first).
+function hbMatch(clients, ops) {
+  const cand = [];
+  clients.forEach((cl, i) => { const a = hbTokens(cl.name); ops.forEach((o, j) => { const b = hbTokens(o.name); const ov = a.filter((w) => b.includes(w)).length; if (!ov) return; if (a[0] !== b[0] && ov < 2) return; cand.push({ i, j, s: ov * 2 + (a[0] === b[0] ? 1 : 0) - Math.abs(a.length - b.length) * 0.1 }); }); });
+  cand.sort((x, y) => y.s - x.s); const usedC = new Set(), usedO = new Set();
+  for (const c of cand) { if (usedC.has(c.i)) continue; const o = ops[c.j]; if (usedO.has(o.name) && ops.filter((x) => x.name === o.name).length < 2) continue; usedC.add(c.i); usedO.add(o.name); const cl = clients[c.i]; cl.ops = { name: o.name, start: o.start, stopDate: o.stopDate, stop: o.stop, billed: o.billed, am: o.am, rec: o.rec, notes: o.notes, loc: o.loc, roles: o.roles }; }
+  return clients;
+}
+
+/* --- derived numbers --- */
+function hbView(cl) {
+  const m = HB.manual[cl.key] || {};
+  const start = m.start || cl.ops?.start || "";
+  const pace = cl.thisWeek > 0 ? cl.thisWeek : cl.weeklyAvg || 0;
+  const weeksLeft = cl.left > 0 && pace > 0 ? cl.left / pace : null;
+  const pre = start ? Math.round(cl.weeks.filter((w) => w.w && w.w < start).reduce((a, w) => a + w.h, 0) * 10) / 10 : 0;
+  const minM = Number(m.minMonths) > 0 ? Number(m.minMonths) : 0;
+  let until = ""; if (start && minM) { const d = new Date(start + "T12:00"); d.setMonth(d.getMonth() + minM); until = hbIso(d); }
+  const daysToEnd = until ? Math.round((new Date(until + "T12:00") - new Date()) / 864e5) : null;
+  const status = cl.paused ? "paused" : !cl.active ? "inactive" : cl.left < 0 ? "over" : weeksLeft != null && weeksLeft < 2 ? "low" : "ok";
+  return { start, pace, weeksLeft, pre, minM, until, daysToEnd, status, notes: m.notes || "" };
+}
+const HB_ST = { over: ["Over hours", "red", 0], low: ["Running low", "amber", 1], ok: ["On track", "green", 2], paused: ["Paused", "gray", 3], inactive: ["Inactive", "gray", 4] };
+
+/* --- page --- */
+async function hbOpenPage() {
+  if (!hbCanSee()) return;
+  if (!HB.loaded && !HB.loading) {
+    HB.loading = true; renderHours();
+    try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.loaded = true; }
+    catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the hours bank.", "#E2632B"); }
+    HB.loading = false;
+  }
+  renderHours();
+}
+function renderHours() {
+  const root = $("#hb-root"); if (!root) return;
+  const D = HB.data;
+  const head = `<header class="sd-head"><div><h1 class="hero-title">Hours bank</h1><p class="hero-sub">Hours sold, used and left for every client, from the Schedule Maker.</p></div>
+    ${D && !HB.imp ? `<div class="hb-headr"><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}</span><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
+  if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
+  if (HB.imp || !D) { root.innerHTML = `<div class="sd hb">${head}${hbImportHtml()}</div>`; return; }
+  const rows = D.clients.map((cl) => ({ cl, v: hbView(cl) }));
+  const act = rows.filter((r) => r.cl.active);
+  const k = { active: act.length, week: act.reduce((a, r) => a + (r.cl.thisWeek || 0), 0), over: act.filter((r) => r.v.status === "over").length, low: act.filter((r) => r.v.status === "low").length, ending: rows.filter((r) => r.v.daysToEnd != null && r.v.daysToEnd >= 0 && r.v.daysToEnd <= 30).length };
+  const F = { active: ["Active", (r) => r.cl.active], over: ["Over hours", (r) => r.v.status === "over"], low: ["Running low", (r) => r.v.status === "low"], all: ["All clients", () => true] };
+  const q = HB.q.trim().toLowerCase();
+  const list = rows.filter(F[HB.f][1]).filter((r) => !q || `${r.cl.name} ${(r.cl.team || []).map((t) => t.who).join(" ")} ${r.cl.ops?.am || ""}`.toLowerCase().includes(q))
+    .sort((a, b) => (HB_ST[a.v.status][2] - HB_ST[b.v.status][2]) || (a.cl.left - b.cl.left));
+  const kpi = (n, l, f) => `<button type="button" class="sd-kpi" data-hb-f="${f}"><b>${n}</b><span>${l}</span></button>`;
+  root.innerHTML = `<div class="sd hb">${head}
+    <section class="sd-kpis">${kpi(k.active, "Active clients", "active")}${kpi(hbH(k.week), "Hours scheduled this week", "active")}${kpi(k.over, "Over their hours", "over")}${kpi(k.low, "Under 2 weeks left", "low")}${kpi(k.ending, "Minimum term ends ≤ 30 days", "all")}</section>
+    <div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([key, [l, fn]]) => `<button type="button" class="sd-pbtn${HB.f === key ? " is-on" : ""}" data-hb-f="${key}">${l}<span>${rows.filter(fn).length}</span></button>`).join("")}</div>
+      <label class="sd-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}<input id="hb-q" type="search" placeholder="Search clients or people…" value="${esc(HB.q)}" autocomplete="off" /></label></div>
+    <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table hb-table">
+      <thead><tr><th>Client</th><th>Director · AM</th><th class="hb-r">Sold</th><th class="hb-r">Used</th><th>Left</th><th class="hb-r">This week</th><th class="hb-r">Weeks left</th><th>Start</th><th>Status</th></tr></thead>
+      <tbody>${list.map(({ cl, v }) => { const pct = cl.sold > 0 ? Math.max(0, Math.min(100, (cl.used / cl.sold) * 100)) : 0; const dir = (cl.team || []).find((t) => /director/i.test(t.role))?.who, am = (cl.team || []).find((t) => /src/i.test(t.role))?.who; return `<tr data-hb-open="${esc(cl.key)}" tabindex="0">
+        <td><b>${esc(cl.name)}</b>${cl.billing ? `<small class="hb-sub">${esc(cl.billing)}</small>` : ""}</td>
+        <td><span class="sd-muted">${esc([dir, am].filter(Boolean).map((x) => x.split(" ")[0]).join(" · ") || "—")}</span></td>
+        <td class="hb-r">${hbH(cl.sold)}</td><td class="hb-r">${hbH(cl.used)}</td>
+        <td><span class="hb-left"><b class="${cl.left < 0 ? "is-neg" : ""}">${hbH(cl.left)}</b><span class="hb-bar"><i style="width:${pct}%" class="${cl.left < 0 ? "is-over" : v.status === "low" ? "is-low" : ""}"></i></span></span></td>
+        <td class="hb-r">${cl.thisWeek ? hbH(cl.thisWeek) : "—"}</td>
+        <td class="hb-r">${v.weeksLeft != null ? (v.weeksLeft >= 10 ? Math.round(v.weeksLeft) : v.weeksLeft.toFixed(1)) : cl.left < 0 ? "0" : "—"}</td>
+        <td class="sd-nowrap">${esc(hbDay(v.start)) || "—"}</td>
+        <td>${sdChip(HB_ST[v.status][0], HB_ST[v.status][1])}</td></tr>`; }).join("")}</tbody></table></div>` : `<p class="sd-empty">No clients match.</p>`}</section>
+    <p class="hb-foot">“Used” counts hours on the weekly schedule through each client's “hours recorded until” date in the Schedule Maker. Weeks left = hours left ÷ this week's scheduled hours.</p>
+  </div>`;
+}
+function hbImportHtml() {
+  const im = HB.imp || {};
+  const slot = (kind, title, sub, req) => { const s = im[kind] || {}; return `<label class="hb-drop${s.ok ? " is-ok" : ""}${s.error ? " is-err" : ""}">
+      <input type="file" accept=".xlsx,.xlsm" data-hb-file="${kind}" hidden />
+      <span class="hb-drop-ico">${s.reading ? `<span class="spinner" style="display:inline-block"></span>` : svgI(s.ok ? '<path d="M5 12.5l4.5 4.5L19 7.5"/>' : '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>', 20)}</span>
+      <span class="hb-drop-t"><b>${title}${req ? "" : ` <em>optional</em>`}</b><small>${esc(s.reading ? "Reading…" : s.error || s.name || sub)}</small></span>
+      <span class="hb-drop-btn">${s.ok ? "Change" : "Choose file"}</span></label>`; };
+  const s = im.sched?.ok ? im.sched.parsed : null;
+  const matched = s ? s.clients.filter((c) => c.ops).length : 0;
+  return `<section class="sd-card hb-import">
+    <h3>${HB.data ? "Update from spreadsheets" : "Bring in the Schedule Maker"}</h3>
+    <p class="sd-cap">Pick the files from your computer. Only the numbers are saved, privately in the dashboard's database (never on GitHub).</p>
+    <div class="hb-drops">${slot("sched", "Schedule Maker", "The .xlsm with the “Pro Forma Hours” tab", true)}${slot("ops", "Operations Updates", "Adds start dates, how each client is billed and notes", false)}</div>
+    ${s ? `<div class="hb-prev"><div><b>${s.clients.length}</b><span>clients</span></div><div><b>${s.clients.filter((c) => c.active).length}</b><span>active</span></div><div><b>${esc(s.weekLabel)}</b><span>current week</span></div><div><b>${im.ops?.ok ? matched : "—"}</b><span>matched with Operations</span></div></div>` : ""}
+    <div class="hb-imp-act">${HB.data ? `<button type="button" class="btn btn-ghost" data-hb-cancel>Cancel</button>` : ""}<button type="button" class="btn btn-primary" data-hb-save${s ? "" : " disabled"}><span class="btn-text">Save to the hours bank</span><span class="spinner" aria-hidden="true"></span></button></div>
+  </section>`;
+}
+async function hbPick(kind, file) {
+  HB.imp = HB.imp || {}; HB.imp[kind] = { name: file.name, reading: true }; renderHours();
+  try {
+    const ExcelJS = await loadExcel(); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+    const parsed = kind === "sched" ? hbParseSchedule(wb) : hbParseOps(wb);
+    HB.imp[kind] = parsed.error ? { name: file.name, error: parsed.error } : { name: file.name, ok: true, parsed };
+  } catch (e) { console.error(e); HB.imp[kind] = { name: file.name, error: "Couldn't read that file. Is it the right spreadsheet?" }; }
+  if (HB.imp.sched?.ok && HB.imp.ops?.ok) { HB.imp.sched.parsed.clients.forEach((c) => delete c.ops); hbMatch(HB.imp.sched.parsed.clients, HB.imp.ops.parsed.rows); }
+  renderHours();
+}
+async function hbSave(btn) {
+  const s = HB.imp?.sched?.parsed; if (!s) return;
+  btn.classList.add("is-loading"); btn.disabled = true;
+  if (!HB.imp.ops?.ok && HB.data) { for (const c of s.clients) { const old = HB.data.clients.find((x) => x.key === c.key); if (old?.ops) c.ops = old.ops; } }   // keep earlier Operations dates if only the Schedule Maker was updated
+  const main = { clients: s.clients, week: s.week, weekLabel: s.weekLabel, schedFile: HB.imp.sched.name, opsFile: HB.imp.ops?.name || HB.data?.opsFile || "", opsTab: HB.imp.ops?.parsed?.tab || HB.data?.opsTab || "", importedAt: new Date().toISOString(), importedBy: state.user?.email || "" };
+  try { await state.store.saveHoursBank({ main }); HB.data = main; HB.imp = null; renderHours(); toast(`Hours bank updated: ${s.clients.filter((c) => c.active).length} active clients`, "var(--s-done)"); }
+  catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
+}
+
+/* --- client card --- */
+function hbCard(key) {
+  const cl = HB.data?.clients.find((c) => c.key === key); if (!cl) return;
+  const v = hbView(cl); const st = HB_ST[v.status];
+  const pct = cl.sold > 0 ? Math.max(0, Math.min(100, (cl.used / cl.sold) * 100)) : 0;
+  const wk = cl.weeks.filter((w) => w.w); const curI = Math.max(0, wk.findIndex((w) => w.w === HB.data.week));
+  const span = wk.slice(Math.max(0, curI - 11), curI + 5); const mx = Math.max(1, ...span.map((w) => w.h));
+  const m = HB.manual[key] || {};
+  let layer = $(".hb-layer"); const fresh = !layer;
+  if (fresh) { layer = document.createElement("div"); layer.className = "sd-layer hb-layer"; document.body.appendChild(layer); document.addEventListener("keydown", hbKeyEsc, true); }
+  layer.innerHTML = `<div class="hist-card sd-cardpop hb-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="hb-title" data-hb-card="${esc(key)}">
+    <div class="hcard-top"><div class="hcard-id"><span class="hcard-av">${esc(initials(cl.name))}</span><div><h3 id="hb-title">${esc(cl.name)}</h3><p>${esc([cl.billing, cl.ops?.loc].filter(Boolean).join(" · ") || "Client")}</p></div></div>
+      <div class="hcard-nav"><button type="button" class="hcard-btn" data-hb-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div></div>
+    <div class="hcard-tags">${sdChip(st[0], st[1])}${cl.paused ? sdChip("Paused: hours banked", "gray") : ""}</div>
+    <div class="hb-big"><div><span>Sold</span><b>${hbH(cl.sold)}</b></div><div><span>Used</span><b>${hbH(cl.used)}</b></div><div class="${cl.left < 0 ? "is-neg" : ""}"><span>Left</span><b>${hbH(cl.left)}</b></div><div><span>Weeks left</span><b>${v.weeksLeft != null ? v.weeksLeft.toFixed(1) : cl.left < 0 ? "0" : "—"}</b></div></div>
+    <div class="hb-bar hb-bar-lg"><i style="width:${pct}%" class="${cl.left < 0 ? "is-over" : v.status === "low" ? "is-low" : ""}"></i></div>
+    <p class="hb-note">Used = hours scheduled through ${esc(hbDay(cl.recorded, true) || "—")}${cl.invoiced ? ` · invoiced through ${esc(hbDay(cl.invoiced, true))}` : ""}${cl.adj ? ` · includes a ${hbH(cl.adj)} h adjustment` : ""}.</p>
+    ${v.pre > 0 ? `<p class="sd-warn hb-pre">${svgI('<path d="M12 3l9.5 16.5h-19z"/><path d="M12 10v4M12 17.5v.01"/>', 16)}${hbH(v.pre)} hours were scheduled before the start date (${esc(hbDay(v.start, true))}). They count against the hours sold.</p>` : ""}
+    ${span.length ? `<div class="hb-chart"><h4>Hours per week</h4><div class="hb-bars">${span.map((w) => `<div class="hb-wk${w.w === HB.data.week ? " is-cur" : w.w > HB.data.week ? " is-next" : ""}" title="${esc(hbDay(w.w, true))}: ${hbH(w.h)} h"><span style="height:${w.h ? Math.max(4, (w.h / mx) * 100) : 0}%"></span><small>${esc(hbDay(w.w).replace(/ \d{4}$/, ""))}</small></div>`).join("")}</div></div>` : ""}
+    ${cl.roles.length ? `<div class="sd-mini"><h4>By role</h4><table class="hb-roles"><thead><tr><th>Role</th><th>Sold</th><th>Used</th><th>Left</th></tr></thead><tbody>${cl.roles.map((r) => `<tr><td>${esc(r.role)}</td><td>${hbH(r.sold)}</td><td>${hbH(r.used)}</td><td class="${r.sold - r.used < 0 ? "is-neg" : ""}">${hbH(r.sold - r.used)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    ${(cl.team || []).length ? `<div class="sd-mini"><h4>Team this week</h4><div class="hb-team">${cl.team.map((t) => `<span><b>${esc(t.who)}</b><small>${esc(t.role)} · ${hbH(t.h)} h</small></span>`).join("")}</div></div>` : ""}
+    <div class="sd-mini"><h4>Contract</h4>
+      <dl class="hcard-grid">
+        <div><dt>Start</dt><dd>${esc(hbDay(v.start, true)) || "—"}${m.start ? ` <small class="sd-muted">(set here)</small>` : cl.ops?.start ? ` <small class="sd-muted">(Operations)</small>` : ""}</dd></div>
+        <div><dt>How billed</dt><dd>${esc(cl.ops?.billed || cl.billing || "—")}</dd></div>
+        <div><dt>Minimum term ends</dt><dd>${v.until ? `${esc(hbDay(v.until, true))}${v.daysToEnd != null ? ` <small class="sd-muted">(${v.daysToEnd < 0 ? "passed, month to month" : `in ${v.daysToEnd} days`})</small>` : ""}` : "Add the minimum months below"}</dd></div>
+        <div><dt>Estimated stop / pause</dt><dd>${esc(hbDay(cl.ops?.stopDate, true) || cl.ops?.stop || "—")}</dd></div>
+      </dl>
+      ${cl.ops?.notes ? `<p class="hb-opsnote"><b>Operations notes:</b> ${esc(cl.ops.notes)}</p>` : ""}
+    </div>
+    <div class="hb-man">
+      <label><span>Start date</span><input type="date" id="hb-m-start" value="${esc(m.start || cl.ops?.start || "")}" /></label>
+      <label><span>Minimum months</span><input type="number" min="0" max="60" id="hb-m-min" value="${esc(m.minMonths || "")}" placeholder="e.g. 3" /></label>
+      <label class="hb-man-notes"><span>My notes</span><textarea id="hb-m-notes" rows="2" maxlength="600" placeholder="Anything to remember about this client's hours">${esc(m.notes || "")}</textarea></label>
+      <div class="hb-man-act"><button type="button" class="btn btn-primary" data-hb-mansave><span class="btn-text">Save</span><span class="spinner" aria-hidden="true"></span></button></div>
+    </div>
+  </div>`;
+  if (fresh) requestAnimationFrame(() => layer.classList.add("is-open"));
+  layer.firstElementChild.focus({ preventScroll: true });
+}
+function hbClose() { const l = $(".hb-layer"); if (!l) return; document.removeEventListener("keydown", hbKeyEsc, true); l.classList.remove("is-open"); setTimeout(() => l.remove(), reduceMotion ? 0 : 220); }
+function hbKeyEsc(e) { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); hbClose(); } }
+async function hbManSave(btn) {
+  const key = btn.closest("[data-hb-card]")?.dataset.hbCard; if (!key) return;
+  const cl = HB.data.clients.find((c) => c.key === key);
+  const start = $("#hb-m-start").value, minMonths = $("#hb-m-min").value, notes = $("#hb-m-notes").value.trim();
+  const entry = { start: start && start !== cl?.ops?.start ? start : "", minMonths: minMonths ? String(Math.max(0, Math.min(60, Math.round(Number(minMonths))))) : "", notes };
+  btn.classList.add("is-loading"); btn.disabled = true;
+  const map = { ...HB.manual, [key]: entry };
+  try { await state.store.saveHoursBank({ manual: { map, updatedAt: new Date().toISOString() } }); HB.manual = map; renderHours(); hbCard(key); toast("Saved", "var(--s-done)"); }
+  catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element)) return;
+  if (t.classList.contains("hb-layer")) { hbClose(); return; }
+  if (!t.closest("#hb-root, .hb-layer")) return;
+  if (t.closest("[data-hb-close]")) { hbClose(); return; }
+  if (t.closest("[data-hb-mansave]")) { hbManSave(t.closest("[data-hb-mansave]")); return; }
+  const op = t.closest("[data-hb-open]"); if (op) { hbCard(op.dataset.hbOpen); return; }
+  const f = t.closest("[data-hb-f]"); if (f) { HB.f = f.dataset.hbF; renderHours(); return; }
+  if (t.closest("[data-hb-import]")) { HB.imp = {}; renderHours(); return; }
+  if (t.closest("[data-hb-cancel]")) { HB.imp = null; renderHours(); return; }
+  if (t.closest("[data-hb-save]")) { hbSave(t.closest("[data-hb-save]")); return; }
+});
+document.addEventListener("change", (e) => { const el = e.target; if (el instanceof Element && el.matches("#hb-root [data-hb-file]") && el.files?.[0]) hbPick(el.dataset.hbFile, el.files[0]); });
+document.addEventListener("input", (e) => { if (e.target.id !== "hb-q") return; const pos = e.target.selectionStart; HB.q = e.target.value; renderHours(); const i = $("#hb-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} } });
+document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("#hb-root tr[data-hb-open]")) { e.preventDefault(); hbCard(e.target.dataset.hbOpen); } });
