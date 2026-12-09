@@ -9503,147 +9503,164 @@ document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key ==
 
 /* ---------- Scheduler (demo) + PTO checker (demo) ----------
    Plans a week per client from the real team and hours left. Saved only in this browser (never written to the
-   Schedule Maker). PTO entries are samples for now; later they come from approved PTO in QuickBooks / the PEO. */
-const HBS = { week: "", plan: null, pto: null, open: {}, addFor: "" };
-const HBS_KEY = "hra_hb_sched_v1";
+   Schedule Maker). PTO is read-only: example PTO for now; later approved PTO from QuickBooks / the PEO.
+   As hours are typed, each person's PTO and remaining capacity show right on their box. */
+const HBS = { week: "", plan: null, pto: null, addFor: "", focus: "" };
+const HBS_KEY = "hra_hb_sched_v2";
+const HBS_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const hbsAdd = (iso, days) => { const d = new Date(iso + "T12:00"); d.setDate(d.getDate() + days); return hbIso(d); };
 function hbsLoad() {
   if (!HBS.week) HBS.week = hbsAdd(HB.data.week, 7);
-  if (HBS.plan) return;
-  let s = {}; try { s = JSON.parse(localStorage.getItem(HBS_KEY) || "{}"); } catch {}
-  HBS.plan = s.plan || {}; HBS.pto = Array.isArray(s.pto) ? s.pto : null;
-  HBS.week = HBS.week || hbsAdd(HB.data.week, 7);
+  if (!HBS.plan) { let s = {}; try { s = JSON.parse(localStorage.getItem(HBS_KEY) || "{}"); } catch {} HBS.plan = s.plan || {}; }
   if (!HBS.pto) HBS.pto = hbsSamplePto();
 }
-function hbsSave() { try { localStorage.setItem(HBS_KEY, JSON.stringify({ plan: HBS.plan, pto: HBS.pto })); } catch {} }
+function hbsSave() { try { localStorage.setItem(HBS_KEY, JSON.stringify({ plan: HBS.plan })); } catch {} }
 const hbsActive = () => HB.data.clients.filter((c) => c.active && !c.paused);
 function hbsPeople() {
   const m = new Map();
-  for (const c of HB.data.clients.filter((x) => x.active)) for (const t of c.team || []) { if (/director/i.test(t.role) && !t.h) continue; if (!m.has(t.who)) m.set(t.who, t.role); }
-  return [...m.entries()].map(([who, role]) => ({ who, role })).sort((a, b) => a.who.localeCompare(b.who));
+  for (const c of HB.data.clients.filter((x) => x.active)) for (const t of c.team || []) { if (/director/i.test(t.role) && !t.h) continue; m.set(t.who, (m.get(t.who) || 0) + (t.h || 0)); }
+  return [...m.entries()].map(([who, h]) => ({ who, h })).sort((a, b) => a.who.localeCompare(b.who));
 }
-// Sample PTO built from real people so the demo feels real. Clearly marked "Sample" everywhere.
+// Example PTO (clearly labeled) chosen so next week shows one conflict and one PTO that still fits.
 function hbsSamplePto() {
-  const ppl = hbsPeople().map((p) => p.who); if (!ppl.length) return [];
-  const w0 = hbsAdd(HB.data.week, 7), pick = (i) => ppl[(i * 5 + 2) % ppl.length];
-  const xmas = "2026-12-21", ny = "2026-12-28";
-  return [
-    { id: "s1", who: pick(0), from: hbsAdd(w0, 2), to: hbsAdd(w0, 3), hpd: 8, sample: true },
-    { id: "s2", who: pick(1), from: xmas, to: hbsAdd(xmas, 4), hpd: 8, sample: true },
-    { id: "s3", who: pick(2), from: hbsAdd(xmas, 2), to: hbsAdd(xmas, 4), hpd: 8, sample: true },
-    { id: "s4", who: pick(3), from: hbsAdd(ny, 3), to: hbsAdd(ny, 4), hpd: 8, sample: true },
-    { id: "s5", who: pick(4), from: hbsAdd(w0, 14), to: hbsAdd(w0, 18), hpd: 8, sample: true }
-  ].filter((x, i, a) => a.findIndex((y) => y.who === x.who && y.from === x.from) === i);
+  const ppl = hbsPeople(); if (!ppl.length) return [];
+  const busy = ppl.slice().sort((a, b) => b.h - a.h), light = ppl.filter((p) => p.h > 0 && p.h <= 25).sort((a, b) => b.h - a.h);
+  const w1 = hbsAdd(HB.data.week, 7), xmas = "2026-12-21", ny = "2026-12-28";
+  const pick = (arr, i) => arr[i % Math.max(1, arr.length)]?.who;
+  const list = [
+    { who: pick(busy, 0), from: hbsAdd(w1, 0), to: hbsAdd(w1, 1), type: "Vacation" },             // busy person, 2 days → conflict
+    { who: pick(light, 0) || pick(busy, 3), from: hbsAdd(w1, 4), to: hbsAdd(w1, 4), type: "Sick day" },   // light person, 1 day → still fits
+    { who: pick(busy, 1), from: xmas, to: hbsAdd(xmas, 4), type: "Vacation" },
+    { who: pick(busy, 2), from: hbsAdd(xmas, 3), to: hbsAdd(xmas, 4), type: "Holiday PTO" },
+    { who: pick(light, 1) || pick(busy, 4), from: hbsAdd(ny, 0), to: hbsAdd(ny, 1), type: "Vacation" },
+    { who: pick(busy, 4), from: hbsAdd(w1, 21), to: hbsAdd(w1, 23), type: "Vacation" }
+  ];
+  return list.filter((p, i, a) => p.who && a.findIndex((q) => q.who === p.who && q.from === p.from) === i).map((p, i) => ({ id: "s" + i, hpd: 8, ...p }));
 }
-// PTO hours a person has in the work week starting Monday `wk` (weekdays only).
-function hbsPtoHours(who, wk) {
-  let h = 0; const days = [];
-  for (const p of HBS.pto) { if (p.who !== who) continue;
-    for (let i = 0; i < 5; i++) { const d = hbsAdd(wk, i); if (d >= p.from && d <= p.to) { h += Number(p.hpd) || 8; days.push(d); } } }
-  return { h: Math.min(40, h), days };
+function hbsPtoFor(who, wk) {
+  const days = [];
+  for (const p of HBS.pto) { if (p.who !== who) continue; for (let i = 0; i < 5; i++) { const d = hbsAdd(wk, i); if (d >= p.from && d <= p.to && !days.some((x) => x.i === i)) days.push({ i, d, h: Number(p.hpd) || 8, type: p.type }); } }
+  days.sort((a, b) => a.i - b.i);
+  return { h: Math.min(40, days.reduce((a, x) => a + x.h, 0)), days };
 }
-// The plan for a week: copied from the current week's team until changed.
+const hbsDaysTxt = (days) => { if (!days.length) return ""; const idx = days.map((x) => x.i); const run = idx.every((v, k) => k === 0 || v === idx[k - 1] + 1); return run && idx.length > 1 ? `${HBS_DAYS[idx[0]]}–${HBS_DAYS[idx[idx.length - 1]]}` : idx.map((i) => HBS_DAYS[i]).join(", "); };
 function hbsWeekPlan(wk) {
   if (!HBS.plan[wk]) { const p = {}; for (const c of hbsActive()) { p[c.key] = {}; for (const t of c.team || []) if (t.h) p[c.key][t.who] = t.h; } HBS.plan[wk] = p; }
   return HBS.plan[wk];
 }
 const hbsSum = (o) => Object.values(o || {}).reduce((a, h) => a + (Number(h) || 0), 0);
 function hbsClientAfter(cl, wk, planned) {
-  // The Schedule Maker's "used" already includes weeks through "hours recorded until"; if this week is inside that, swap its hours for the plan.
   const sheetWeek = cl.weeks.find((w) => w.w === wk)?.h || 0;
   const counted = cl.recorded && wk <= cl.recorded;
   return Math.round((cl.left + (counted ? sheetWeek : 0) - planned) * 10) / 10;
 }
+// Everyone's week: planned hours (all clients), PTO, what they can work, and what's left.
 function hbsCapacity(wk) {
   const plan = hbsWeekPlan(wk); const out = new Map();
-  for (const p of hbsPeople()) out.set(p.who, { who: p.who, role: p.role, sched: 0, clients: [] });
-  for (const [ck, ppl] of Object.entries(plan)) for (const [who, h] of Object.entries(ppl)) { if (!(Number(h) > 0)) continue; if (!out.has(who)) out.set(who, { who, role: "", sched: 0, clients: [] }); const r = out.get(who); r.sched += Number(h); r.clients.push({ ck, h: Number(h) }); }
-  return [...out.values()].map((r) => { const pto = hbsPtoHours(r.who, wk); const can = Math.max(0, 40 - pto.h); return { ...r, pto: pto.h, ptoDays: pto.days, can, free: Math.round((can - r.sched) * 10) / 10 }; });
+  for (const p of hbsPeople()) out.set(p.who, { who: p.who, sched: 0, by: [] });
+  for (const [ck, ppl] of Object.entries(plan)) for (const [who, h] of Object.entries(ppl)) { if (!(Number(h) > 0)) continue; if (!out.has(who)) out.set(who, { who, sched: 0, by: [] }); const r = out.get(who); r.sched += Number(h); r.by.push({ ck, h: Number(h) }); }
+  const m = new Map();
+  for (const r of out.values()) { const pto = hbsPtoFor(r.who, wk); const can = Math.max(0, 40 - pto.h); m.set(r.who, { ...r, pto: pto.h, days: pto.days, can, free: Math.round((can - r.sched) * 10) / 10 }); }
+  return m;
+}
+const hbsState = (c) => !c ? "" : c.sched > c.can ? (c.pto ? "conflict" : "over") : c.pto ? "pto" : "";
+const hbsClientName = (ck) => HB.data.clients.find((c) => c.key === ck)?.name || ck;
+function hbsChip(ck, who, h, c) {
+  const st = hbsState(c);
+  const badge = c?.pto ? `<em class="hbs-off">${esc(hbsDaysTxt(c.days))} off</em>` : "";
+  return `<label class="hbs-p${st ? " is-" + st : ""}" data-hbs-who="${esc(who)}" title="${esc(who)}"><span>${esc(who.split(" ")[0])}${badge}</span><input type="number" min="0" max="60" step="0.5" value="${esc(String(h))}" data-hbs-h="${esc(ck)}|${esc(who)}" aria-label="${esc(who)} hours on ${esc(hbsClientName(ck))}" /></label>`;
+}
+function hbsHint(ck, who, cap) {
+  const c = cap.get(who); if (!c) return "";
+  const here = Number(hbsWeekPlan(HBS.week)[ck]?.[who]) || 0, elsewhere = Math.round((c.sched - here) * 10) / 10, max = Math.max(0, Math.round((c.can - elsewhere) * 10) / 10);
+  const st = hbsState(c);
+  const pto = c.pto ? `PTO ${hbsDaysTxt(c.days)} (${hbH(c.pto)} h)` : "No PTO this week";
+  return `<span class="hbs-hint-in is-${st || "ok"}"><b>${esc(who)}</b> · ${esc(pto)} · can work ${hbH(c.can)} h · ${hbH(elsewhere)} h on other clients → <b>up to ${hbH(max)} h here</b>${here > max ? ` <strong>· ${hbH(here - max)} h too many</strong>` : ""}</span>`;
+}
+function hbsConflictsHtml(cap) {
+  const bad = [...cap.values()].filter((c) => c.sched > c.can).sort((a, b) => (b.sched - b.can) - (a.sched - a.can));
+  if (!bad.length) return `<div class="hbs-ok">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 16)}No conflicts: everyone's hours fit around their PTO this week.</div>`;
+  return `<div class="hbs-conf">${bad.map((c) => `<button type="button" class="hbs-confi" data-hbs-jump="${esc(c.who)}">
+    <span class="hbs-dots">${HBS_DAYS.map((d, i) => `<i class="${c.days.some((x) => x.i === i) ? "is-off" : ""}" title="${d}"></i>`).join("")}</span>
+    <span><b>${esc(c.who)}</b> ${c.pto ? `is off ${esc(hbsDaysTxt(c.days))}` : "has no PTO"} · planned ${hbH(c.sched)} h, can work ${hbH(c.can)} h</span>
+    <strong>Move ${hbH(c.sched - c.can)} h</strong></button>`).join("")}</div>`;
 }
 function hbsHtml() {
   hbsLoad();
-  const wk = HBS.week, plan = hbsWeekPlan(wk), cap = hbsCapacity(wk);
-  const people = hbsPeople();
-  const clients = hbsActive().map((cl) => { const planned = hbsSum(plan[cl.key]); const after = hbsClientAfter(cl, wk, planned); const v = hbView(cl); const pastMin = v.until && wk > v.until; return { cl, planned, after, pastMin }; })
-    .sort((a, b) => (a.after < 0) - (b.after < 0) || a.cl.name.localeCompare(b.cl.name)).sort((a, b) => (b.after < 0) - (a.after < 0));
-  const conflicts = cap.filter((r) => r.pto > 0 && r.sched > r.can);
-  const over = cap.filter((r) => r.pto === 0 && r.sched > 40);
-  const free = cap.filter((r) => r.free >= 4).sort((a, b) => b.free - a.free);
+  const wk = HBS.week, plan = hbsWeekPlan(wk), cap = hbsCapacity(wk), people = hbsPeople();
+  const clients = hbsActive().map((cl) => { const planned = hbsSum(plan[cl.key]); return { cl, planned, after: hbsClientAfter(cl, wk, planned), pastMin: (() => { const v = hbView(cl); return v.until && wk > v.until; })() }; })
+    .sort((a, b) => a.cl.name.localeCompare(b.cl.name));
   const fmtWk = (w) => `${hbDay(w)} – ${hbDay(hbsAdd(w, 4))}`;
-  const totals = { need: clients.reduce((a, c) => a + c.planned, 0), can: cap.reduce((a, r) => a + r.can, 0), pto: cap.reduce((a, r) => a + r.pto, 0) };
-  // 8-week PTO forecast
-  const fc = Array.from({ length: 8 }, (_, i) => { const w = hbsAdd(hbsAdd(HB.data.week, 7), i * 7); return { w, h: people.reduce((a, p) => a + hbsPtoHours(p.who, w).h, 0) }; });
+  const all = [...cap.values()];
+  const nConf = all.filter((c) => c.sched > c.can).length;
+  const onPto = all.filter((c) => c.pto > 0).sort((a, b) => a.days[0].i - b.days[0].i);
+  const fc = Array.from({ length: 8 }, (_, i) => { const w = hbsAdd(hbsAdd(HB.data.week, 7), i * 7); return { w, h: people.reduce((a, p) => a + hbsPtoFor(p.who, w).h, 0) }; });
   const fmax = Math.max(8, ...fc.map((x) => x.h));
+  const shortDay = (w) => new Date(w + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
   return `<section class="hbs" id="hb-sched">
-    <div class="hbs-head"><div><h2>Scheduler <span class="hbs-demo">Demo</span></h2><p class="sd-cap">Plan a week with the real clients, teams and hours left. Saved only in this browser; nothing changes in the Schedule Maker.</p></div>
+    <div class="hbs-head"><div><h2>Scheduler <span class="hbs-demo">Demo</span></h2><p class="sd-cap">Type hours per person. PTO shows right on each person and turns red when hours don't fit. Saved only in this browser.</p></div>
       <div class="hbs-week"><button type="button" class="hcard-btn" data-hbs-wk="-7" aria-label="Previous week">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button><span><small>Week of</small><b>${esc(fmtWk(wk))}</b></span><button type="button" class="hcard-btn" data-hbs-wk="7" aria-label="Next week">${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</button><button type="button" class="btn btn-ghost hbs-reset" data-hbs-reset title="Copy the current week's team and hours again">Reset week</button></div></div>
+
+    <div class="sd-card hbs-pto">
+      <div class="hbs-pto-top">
+        <div class="hbs-pto-main"><h3>PTO check <span class="hbs-src">Example PTO · will come from QuickBooks</span></h3>
+          <div id="hbs-conf">${hbsConflictsHtml(cap)}</div>
+          ${onPto.length ? `<div class="hbs-off-list"><h4>Off this week</h4>${onPto.map((c) => `<span class="hbs-offp"><span class="hbs-dots">${HBS_DAYS.map((d, i) => `<i class="${c.days.some((x) => x.i === i) ? "is-off" : ""}" title="${d}"></i>`).join("")}</span><b>${esc(c.who)}</b><small>${esc(hbsDaysTxt(c.days))} · ${esc(c.days[0].type)}</small></span>`).join("")}</div>` : `<p class="sd-empty">Nobody is off this week.</p>`}
+        </div>
+        <div class="hbs-fcw"><h4>PTO, next 8 weeks</h4><div class="hbs-fc">${fc.map((x) => `<div class="${x.w === wk ? "is-cur" : ""}" title="${esc(fmtWk(x.w))}: ${hbH(x.h)} h PTO" data-hbs-goto="${esc(x.w)}"><span style="height:${x.h ? Math.max(6, (x.h / fmax) * 100) : 0}%">${x.h ? `<b>${hbH(x.h)}</b>` : ""}</span><small>${esc(shortDay(x.w))}</small></div>`).join("")}</div><p class="hb-foot">Click a week to plan it.</p></div>
+      </div>
+    </div>
+
     <div class="hbs-sum">
-      <div><span>Hours planned</span><b>${hbH(totals.need)}</b></div>
-      <div><span>Team can work</span><b>${hbH(totals.can)}</b><small>40 h each − PTO</small></div>
-      <div><span>PTO this week</span><b>${hbH(totals.pto)}</b><small>sample</small></div>
-      <div class="${conflicts.length ? "is-bad" : ""}"><span>PTO conflicts</span><b>${conflicts.length}</b></div>
+      <div><span>Hours planned</span><b>${hbH(clients.reduce((a, c) => a + c.planned, 0))}</b></div>
+      <div><span>Team can work</span><b>${hbH(all.reduce((a, r) => a + r.can, 0))}</b><small>40 h each − PTO</small></div>
+      <div class="${nConf ? "is-bad" : ""}"><span>Conflicts</span><b id="hbs-nconf">${nConf}</b></div>
       <div class="${clients.some((c) => c.after < 0) ? "is-bad" : ""}"><span>Clients over after this week</span><b>${clients.filter((c) => c.after < 0).length}</b></div>
     </div>
-    <div class="hbs-grid">
-      <div class="sd-card hbs-plan"><h3>Plan by client</h3><p class="sd-cap">Hours left after this week update as you type.</p>
-        <div class="hbs-rows">${clients.map(({ cl, planned, after, pastMin }) => { const ppl = plan[cl.key] || {}; const names = Object.keys(ppl); return `<div class="hbs-row${after < 0 ? " is-over" : after < planned ? " is-low" : ""}" data-hbs-client="${esc(cl.key)}">
-          <div class="hbs-cl"><b>${esc(cl.name)}</b><small>${hbH(hbsClientAfter(cl, wk, 0))} h left now${pastMin ? " · past minimum term" : ""}</small></div>
-          <div class="hbs-ppl">${names.map((who) => { const c = cap.find((r) => r.who === who); const warn = c && c.pto > 0 && c.sched > c.can; return `<label class="hbs-p${warn ? " is-pto" : ""}" title="${esc(warn ? `${who} has ${c.pto} h PTO this week` : who)}"><span>${esc(who.split(" ")[0])}${warn ? " ⚑" : ""}</span><input type="number" min="0" max="60" step="0.5" value="${esc(String(ppl[who]))}" data-hbs-h="${esc(cl.key)}|${esc(who)}" aria-label="${esc(who)} hours on ${esc(cl.name)}" /></label>`; }).join("")}
-            ${HBS.addFor === cl.key ? `<select class="hbs-addsel" data-hbs-addsel="${esc(cl.key)}"><option value="">Add a person…</option>${people.filter((p) => !names.includes(p.who)).map((p) => `<option>${esc(p.who)}</option>`).join("")}</select>` : `<button type="button" class="hbs-add" data-hbs-add="${esc(cl.key)}" aria-label="Add a person">+</button>`}</div>
-          <div class="hbs-num"><span data-hbs-tot="${esc(cl.key)}">${hbH(planned)}</span><small>planned</small></div>
-          <div class="hbs-num hbs-after"><span data-hbs-after="${esc(cl.key)}">${hbH(after)}</span><small>left after</small></div>
-        </div>`; }).join("")}</div>
-      </div>
-      <div class="hbs-side">
-        <div class="sd-card"><h3>Team this week</h3><p class="sd-cap">Can work = 40 − PTO. Training isn't tracked yet.</p>
-          <div class="hbs-cap" id="hbs-cap">${hbsCapHtml(cap)}</div></div>
-      </div>
-    </div>
-    <div class="sd-card hbs-pto">
-      <div class="sd-card-head"><div><h3>PTO checker <span class="hbs-demo">Demo</span></h3><p class="sd-cap">Sample PTO for now. Later it reads approved PTO from QuickBooks / the PEO, the source of truth Jeff and Kristin agreed on, not the calendar.</p></div>
-        <button type="button" class="btn btn-ghost" data-hbs-ptoadd>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add PTO</button></div>
-      ${conflicts.length || over.length || free.length ? `<ul class="hbs-alerts">
-        ${conflicts.map((r) => `<li class="tone-red"><b>${esc(r.who)}</b> has ${hbH(r.pto)} h PTO (${r.ptoDays.map((d) => hbDay(d)).join(", ")}) but is planned for ${hbH(r.sched)} h. Can work ${hbH(r.can)} h: move ${hbH(r.sched - r.can)} h.</li>`).join("")}
-        ${over.map((r) => `<li class="tone-amber"><b>${esc(r.who)}</b> is planned for ${hbH(r.sched)} h, over 40.</li>`).join("")}
-        ${free.slice(0, 4).map((r) => `<li class="tone-green"><b>${esc(r.who)}</b> has ${hbH(r.free)} h free: could help a client that's short this week.</li>`).join("")}
-      </ul>` : `<p class="sd-empty">No PTO conflicts this week.</p>`}
-      <div class="hbs-pto-grid">
-        <div><h4>Upcoming PTO</h4><div class="hbs-ptolist">${HBS.pto.slice().sort((a, b) => a.from.localeCompare(b.from)).map((p) => `<div class="hbs-ptoi"><span><b>${esc(p.who)}</b><small>${esc(hbDay(p.from))}${p.to !== p.from ? ` – ${esc(hbDay(p.to))}` : ""} · ${Number(p.hpd) || 8} h/day</small></span>${p.sample ? `<em>Sample</em>` : `<em class="is-mine">Added here</em>`}<button type="button" class="hbs-x" data-hbs-ptodel="${esc(p.id)}" aria-label="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button></div>`).join("") || `<p class="sd-empty">No PTO.</p>`}</div>
-          ${HBS.ptoForm ? `<div class="hbs-ptoform"><select id="hbs-p-who">${people.map((p) => `<option>${esc(p.who)}</option>`).join("")}</select><input type="date" id="hbs-p-from" value="${esc(wk)}" /><input type="date" id="hbs-p-to" value="${esc(wk)}" /><input type="number" id="hbs-p-hpd" min="1" max="8" value="8" title="Hours per day" /><button type="button" class="btn btn-primary" data-hbs-ptosave>Add</button></div>` : ""}</div>
-        <div><h4>PTO next 8 weeks</h4><div class="hbs-fc">${fc.map((x) => `<div class="${x.w === wk ? "is-cur" : ""}" title="${esc(fmtWk(x.w))}: ${hbH(x.h)} h PTO" data-hbs-goto="${esc(x.w)}"><span style="height:${x.h ? Math.max(6, (x.h / fmax) * 100) : 0}%">${x.h ? `<b>${hbH(x.h)}</b>` : ""}</span><small>${esc(new Date(x.w + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }))}</small></div>`).join("")}</div>
-          <p class="hb-foot">Click a week to plan it. Heavy PTO weeks are the ones to front-load, as Holly suggested.</p></div>
-      </div>
+
+    <div class="sd-card hbs-plan"><h3>Plan by client</h3>
+      <div class="hbs-legend"><span><i class="lg-pto"></i>Has PTO, hours fit</span><span><i class="lg-bad"></i>Hours don't fit (PTO or over 40)</span><span>Click a box to see how many hours fit</span></div>
+      <div class="hbs-rows">${clients.map(({ cl, planned, after, pastMin }) => { const ppl = plan[cl.key] || {}; const names = Object.keys(ppl); return `<div class="hbs-row${after < 0 ? " is-over" : after < planned ? " is-low" : ""}" data-hbs-client="${esc(cl.key)}">
+        <div class="hbs-cl"><b>${esc(cl.name)}</b><small>${hbH(hbsClientAfter(cl, wk, 0))} h left now${pastMin ? " · past minimum term" : ""}</small></div>
+        <div class="hbs-ppl">${names.map((who) => hbsChip(cl.key, who, ppl[who], cap.get(who))).join("")}
+          ${HBS.addFor === cl.key ? `<select class="hbs-addsel" data-hbs-addsel="${esc(cl.key)}"><option value="">Add a person…</option>${people.filter((p) => !names.includes(p.who)).map((p) => { const c = cap.get(p.who); return `<option value="${esc(p.who)}">${esc(p.who)}${c ? ` · ${hbH(Math.max(0, c.free))} h free${c.pto ? `, off ${hbsDaysTxt(c.days)}` : ""}` : ""}</option>`; }).join("")}</select>` : `<button type="button" class="hbs-add" data-hbs-add="${esc(cl.key)}" aria-label="Add a person">+</button>`}</div>
+        <div class="hbs-num"><span data-hbs-tot="${esc(cl.key)}">${hbH(planned)}</span><small>planned</small></div>
+        <div class="hbs-num hbs-after"><span data-hbs-after="${esc(cl.key)}">${hbH(after)}</span><small>left after</small></div>
+        <div class="hbs-hint" data-hbs-hint="${esc(cl.key)}"></div>
+      </div>`; }).join("")}</div>
     </div>
   </section>`;
 }
-function hbsCapHtml(cap) {
-  return cap.filter((r) => r.sched > 0 || r.pto > 0).sort((a, b) => (a.free - b.free)).map((r) => { const pct = r.can > 0 ? Math.min(100, (r.sched / r.can) * 100) : 100; const bad = r.sched > r.can; return `<div class="hbs-capr${bad ? " is-bad" : r.free >= 4 ? " is-free" : ""}">
-    <span class="hbs-capn"><b>${esc(r.who)}</b><small>${r.pto ? `${hbH(r.pto)} h PTO · ` : ""}${hbH(r.sched)} / ${hbH(r.can)} h</small></span>
-    <span class="hb-bar"><i style="width:${pct}%" class="${bad ? "is-over" : ""}"></i></span>
-    <span class="hbs-free">${bad ? `−${hbH(r.sched - r.can)}` : `${hbH(r.free)} free`}</span></div>`; }).join("") || `<p class="sd-empty">Nobody planned yet.</p>`;
-}
 function hbsRerender() { const el = $("#hb-sched"); if (!el) return; const y = window.scrollY; el.outerHTML = hbsHtml(); window.scrollTo(0, y); }
+// Live: refresh everyone's chips, the conflicts box and the hint without re-drawing inputs.
+function hbsLive(focusEl) {
+  const cap = hbsCapacity(HBS.week);
+  $$("#hb-sched .hbs-p[data-hbs-who]").forEach((ch) => { const c = cap.get(ch.dataset.hbsWho); const st = hbsState(c); ch.classList.remove("is-pto", "is-conflict", "is-over"); if (st) ch.classList.add("is-" + st); });
+  const cf = $("#hbs-conf"); if (cf) cf.innerHTML = hbsConflictsHtml(cap);
+  const n = $("#hbs-nconf"); if (n) { const k = [...cap.values()].filter((c) => c.sched > c.can).length; n.textContent = k; n.parentElement.classList.toggle("is-bad", k > 0); }
+  $$("#hb-sched [data-hbs-hint]").forEach((h) => { h.innerHTML = ""; });
+  if (focusEl) { const [ck, who] = focusEl.dataset.hbsH.split("|"); const h = $(`[data-hbs-hint="${CSS.escape(ck)}"]`); if (h) h.innerHTML = hbsHint(ck, who, cap); }
+}
+document.addEventListener("focusin", (e) => { const el = e.target; if (el instanceof Element && el.matches("#hb-sched [data-hbs-h]")) hbsLive(el); });
+document.addEventListener("focusout", (e) => { const el = e.target; if (el instanceof Element && el.matches("#hb-sched [data-hbs-h]")) setTimeout(() => { if (!document.activeElement?.matches?.("#hb-sched [data-hbs-h]")) $$("#hb-sched [data-hbs-hint]").forEach((h) => { h.innerHTML = ""; }); }, 60); });
 document.addEventListener("input", (e) => {
   const el = e.target; if (!(el instanceof Element) || !el.matches("#hb-sched [data-hbs-h]")) return;
   const [ck, who] = el.dataset.hbsH.split("|"); const plan = hbsWeekPlan(HBS.week); plan[ck] = plan[ck] || {};
-  const v = Math.max(0, Math.min(60, Number(el.value) || 0)); plan[ck][who] = v; hbsSave();
+  plan[ck][who] = Math.max(0, Math.min(60, Number(el.value) || 0)); hbsSave();
   const cl = HB.data.clients.find((c) => c.key === ck); const planned = hbsSum(plan[ck]); const after = hbsClientAfter(cl, HBS.week, planned);
   const t = $(`[data-hbs-tot="${CSS.escape(ck)}"]`), a = $(`[data-hbs-after="${CSS.escape(ck)}"]`); if (t) t.textContent = hbH(planned); if (a) a.textContent = hbH(after);
   const row = el.closest(".hbs-row"); row?.classList.toggle("is-over", after < 0); row?.classList.toggle("is-low", after >= 0 && after < planned);
-  const capEl = $("#hbs-cap"); if (capEl) capEl.innerHTML = hbsCapHtml(hbsCapacity(HBS.week));
+  hbsLive(el);
 });
 document.addEventListener("change", (e) => {
   const el = e.target; if (!(el instanceof Element)) return;
-  if (el.matches("#hb-sched [data-hbs-h]")) { const [ck, who] = el.dataset.hbsH.split("|"); if (!(Number(el.value) > 0)) { delete hbsWeekPlan(HBS.week)[ck][who]; hbsSave(); } hbsRerender(); return; }
-  if (el.matches("#hb-sched [data-hbs-addsel]") && el.value) { const ck = el.dataset.hbsAddsel; const plan = hbsWeekPlan(HBS.week); plan[ck] = plan[ck] || {}; plan[ck][el.value] = 0.5; HBS.addFor = ""; hbsSave(); hbsRerender(); setTimeout(() => { const i = $(`[data-hbs-h="${CSS.escape(ck + "|" + el.value)}"]`); i?.focus(); i?.select(); }, 30); }
+  if (el.matches("#hb-sched [data-hbs-addsel]") && el.value) { const ck = el.dataset.hbsAddsel, who = el.value; const plan = hbsWeekPlan(HBS.week); plan[ck] = plan[ck] || {}; plan[ck][who] = 0; HBS.addFor = ""; hbsSave(); hbsRerender(); setTimeout(() => { const i = $(`[data-hbs-h="${CSS.escape(ck + "|" + who)}"]`); i?.focus(); i?.select(); }, 30); }
 });
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element) || !t.closest("#hb-sched")) return;
   const wk = t.closest("[data-hbs-wk]"); if (wk) { HBS.week = hbsAdd(HBS.week, Number(wk.dataset.hbsWk)); hbsRerender(); return; }
-  const go = t.closest("[data-hbs-goto]"); if (go) { HBS.week = go.dataset.hbsGoto; hbsRerender(); $("#hb-sched")?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" }); return; }
+  const go = t.closest("[data-hbs-goto]"); if (go) { HBS.week = go.dataset.hbsGoto; hbsRerender(); return; }
   if (t.closest("[data-hbs-reset]")) { delete HBS.plan[HBS.week]; hbsSave(); hbsRerender(); toast("Week reset to the current team and hours", "var(--s-done)"); return; }
   const ad = t.closest("[data-hbs-add]"); if (ad) { HBS.addFor = ad.dataset.hbsAdd; hbsRerender(); setTimeout(() => $(`[data-hbs-addsel="${CSS.escape(HBS.addFor)}"]`)?.focus(), 30); return; }
-  if (t.closest("[data-hbs-ptoadd]")) { HBS.ptoForm = !HBS.ptoForm; hbsRerender(); return; }
-  if (t.closest("[data-hbs-ptosave]")) { const who = $("#hbs-p-who").value, from = $("#hbs-p-from").value, to = $("#hbs-p-to").value || from, hpd = Math.max(1, Math.min(8, Number($("#hbs-p-hpd").value) || 8)); if (!who || !from || to < from) { toast("Pick a person and valid dates", "#E2632B"); return; } HBS.pto.push({ id: "m" + Date.now(), who, from, to, hpd }); HBS.ptoForm = false; hbsSave(); hbsRerender(); toast("PTO added (demo)", "var(--s-done)"); return; }
-  const del = t.closest("[data-hbs-ptodel]"); if (del) { HBS.pto = HBS.pto.filter((p) => p.id !== del.dataset.hbsPtodel); hbsSave(); hbsRerender(); return; }
+  const j = t.closest("[data-hbs-jump]"); if (j) { const who = j.dataset.hbsJump; const chips = $$(`#hb-sched .hbs-p[data-hbs-who="${CSS.escape(who)}"]`); if (chips[0]) { chips[0].scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" }); chips.forEach((c) => { c.classList.remove("is-flash"); void c.offsetWidth; c.classList.add("is-flash"); }); setTimeout(() => chips[0].querySelector("input")?.focus({ preventScroll: true }), 400); } return; }
 });
