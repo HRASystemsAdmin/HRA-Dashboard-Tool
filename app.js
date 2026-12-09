@@ -7936,12 +7936,15 @@ function naFormHtml() {
         <div class="na-qs-list">${NA_Q.map((q, i) => `<label class="field"><span class="field-label"><b>${i + 1}</b><em class="na-topic">${esc(q.split(":")[0])}</em> ${esc(q.replace(/^[^:]+: /, ""))}</span><textarea data-na-ans="${i}" rows="2" maxlength="800">${esc(n.answers?.[i] || "")}</textarea></label>`).join("")}</div>
       </details>
 
+      <details class="na-qs na-cbx"${naCbStarted(n) ? " open" : ""}><summary><span>Cost &amp; benefit</span><small id="na-cb-sum">${esc(naCbSummary(n))}</small>${CHEV}</summary>
+        ${naCbHtml()}
+      </details>
+
       <div class="na-score-box">
         <div class="na-scales">${NA_SCALE.map(scale).join("")}</div>
         <label class="na-deadline"><input type="checkbox" id="na-deadline"${n.deadline ? " checked" : ""} /><span class="na-sw"></span><span><strong>Has a hard deadline</strong><small>Shows a Deadline tag. The rank still follows the score; move it by hand if it must go first.</small></span></label>
         <div class="na-result" id="na-result" aria-live="polite"></div>
       </div>
-      ${naCbHtml()}
     </div>
     <div class="modal-actions na-foot">
       ${isNew ? "" : `<button type="button" class="btn su-danger na-del" data-na-del>Delete</button>`}
@@ -8210,14 +8213,22 @@ function naCbHtml() {
     return `<div class="na-cb-line" data-cb-line="${key}"><div class="na-cb-head"><span><strong>${label}</strong>${sub ? `<small>${sub}</small>` : ""}</span><div class="su-seg na-cb-seg" role="radiogroup" aria-label="${label}">${seg}</div></div>${body}<small class="na-cb-val" data-cb-val="${key}"></small></div>`;
   };
   return `<div class="na-cb" id="na-cb">
-    <div class="na-cb-top"><div><strong>Cost &amp; benefit</strong></div>
+    <div class="na-cb-top">
       <label class="na-rate"><span>Hourly rate</span><b>$</b><input inputmode="decimal" data-cb="rate" value="${esc(n.cb.rate || NA_RATE_DEFAULT)}" placeholder="${NA_RATE_DEFAULT}" aria-label="Hourly rate for this need" /><em>/hr</em></label></div>
     ${NA_CB_LINES.map(line).join("")}
     <div class="na-cb-res" id="na-cb-res" aria-live="polite"></div>
   </div>`;
 }
+const naCbStarted = (n) => ["build", "benefit"].some((k) => n?.cb?.[k]?.st) || Boolean(naNum(n?.cb?.ongoing?.amt) || naNum(n?.cb?.ongoing?.hrs));
+function naCbSummary(n) {
+  const c = naCb(n);
+  if (c.ok) { const v = naValue(n); return `${naRange(c.y1)} year 1 · score ×${v.f}`; }
+  if (c.conf === "unknown") return "To confirm · optional";
+  return naCbStarted(n) ? "In progress · optional" : "Not added · optional";
+}
 function naCbLive() {
   const n = NA.edit; if (!n) return;
+  const sum = $("#na-cb-sum"); if (sum) sum.textContent = naCbSummary(n);
   for (const [key, , , kind] of NA_CB_LINES) {
     const el = $(`[data-cb-val="${key}"]`); if (!el) continue;
     const v = naLine(n, key), L = n.cb?.[key] || {};
