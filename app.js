@@ -966,6 +966,7 @@ function openOverlay(el) {
 }
 function closeOverlay(el, instant) {
   if (el.hidden) return;
+  if (el.id === "na") { NA.view = "list"; NA.edit = null; }
   el.classList.remove("is-open");
   const done = () => { el.hidden = true; if ($$(".overlay:not([hidden])").length === 0) document.body.style.overflow = ""; };
   instant ? done() : setTimeout(done, 240);
@@ -7878,7 +7879,7 @@ const NA_ICON = '<path d="M9 11l2 2 4-4"/><rect x="4" y="3" width="16" height="1
 function naOpen() { if (state.isSuper && !sjHidden("needs")) setTool("needs"); }
 async function naOpenPage() {
   if (!state.isSuper || sjHidden("needs")) return;
-  if (NA.view !== "form") { NA.view = "list"; NA.edit = null; }
+  NA.view = "list"; NA.edit = null;   // always open on the ranked list; the person chooses what to open
   if (!NA.loaded) {
     NA.loading = true; naRender();
     try { const d = await state.store.getNeeds(); NA.items = Array.isArray(d?.items) ? d.items : []; NA.rate = Number(d?.rate) > 0 ? Number(d.rate) : null; NA.loaded = true; }
