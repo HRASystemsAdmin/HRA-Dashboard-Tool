@@ -7932,11 +7932,11 @@ function naFormHtml() {
       </div>
       <label class="field"><span class="field-label">Example and number <span class="opt">(optional)</span></span><input id="na-ex" maxlength="200" value="${esc(n.example)}" placeholder="e.g. Taylor ran 115 hours over" /></label>
 
-      <details class="na-qs"${n.answers?.some(Boolean) ? " open" : ""}><summary><span>What I heard: the ${NA_Q.length} questions</span><small>${n.answers?.filter(Boolean).length || 0} of ${NA_Q.length} answered · optional</small>${CHEV}</summary>
+      <details class="na-qs"${isNew ? " open" : ""}><summary><span>What I heard: the ${NA_Q.length} questions</span><small>${n.answers?.filter(Boolean).length || 0} of ${NA_Q.length} answered · optional</small>${CHEV}</summary>
         <div class="na-qs-list">${NA_Q.map((q, i) => `<label class="field"><span class="field-label"><b>${i + 1}</b><em class="na-topic">${esc(q.split(":")[0])}</em> ${esc(q.replace(/^[^:]+: /, ""))}</span><textarea data-na-ans="${i}" rows="2" maxlength="800">${esc(n.answers?.[i] || "")}</textarea></label>`).join("")}</div>
       </details>
 
-      <details class="na-qs na-cbx"${naCbStarted(n) ? " open" : ""}><summary><span>Cost &amp; benefit</span><small id="na-cb-sum">${esc(naCbSummary(n))}</small>${CHEV}</summary>
+      <details class="na-qs na-cbx"${isNew ? " open" : ""}><summary><span>Cost &amp; benefit</span><small id="na-cb-sum">${esc(naCbSummary(n))}</small>${CHEV}</summary>
         ${naCbHtml()}
       </details>
 
