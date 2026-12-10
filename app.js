@@ -9843,6 +9843,11 @@ const PF_STEPS = [
   ["active", "Invoiced & scheduled", "Payment set up · hours added to the scheduler"]
 ];
 const PF_ST = { draft: ["Draft", "gray"], submitted: ["Waiting on director", "amber"], director: ["Waiting on CEO", "amber"], ceo: ["Approved · send contract", "blue"], contract: ["Contract out", "blue"], signed: ["Signed · invoice & schedule", "blue"], active: ["Active", "green"], ended: ["Ended", "gray"] };
+const PF_APPROVERS = (CFG.proformaApprovers || ["aaronwynn@hunterrecruitment.net"]).map((e) => String(e).toLowerCase());
+const pfIsApprover = () => state.isOwner || PF_APPROVERS.includes(String(state.user?.email || "").toLowerCase());   // Super J admin can approve while we test
+const pfNeedsApproval = (p) => ["submitted", "director"].includes(pfStatus(p));
+function pfApprove(p) { const by = state.user?.name || ""; const at = new Date().toISOString(); p.flow = p.flow || {}; if (!p.flow.director) { p.flow.director = { by, at }; p.f.director = by; } p.flow.ceo = { by, at }; p.f.ceo = by; delete p.back; }
+function pfSendBack(p, note) { p.back = { by: state.user?.name || "", at: new Date().toISOString(), note }; p.flow = {}; }
 const PF_CLOSED = ["months", "mail", "links"];   // start folded for a clean page
 const PF_TARGET = { gp: 0.5, ni: 0.155, php: 0.55 };
 
@@ -9861,7 +9866,7 @@ function pfCalc(p, S) {
   const hourly = pfR(pfN(v.hourQty) * pfN(v.hourRate));         // H15
   const once = pfR(pfN(v.onceQty) * pfN(v.onceRate));           // H16
   const revenue = fee + place + hourly + once;                  // H17
-  const salaryTotal = pfN(v.salary) * pfN(v.roles);             // K13
+  const salaryTotal = pfN(v.salary) * pfRoles(p);              // K13 = salary × roles (roles = sum of the position counts)
   const pctCost = salaryTotal ? revenue / salaryTotal : null;   // K14
   const lab = PF_LAB.map(([k, label, ld, mult]) => { const hrs = pfN(L[k]); const fte = hrs / 173.2; const rate = pfLaborMonth(LD[ld]); return { k, label: (S.labels || {})[k] || label, hrs, fte, rate, total: pfR(fte * months * rate) * (mult || 1) }; });   // E = D/173.2 · H = ROUND(E*F*rate,2)
   const labHrs = lab.reduce((a, r) => a + r.hrs, 0);
@@ -9923,23 +9928,41 @@ const pfEnd = (p) => (p.f?.start && pfN(p.f?.minMonths) ? pfAddMonths(p.f.start,
 function pfNew() {
   const R = PF.set?.rates || {};
   return { id: "pf" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), f: { client: "", business: "", service: "", start: "", minMonths: "", sales: "", director: "", ceo: "" },
-    rev: { rate: "", months: "", placeQty: 0, placeRate: 0, hourQty: 0, hourRate: 0, onceQty: 0, onceRate: 0, salary: "", roles: "" }, positions: [""], hpw: "",
+    rev: { rate: "", months: "", placeQty: 0, placeRate: 0, hourQty: 0, hourRate: 0, onceQty: 0, onceRate: 0, salary: "", roles: "" }, positions: [{ title: "", count: "" }], hpw: "",
     labor: { ...Object.fromEntries(PF_LAB.map(([k]) => [k, 0])), am: "" }, tech: { jeanieCalls: 100, jeanieMonths: null, geoMonths: 0, jazzMonths: 0, assessUsage: 0, assessMonths: null, phoneUsage: 0, phoneMonths: null, indeedDays: 0, indeedMonths: null },
     oh: null, rebate: R.rebate ?? 0.06, services: [{ name: "", amount: "", status: "todo" }], ret: { on: false, type: "", last: "", extra: "", text: "" }, flow: {}, inv: {}, links: { client: "", exec: "", pipedrive: "" }, notes: "",
     createdAt: new Date().toISOString(), createdBy: state.user?.name || "" };
 }
 const pfCur = () => PF.list.find((x) => x.id === PF.id);
+// Positions: [{ title, count }]. Older/imported text like "4 - Plumbing techs" becomes { count: 4, title: "Plumbing techs" }.
+function pfPosParse(x) { if (x && typeof x === "object") return { title: x.title || "", count: x.count ?? "" }; const m = String(x || "").match(/^\s*(\d+)\s*[-–x×]\s*(.+)$/i); return m ? { title: m[2].trim(), count: Number(m[1]) } : { title: String(x || ""), count: "" }; }
+const pfPos = (p) => (p.positions || []).map(pfPosParse);
+const pfPosList = (p) => pfPos(p).filter((x) => x.title).map((x) => `${pfN(x.count) || 1} × ${x.title}`);
+const pfRoles = (p) => { const ps = pfPos(p).filter((x) => x.title); return ps.length ? ps.reduce((a, x) => a + (pfN(x.count) || 1), 0) : pfN(p.rev?.roles); };
+function pfNorm(p) { p.positions = pfPos(p); if (!p.positions.length) p.positions = [{ title: "", count: "" }]; return p; }
 
 /* --- loading & saving --- */
 async function pfOpenPage() {
   if (!pfCanSee()) return;
   if (!PF.loaded && !PF.loading) {
     PF.loading = true; renderPf();
-    try { const [list, set] = await Promise.all([state.store.listProformas(), state.store.getPfSettings()]); PF.list = list || []; PF.set = set || null; PF.loaded = true; }
+    try { const [list, set] = await Promise.all([state.store.listProformas(), state.store.getPfSettings()]); PF.list = (list || []).map(pfNorm); PF.set = set || null; PF.loaded = true; await pfCleanup(); }
     catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the pro formas.", "#E2632B"); }
     PF.loading = false;
   }
   renderPf();
+}
+const pfIsEmpty = (p) => !String(p.f?.client || "").trim() && !pfN(p.rev?.rate) && !pfN(p.hpw) && !(p.flow && Object.keys(p.flow).length);
+const pfSrcOf = (p) => p.src || (String(p.notes || "").match(/Imported from the Excel tab “(.+?)”/) || [])[1] || "";
+async function pfCleanup() {
+  const keep = new Map(), drop = [];
+  for (const p of [...PF.list].sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)))) {
+    if (pfIsEmpty(p)) { drop.push(p); continue; }
+    const src = pfSrcOf(p); if (!src) continue;
+    if (keep.has(src) && !(p.flow && Object.keys(p.flow).length)) drop.push(p); else keep.set(src, p);
+  }
+  for (const p of drop) { try { await state.store.deleteProforma(p.id); } catch (e) { console.warn("Couldn't remove a duplicate pro forma", e); } }
+  if (drop.length) PF.list = PF.list.filter((p) => !drop.includes(p));
 }
 function pfQueueSave() { PF.dirty = true; pfSaveTag(); clearTimeout(PF.timer); PF.timer = setTimeout(pfSaveNow, 1200); }
 async function pfSaveNow() {
@@ -9973,7 +9996,10 @@ function pfListHtml() {
   // agreements per client (Kristin: two agreements for one client must stay visible separately)
   const byClient = {}; rows.filter((r) => ["signed", "active"].includes(r.st)).forEach((r) => { const k = (r.p.f?.client || "").trim(); if (k) (byClient[k] = byClient[k] || []).push(r); });
   const multi = Object.entries(byClient).filter(([, a]) => a.length > 1);
-  return `<header class="sd-head"><div><h1 class="hero-title">Pro forma</h1><p class="hero-sub">Price a client, get it approved, send the contract and keep everyone on the same page.</p></div>
+  const waiting = rows.filter((r) => pfNeedsApproval(r.p));
+  const tabs = `<div class="pf-vtabs"><button type="button" class="${PF.lv !== "approve" ? "is-on" : ""}" data-pf-lv="all">All pro formas</button><button type="button" class="${PF.lv === "approve" ? "is-on" : ""}" data-pf-lv="approve">Approvals${waiting.length ? ` <em>${waiting.length}</em>` : ""}</button></div>`;
+  if (PF.lv === "approve") return pfApprovalsHtml(waiting, tabs);
+  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Pro forma</h1><p class="hero-sub">Price a client, get it approved, send the contract and keep everyone on the same page.</p></div>
       <div class="hb-headr">${state.isOwner ? `<button type="button" class="btn btn-ghost" data-pf-rates>${svgI('<path d="M4 6h16M4 12h10M4 18h6"/>', 16)}Rates</button>` : ""}<button type="button" class="btn btn-primary" data-pf-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}New pro forma</button></div></header>
     <section class="sd-kpis">${kpi(rows.filter((r) => ["submitted", "director"].includes(r.st)).length, "Waiting for approval")}${kpi(rows.filter((r) => ["ceo", "contract"].includes(r.st)).length, "Contracts to send or out")}${kpi(rows.filter((r) => r.st === "active").length, "Active agreements")}${kpi(ending.length, "Ending in 30 days")}${kpi(invDue.length, "Invoices due this week")}</section>
     <div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${PF.f === k ? " is-on" : ""}" data-pf-f="${k}">${l}<span>${rows.filter(fn).length}</span></button>`).join("")}</div>
@@ -9985,6 +10011,22 @@ function pfListHtml() {
         <td>${sdChip(PF_ST[st][0], PF_ST[st][1])}${st === "draft" && !ck.canSubmit ? `<small class="hb-sub">${ck.miss.length} required missing</small>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`
       : `<div class="pf-empty"><p>${PF.list.length ? "Nothing here." : "No pro formas yet."}</p><button type="button" class="btn btn-primary" data-pf-new>Start the first one</button>${state.isOwner ? `<button type="button" class="btn btn-ghost" data-pf-rates>Import from the Excel template</button>` : ""}</div>`}</section>
     ${multi.length ? `<section class="sd-card pf-agr"><h3>Clients with more than one agreement</h3><p class="sd-cap">Each agreement keeps its own hours and months, so nobody has to dig through email to know what was sold.</p>${multi.map(([cl, a]) => `<div class="pf-agr-r"><b>${esc(cl)}</b><span>${a.map((r) => `<button type="button" data-pf-open="${esc(r.p.id)}">${hbH(r.c.hpw)} h/wk × ${r.c.months} mo · from ${esc(pfDate(r.p.f?.start))}</button>`).join("")}</span></div>`).join("")}</section>` : ""}`;
+}
+
+/* --- Aaron's approval view: everything he needs to say yes or no, on one card --- */
+function pfApprovalsHtml(waiting, tabs) {
+  const me = pfIsApprover();
+  const card = ({ p, c }) => { const ck = pfChecks(p, c); const bad = ck.list.filter((x) => !x.ok); const sub = p.flow?.submitted;
+    return `<article class="pf-ap" data-pf-card="${esc(p.id)}">
+      <div class="pf-ap-h"><div><h3>${esc(p.f?.client || "Untitled")}</h3><small>${esc([p.f?.service, p.f?.business, p.ret?.on ? "Returning client" : ""].filter(Boolean).join(" · "))}</small></div><small>Sent by ${esc(sub?.by || p.f?.sales || "—")} · ${esc(pfDate(sub?.at))}</small></div>
+      <div class="pf-ap-n"><div><span>Per month</span><b>${pfMoney(c.feeMonth, 0)}</b><small>${pfMoney(pfN(p.rev?.rate), 0)}/hr × ${hbH(c.hpw)} h/wk</small></div><div><span>Months</span><b>${c.months}</b><small>starts ${esc(pfDate(p.f?.start))}</small></div><div><span>Total revenue</span><b>${pfMoney(c.revenue, 0)}</b></div>
+        <div class="${c.gpPct >= PF_TARGET.gp ? "is-ok" : "is-bad"}"><span>Gross profit</span><b>${pfPct(c.gpPct)}</b><small>needs 50%+</small></div><div class="${c.niPct >= PF_TARGET.ni ? "is-ok" : "is-bad"}"><span>Net income</span><b>${pfPct(c.niPct)}</b><small>${pfMoney(c.ni, 0)} · needs 15.5%+</small></div></div>
+      <p class="pf-ap-d">${esc([pfPosList(p).join(", "), (p.services || []).filter((s) => s.name).map((s) => s.name.replace(/: Recruitment Marketing$/, "")).join(", ")].filter(Boolean).join(" · ") || "—")}</p>
+      ${bad.length ? `<ul class="pf-checks">${bad.map((x) => `<li class="is-warn">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="pf-ap-ok">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}Meets every rule</p>`}
+      <div class="pf-ap-a"><button type="button" class="pf-link" data-pf-open="${esc(p.id)}">See everything</button>${me ? `<span class="pf-ap-back" hidden><input class="pf-in" type="text" placeholder="What should change?" data-pf-backnote /><button type="button" class="btn btn-ghost" data-pf-backok="${esc(p.id)}">Send back</button></span><button type="button" class="btn btn-ghost" data-pf-backopen>Send back</button><button type="button" class="btn btn-primary" data-pf-approveid="${esc(p.id)}">Approve</button>` : `<span class="pf-wait">Only Aaron can approve</span>`}</div>
+    </article>`; };
+  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Approvals</h1><p class="hero-sub">${me ? "Pro formas waiting for your OK. Everything you need is on each card." : "Pro formas waiting for Aaron."}</p></div></header>
+    ${waiting.length ? `<div class="pf-aps">${waiting.map(card).join("")}</div>` : `<div class="sd-card pf-empty"><p>Nothing is waiting for approval.</p></div>`}`;
 }
 
 /* --- editor --- */
@@ -10011,10 +10053,10 @@ function pfEditHtml(p) {
     </div>
     <div class="pf-grid pf-grid-3">
       ${field("Client contact", pfIn("f.contact", f.contact, { type: "text", ph: "First name, for emails" }))}
-      ${field("Average salary", pfIn("rev.salary", v.salary, { ph: "100000" }), { hint: `% of total cost: <b>${pfOut("pctCost")}</b>` })}
-      ${field("Number of roles", pfIn("rev.roles", v.roles, { ph: "5" }))}
+      ${field("Average salary", pfIn("rev.salary", v.salary, { ph: "100000" }))}
+      <div class="pf-hrs-o pf-roles"><span>Roles</span><b>${pfRoles(p) || "—"}</b><small>% of total cost: ${pfOut("pctCost")}</small></div>
     </div>
-    <div class="pf-pos"><span class="pf-lbl">Positions</span>${(p.positions || []).map((s, i) => `<div class="pf-posr">${pfIn(`positions.${i}`, s, { type: "text", ph: i ? "" : "e.g. 1 - Plumbing Sales Tech", label: "Position" })}${x(`data-pf-posrm="${i}"`)}</div>`).join("")}<button type="button" class="hbs-addl" data-pf-posadd>+ Add position</button></div>
+    <div class="pf-pos"><div class="pf-posh"><span class="pf-lbl">Position</span><span class="pf-lbl">How many</span></div>${pfPos(p).map((ps, i) => `<div class="pf-posr">${pfIn(`positions.${i}.title`, ps.title, { type: "text", ph: i ? "" : "e.g. Plumbing tech", label: "Position" })}${pfIn(`positions.${i}.count`, ps.count, { cls: "is-sm", ph: "1", label: "How many" })}${x(`data-pf-posrm="${i}"`)}</div>`).join("")}<button type="button" class="hbs-addl" data-pf-posadd>+ Add position</button></div>
     <label class="pf-tog"><input type="checkbox" data-pf="ret.on"${p.ret?.on ? " checked" : ""} /><span>Returning / continuing client</span></label>`;
   // 2 · Services
   const svc = `<div class="pf-svc">${(p.services || []).map((s, i) => `<div class="pf-svcr">${pfSel(`services.${i}.name`, s.name, PF_DD.offerings, { ph: "Choose a service…" })}${pfIn(`services.${i}.amount`, s.amount, { type: "text", ph: "Months or $", label: "Amount" })}
@@ -10056,9 +10098,9 @@ function pfEditHtml(p) {
         <tr class="pf-tot is-big"><td>Net income</td><td class="hb-r">${pfOut("ni")} · <b data-pfo-cls="niPct">${pfOut("niPct")}</b></td></tr>
       </tbody></table></div>`;
   // Returning client
-  const ret = p.ret?.on ? `<div class="pf-grid pf-grid-3">${field("Send as", pfSel("ret.type", p.ret.type, PF_DD.returnType))}${field("Date of last contract", pfIn("ret.last", p.ret.last, { type: "date" }))}${field("Additional services", pfIn("ret.extra", p.ret.extra, { type: "text", ph: "Optional" }))}</div>
-      <div class="pf-lang"><div class="pf-lang-h"><span>Wording <small>VP Operations checks it · months and dollars spelled out so nothing is ambiguous</small></span><span><button type="button" class="btn btn-ghost" data-pf-langgen>Write it for me</button><button type="button" class="btn btn-ghost" data-pf-copy>Copy</button></span></div>
-      <textarea class="pf-in pf-ta" rows="8" data-pf="ret.text" placeholder="Choose “Send as”, then “Write it for me”.">${esc(p.ret.text || "")}</textarea></div>` : "";
+  const ret = p.ret?.on ? `<div class="pf-retbox"><div class="pf-grid pf-grid-3">${field("Returning client · select type", pfSel("ret.type", p.ret.type, PF_DD.returnType), { hint: "Email notification, addendum or contract" })}${field("Date of last contract", pfIn("ret.last", p.ret.last, { type: "date" }))}${field("Additional services", pfIn("ret.extra", p.ret.extra, { type: "text", ph: "Optional" }))}</div>
+      <div class="pf-lang"><div class="pf-lang-h"><span>Language for returning clients <small>To be completed by VP Operations · months and dollars spelled out so the client can't say they didn't agree</small></span><span><button type="button" class="btn btn-ghost" data-pf-langgen>Write it for me</button><button type="button" class="btn btn-ghost" data-pf-copy>Copy</button></span></div>
+      <textarea class="pf-in pf-ta" rows="8" data-pf="ret.text" placeholder="Choose the type, then “Write it for me”. Edit anything before sending.">${esc(p.ret.text || "")}</textarea></div></div>` : "";
   // Months: hours to schedule + invoices in one table
   const inv = pfInvoices(p), today = pfToday();
   const months = inv.length ? `<p class="sd-cap">Put one month at a time in the scheduler. Invoices go out on the start date and the same day each month, due in 14 days. Minimum term ends ${esc(pfDate(pfEnd(p)) || "—")}.</p>
@@ -10081,18 +10123,19 @@ function pfEditHtml(p) {
   const AS = [["full", "Everything"], ["sales", "Sales"], ["dir", "Directors"], ["am", "Account managers"], ["acct", "Accounting"]];
   return `<header class="pf-top"><button type="button" class="hcard-btn" data-pf-back aria-label="Back to the list">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button>
       <div class="pf-top-t"><h1>${esc(f.client || "New pro forma")}</h1><span>${sdChip(PF_ST[st][0], PF_ST[st][1])}<em id="pf-saved" class="pf-saved">Saved</em></span></div>
-      <div class="pf-top-r">${next && !fl.ended ? `<button type="button" class="btn btn-primary" data-pf-step="${next[0]}">${NEXT[next[0]]}</button>` : ""}
+      <div class="pf-top-r">${next && !fl.ended ? (["director", "ceo"].includes(next[0]) ? (pfIsApprover() ? `<button type="button" class="btn btn-ghost" data-pf-sendback>Send back</button><button type="button" class="btn btn-primary" data-pf-approve>Approve</button>` : `<span class="pf-wait">Waiting for Aaron's approval</span>`) : `<button type="button" class="btn btn-primary" data-pf-step="${next[0]}">${NEXT[next[0]]}</button>`) : ""}
         <label class="pf-assel"><span>View as</span><select data-pf-assel>${AS.map(([k, l]) => `<option value="${k}"${PF.as === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>
         <button type="button" class="hcard-btn" data-pf-xlsx title="Download Excel (same layout and formulas)" aria-label="Download Excel">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}</button>
         <button type="button" class="hcard-btn pf-del" data-pf-del title="Delete" aria-label="Delete">${svgI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 16)}</button></div></header>
     ${strip}
+    ${PF.backOpen && pfNeedsApproval(p) ? `<div class="pf-backbar"><input class="pf-in" id="pf-backnote" type="text" placeholder="What should change? (optional)" /><button type="button" class="btn btn-ghost" data-pf-backcancel>Cancel</button><button type="button" class="btn btn-primary" data-pf-backsend>Send back</button></div>` : ""}
+    ${p.back ? `<p class="pf-back">${svgI('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-1"/>', 15)}<span><b>Sent back by ${esc(p.back.by)} · ${esc(pfDate(p.back.at))}</b>${p.back.note ? ` “${esc(p.back.note)}”` : ""} Fix it and submit again.</span></p>` : ""}
     ${st !== "draft" && st !== "active" && st !== "ended" ? `<p class="pf-lock">${svgI('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 15)}Submitted. If you change the numbers, the approvals should be done again.</p>` : ""}
     <div class="pf-cols"><div class="pf-main">
-      ${pfSec("client", "1 · Client", "", client, "full sales dir am acct")}
+      ${pfSec("client", "1 · Client", "", client + ret, "full sales dir am acct")}
       ${pfSec("svc", "2 · Services sold", "", svc, "full sales dir am")}
       ${pfSec("lab", "3 · Hours & team", "", hours, "full sales dir am")}
       ${pfSec("price", "4 · Price & profit", "", price, "full sales dir acct")}
-      ${p.ret?.on ? pfSec("ret", "Returning client wording", "Email notification, addendum or contract", ret, "full sales dir") : ""}
       ${pfSec("months", "Months & invoices", "Hours to schedule · invoice sent · paid", months, "full dir am acct")}
       ${pfSec("mail", "Emails to send", "Written from this pro forma", mail, "full dir")}
       ${pfSec("links", "Links & notes", "", links, "full sales dir am acct")}
@@ -10103,7 +10146,7 @@ function pfEditHtml(p) {
       <ul class="pf-checks" id="pf-checks">${pfChecksHtml(chk)}</ul>
     </div></aside></div>`;
 }
-const pfChecksHtml = (chk) => { const bad = chk.list.filter((x) => !x.ok); return bad.length ? bad.map((x) => `<li class="${x.hard ? "is-bad" : "is-warn"}">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("") : `<li class="is-ok is-all">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}<span>Ready for approval</span></li>`; };
+const pfChecksHtml = (chk) => { const allOk = chk.ok; chk = { ...chk, list: chk.list.filter((x) => (x.k === "req" ? PF.tried || x.ok : x.k === "gp" || x.k === "ni" ? !x.t.includes("—") : true)) }; const bad = chk.list.filter((x) => !x.ok); return bad.length ? bad.map((x) => `<li class="${x.hard ? "is-bad" : "is-warn"}">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("") : !allOk ? "" : `<li class="is-ok is-all">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}<span>Ready for approval</span></li>`; };
 function pfLive() {
   const p = pfCur(); if (!p) return; const c = pfCalc(p);
   const set = (k, txt) => $$(`[data-pfo="${k}"]`).forEach((el) => { el.textContent = txt; });
@@ -10127,14 +10170,14 @@ function pfLang(p) {
   const c = pfCalc(p), f = p.f || {}, r = p.ret || {}, svc = pfServicesTxt(p);
   const fee = pfMoney(c.feeMonth, 2), mm = pfN(f.minMonths), mWord = mm === 1 ? "one-month" : mm === 2 ? "two-month" : mm === 3 ? "three-month" : `${mm}-month`;
   const first = (f.contact || "").trim() || "[Client first name]";
-  if (r.type === "Email Notification") return `Hi ${first},\nThank you for your patience while I reviewed the details of the roles.\nBased on the scope${(p.positions || []).filter(Boolean).length ? ` for ${(p.positions || []).filter(Boolean).join(", ")}` : ""}, the monthly fee would be ${fee}, with a ${mWord} minimum engagement (${mm} × ${fee} = ${pfMoney(c.feeMonth * mm)}), starting ${pfDate(f.start, true) || "[start date]"}. To provide recruiting services including ${svc.length ? svc.join(", ") : "sourcing, screening, candidate management and engagement"}. After the ${mm} month${mm === 1 ? "" : "s"}, the terms would be month to month.\nOnce I receive your email approval to proceed, I will have Accounting issue the invoice so we can begin sourcing and outreach efforts on your behalf.\nI look forward to partnering with you again. Please don't hesitate to reach out if you have any questions.\nThank you,`;
+  if (r.type === "Email Notification") return `Hi ${first},\nThank you for your patience while I reviewed the details of the roles.\nBased on the scope${pfPosList(p).length ? ` for ${pfPosList(p).join(", ")}` : ""}, the monthly fee would be ${fee}, with a ${mWord} minimum engagement (${mm} × ${fee} = ${pfMoney(c.feeMonth * mm)}), starting ${pfDate(f.start, true) || "[start date]"}. To provide recruiting services including ${svc.length ? svc.join(", ") : "sourcing, screening, candidate management and engagement"}. After the ${mm} month${mm === 1 ? "" : "s"}, the terms would be month to month.\nOnce I receive your email approval to proceed, I will have Accounting issue the invoice so we can begin sourcing and outreach efforts on your behalf.\nI look forward to partnering with you again. Please don't hesitate to reach out if you have any questions.\nThank you,`;
   if (r.type === "Addendum") return `ADDENDUM\nContinuation and Expansion of Services\nThis Addendum ("Addendum") is made part of and incorporated into the existing Agreement between Wynn Solutions LLC dba Hunter Recruitment Advisors and ${f.client || "[Client Name]"} dated ${pfDate(r.last, true) || "[Date of LAST CONTRACT]"}.\nBoth Parties agree to extend the scope of the existing Agreement to include ongoing and additional services as described below.\nContinued delivery of ${svc.length ? svc.join(", ") : "[Services]"} outlined in the original Agreement.\nAdditional services: ${r.extra || "None"}.\nCustomer will be charged ${fee}/mo. for all time dedicated to the services as described above, for a minimum of ${mm} month${mm === 1 ? "" : "s"} starting ${pfDate(f.start, true) || "[start date]"}.\nThe Parties agree that pricing may be adjusted if the Customer adds, removes, or modifies services. Any changes to cost will be confirmed in writing before the revised services begin.\nAll other terms of the original Agreement remain unchanged and in full effect.\n\nMonthly Invoicing\nInvoicing: Invoices will be issued on the contract start date which is due upon receipt and each month following on the same respective date with 14 calendar day terms for payment.`;
   if (r.type === "Contract") return `New contract: ${f.client || "[Client]"} · ${f.service || ""} · ${fee} per month · minimum ${mm} months · starts ${pfDate(f.start, true) || "[start date]"}.\nServices: ${svc.join(", ") || "[Services]"}.\nSend through DocuSign.`;
   return "";
 }
 function pfMailTeam(p, c) {
   const f = p.f || {};
-  return [`Contract request: ${f.client || "[Client]"}`, ``, `Client: ${f.client || "—"}`, `Type of business: ${f.business || "—"}`, `Type of recruiting service: ${f.service || "—"}${p.ret?.on ? " (returning client)" : ""}`, `Contract start date: ${pfDate(f.start, true) || "—"}`, `Minimum months: ${f.minMonths || "—"}`, `Hours: ${hbH(c.hpw)} per week (${hbH(Math.round(c.hpm * 100) / 100)} per month)`, `Sales person: ${f.sales || "—"}`, ``, `Positions:`, ...((p.positions || []).filter(Boolean).map((x) => `  • ${x}`)), ...(!(p.positions || []).some(Boolean) ? ["  —"] : []), ``, `Services:`, ...((p.services || []).filter((s) => s.name).map((s) => `  • ${s.name}${s.amount ? ` (${s.amount})` : ""}`)), ...(p.notes ? ["", `Notes: ${p.notes}`] : [])].join("\n");
+  return [`Contract request: ${f.client || "[Client]"}`, ``, `Client: ${f.client || "—"}`, `Type of business: ${f.business || "—"}`, `Type of recruiting service: ${f.service || "—"}${p.ret?.on ? " (returning client)" : ""}`, `Contract start date: ${pfDate(f.start, true) || "—"}`, `Minimum months: ${f.minMonths || "—"}`, `Hours: ${hbH(c.hpw)} per week (${hbH(Math.round(c.hpm * 100) / 100)} per month)`, `Sales person: ${f.sales || "—"}`, ``, `Positions (${pfRoles(p) || 0} roles):`, ...pfPosList(p).map((x) => `  • ${x}`), ...(!pfPosList(p).length ? ["  —"] : []), ``, `Services:`, ...((p.services || []).filter((s) => s.name).map((s) => `  • ${s.name}${s.amount ? ` (${s.amount})` : ""}`)), ...(p.notes ? ["", `Notes: ${p.notes}`] : [])].join("\n");
 }
 function pfMailDir(p, c) {
   return [`Pricing: ${p.f?.client || "[Client]"}`, ``, `Monthly management fee: ${pfMoney(c.feeMonth)} (${pfMoney(pfN(p.rev?.rate))}/hr × ${hbH(Math.round(c.hpm * 100) / 100)} hrs) × ${c.months} months = ${pfMoney(c.fee)}`, ...(c.place ? [`Placement fees: ${pfMoney(c.place)}`] : []), ...(c.hourly + c.once ? [`Other: ${pfMoney(c.hourly + c.once)}`] : []), `Total revenue: ${pfMoney(c.revenue)}`, `Gross profit: ${pfMoney(c.gp)} (${pfPct(c.gpPct)})`, `Net income: ${pfMoney(c.ni)} (${pfPct(c.niPct)})`, ``, `Hours per month by role:`, ...c.lab.filter((r) => r.hrs).map((r) => `  • ${r.label}: ${hbH(r.hrs)}`)].join("\n");
@@ -10188,14 +10231,14 @@ function pfFromSheet(ws) {
   const p = pfNew();
   p.f = { client: s("D2"), business: s("D3"), service: s("D4"), start: iso("D5"), minMonths: s("D6"), sales: s("D7"), director: s("D8"), ceo: s("D9") };
   p.rev = { rate: n("D12"), months: n("F12") === n("D6") ? "" : n("F12"), placeQty: n("F13"), placeRate: n("G13"), hourQty: n("F15"), hourRate: n("G15"), onceQty: n("F16"), onceRate: n("G16"), salary: n("K12") || "", roles: n("K15") || "" };
-  p.positions = []; for (let r = 18; r <= 24; r++) { const t = s("J" + r); if (t) p.positions.push(t); } if (!p.positions.length) p.positions = [""];
+  p.positions = []; const extra = []; for (let r = 18; r <= 24; r++) { const t = s("J" + r); if (!t) continue; const x = pfPosParse(t); if (x.count !== "") p.positions.push(x); else extra.push(t); } if (!p.positions.length) p.positions = [{ title: "", count: "" }];
   p.hpw = n("D23");
   PF_LAB.forEach(([k], i) => { p.labor[k] = n("D" + (26 + i)); });
   p.tech = { jeanieCalls: n("E41"), jeanieMonths: mo("F41"), geoMonths: n("F42"), jazzMonths: n("F43"), assessUsage: n("E44"), assessMonths: mo("F44"), phoneUsage: n("E45"), phoneMonths: mo("F45"), indeedDays: n("E49"), indeedMonths: mo("F49") };
   p.oh = n("G58"); p.rebate = n("G59");
   p.services = []; for (let r = 27; r <= 41; r++) { const t = s("J" + r); if (t) p.services.push({ name: t, amount: s("K" + r), status: "todo" }); } if (!p.services.length) p.services = [{ name: "", amount: "", status: "todo" }];
   const rt = s("J43"); if (PF_DD.returnType.includes(rt)) p.ret = { on: true, type: rt, last: "", extra: "", text: s("J45") };
-  p.notes = `Imported from the Excel tab “${ws.name.trim()}”.`;
+  p.src = ws.name.trim(); p.notes = extra.join("\n");
   return p;
 }
 async function pfPickFile(file) {
@@ -10210,7 +10253,11 @@ async function pfImpSave(btn) {
   try {
     await state.store.savePfSettings(set); PF.set = set;
     const pick = P.sheets.filter((s) => s.pick);
-    for (const s of pick) { await state.store.saveProforma(s.p.id, JSON.parse(JSON.stringify(s.p))); PF.list.push(s.p); }
+    for (const s of pick) {
+      const old = PF.list.find((x) => pfSrcOf(x) === s.p.src);
+      if (old) { if (old.flow && Object.keys(old.flow).length) continue; s.p.id = old.id; s.p.createdAt = old.createdAt || s.p.createdAt; PF.list = PF.list.filter((x) => x !== old); }   // same tab again: replace it, never duplicate
+      await state.store.saveProforma(s.p.id, JSON.parse(JSON.stringify(s.p))); PF.list.push(s.p);
+    }
     PF.imp = null; PF.view = "list"; renderPf(); toast(`Rates saved${pick.length ? ` · ${pick.length} pro forma${pick.length === 1 ? "" : "s"} imported` : ""}`, "var(--s-done)");
   } catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
 }
@@ -10240,8 +10287,8 @@ async function pfExport() {
   set("B14", "Other"); set("C15", "Hourly"); set("F15", pfN(v.hourQty)); set("G15", pfN(v.hourRate)); set("H15", F("ROUND(F15*G15,2)"));
   set("C16", "One Time Charge"); set("F16", pfN(v.onceQty)); set("G16", pfN(v.onceRate)); set("H16", F("ROUND(F16*G16,2)"));
   set("A17", "Total Revenue"); set("H17", F("SUM(H12:H16)")); set("A18", "Gross Profit %"); set("H18", F("ROUND(H55/H17,3)")); set("A19", "Net Income"); set("H19", F("H17-H61")); set("A20", "Net Income %"); set("H20", F("ROUND(H19/H17,3)"));
-  set("J12", "Salary Avg."); set("K12", pfN(v.salary)); set("J13", "Total Salary Recruited"); set("K13", F("K12*K15")); set("J14", "% of Total Cost"); set("K14", F("IFERROR(H17/K13,0)")); set("J15", "Roles"); set("K15", pfN(v.roles));
-  set("J17", "Positions:"); (p.positions || []).filter(Boolean).slice(0, 7).forEach((x, i) => set("J" + (18 + i), x));
+  set("J12", "Salary Avg."); set("K12", pfN(v.salary)); set("J13", "Total Salary Recruited"); set("K13", F("K12*K15")); set("J14", "% of Total Cost"); set("K14", F("IFERROR(H17/K13,0)")); set("J15", "Roles"); set("K15", pfRoles(p));
+  set("J17", "Positions:"); pfPos(p).filter((x) => x.title).slice(0, 7).forEach((x, i) => set("J" + (18 + i), `${pfN(x.count) || 1} - ${x.title}`));
   set("A22", "Cost of Sales"); set("B23", "Total Hours Per Week Proposed:"); set("D23", pfN(p.hpw)); set("B24", "Total Hours Per Month Expected:"); set("D24", F("4.33*D23"));
   set("B25", "Labor"); set("D25", "Hrs./Mo."); set("E25", "Qty"); set("F25", "Months"); set("H25", "Total");
   const ldRow = { acctmgr: 10, director: 11, lead: 12, recruiter: 13, coord: 14, mktg: 15, us: 16, sourcer: 17, php: 18 };
@@ -10281,7 +10328,8 @@ document.addEventListener("input", (e) => {
   if (!el.matches(".pf-ed [data-pf]") || el.type === "checkbox" || el.tagName === "SELECT") return;
   const p = pfCur(); if (!p) return; const path = el.dataset.pf;
   let val = el.value; if (el.type === "number") val = val === "" ? (/Months$/.test(path) || path === "oh" ? null : "") : Number(val);
-  pfSetPath(p, path, val); if (path === "f.client") { const h = $(".pf-top-t h1"); if (h) h.textContent = val || "New pro forma"; }
+  pfSetPath(p, path, val); if (/^positions\.\d+\.count$/.test(path)) { const rb = $(".pf-roles b"); if (rb) rb.textContent = pfRoles(p) || "—"; }
+  if (path === "f.client") { const h = $(".pf-top-t h1"); if (h) h.textContent = val || "New pro forma"; }
   pfLive(); pfQueueSave();
 });
 document.addEventListener("change", (e) => {
@@ -10305,13 +10353,17 @@ function pfRerender() { const y = window.scrollY; renderPf(); window.scrollTo(0,
 async function pfCopy(txt) { try { await navigator.clipboard.writeText(txt); toast("Copied", "var(--s-done)"); } catch { toast("Couldn't copy. Select the text and copy it.", "#E2632B"); } }
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element) || !t.closest("#pf-root")) return;
-  if (t.closest("[data-pf-new]")) { const p = pfNew(); PF.list.unshift(p); PF.id = p.id; PF.view = "edit"; PF.open = {}; PF.dirty = true; pfSaveNow(); renderPf(); window.scrollTo(0, 0); setTimeout(() => $('[data-pf="f.client"]')?.focus(), 50); return; }
-  const op = t.closest("[data-pf-open]"); if (op) { PF.id = op.dataset.pfOpen; PF.view = "edit"; PF.open = {}; PF.moreMonths = false; renderPf(); window.scrollTo(0, 0); return; }
-  if (t.closest("[data-pf-back]")) { pfSaveNow(); PF.view = "list"; renderPf(); return; }
+  if (t.closest("[data-pf-new]")) { const p = pfNew(); PF.list.unshift(p); PF.id = p.id; PF.view = "edit"; PF.open = { client: true, svc: false, lab: false, price: false, ret: true }; PF.tried = false; PF.moreMonths = false; renderPf(); window.scrollTo(0, 0); setTimeout(() => $('[data-pf="f.client"]')?.focus(), 50); return; }
+  const op = t.closest("[data-pf-open]"); if (op) { PF.id = op.dataset.pfOpen; PF.view = "edit"; PF.open = {}; PF.moreMonths = false; PF.tried = false; PF.backOpen = false; renderPf(); window.scrollTo(0, 0); return; }
+  if (t.closest("[data-pf-back]")) { const p = pfCur(); if (p && pfIsEmpty(p)) { clearTimeout(PF.timer); PF.dirty = false; PF.list = PF.list.filter((x) => x !== p); state.store.deleteProforma(p.id).catch(() => {}); } else pfSaveNow(); PF.view = "list"; renderPf(); return; }
   if (t.closest("[data-pf-rates]")) { PF.view = "rates"; PF.imp = null; renderPf(); return; }
   if (t.closest("[data-pf-ratesback]")) { PF.view = "list"; renderPf(); return; }
   if (t.closest("[data-pf-impsave]")) { pfImpSave(t.closest("[data-pf-impsave]")); return; }
   if (t.closest("[data-pf-ratessave]")) { pfRatesSave(t.closest("[data-pf-ratessave]")); return; }
+  const lv = t.closest("[data-pf-lv]"); if (lv) { PF.lv = lv.dataset.pfLv; renderPf(); return; }
+  const apid = t.closest("[data-pf-approveid]"); if (apid) { const q = PF.list.find((x) => x.id === apid.dataset.pfApproveid); if (q && pfIsApprover()) { PF.id = q.id; pfApprove(q); pfQueueSave(); pfSaveNow(); renderPf(); toast(`${q.f?.client || "Pro forma"} approved`, "var(--s-done)"); } return; }
+  if (t.closest("[data-pf-backopen]")) { const card = t.closest(".pf-ap"); card.querySelector(".pf-ap-back").hidden = false; t.closest("[data-pf-backopen]").hidden = true; card.querySelector("[data-pf-backnote]").focus(); return; }
+  const bk = t.closest("[data-pf-backok]"); if (bk) { const q = PF.list.find((x) => x.id === bk.dataset.pfBackok); if (q && pfIsApprover()) { PF.id = q.id; pfSendBack(q, bk.closest(".pf-ap").querySelector("[data-pf-backnote]").value.trim()); pfQueueSave(); pfSaveNow(); renderPf(); toast("Sent back", "var(--s-done)"); } return; }
   const fl = t.closest("[data-pf-f]"); if (fl) { PF.f = fl.dataset.pfF; renderPf(); return; }
   const sec = t.closest("[data-pf-sec]"); if (sec) { const k = sec.dataset.pfSec; const el = sec.closest(".pf-sec"); PF.open[k] = !el.classList.contains("is-open"); el.classList.toggle("is-open", PF.open[k]); return; }
   const as = t.closest("[data-pf-as]"); if (as) { PF.as = as.dataset.pfAs; const ed = $(".pf-ed"); if (ed) ed.dataset.as = PF.as; $$("[data-pf-as]").forEach((b) => b.classList.toggle("is-on", b === as)); return; }
@@ -10324,19 +10376,24 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-pf-moremonths]")) { PF.moreMonths = true; pfRerender(); setTimeout(() => $('[data-pf="rev.months"]')?.focus(), 30); return; }
   const mt = t.closest("[data-pf-mtab]"); if (mt) { PF.mail = mt.dataset.pfMtab; pfRerender(); return; }
   if (t.closest("[data-pf-end]")) { p.flow = p.flow || {}; if (p.flow.ended) delete p.flow.ended; else p.flow.ended = { by: state.user?.name || "", at: new Date().toISOString() }; pfQueueSave(); pfRerender(); return; }
-  if (t.closest("[data-pf-posadd]")) { p.positions = [...(p.positions || []), ""]; pfQueueSave(); pfRerender(); setTimeout(() => $(`[data-pf="positions.${p.positions.length - 1}"]`)?.focus(), 30); return; }
-  const prm = t.closest("[data-pf-posrm]"); if (prm) { p.positions.splice(Number(prm.dataset.pfPosrm), 1); if (!p.positions.length) p.positions = [""]; pfQueueSave(); pfRerender(); return; }
+  if (t.closest("[data-pf-posadd]")) { p.positions = [...pfPos(p), { title: "", count: "" }]; pfQueueSave(); pfRerender(); setTimeout(() => $(`[data-pf="positions.${p.positions.length - 1}.title"]`)?.focus(), 30); return; }
+  const prm = t.closest("[data-pf-posrm]"); if (prm) { p.positions = pfPos(p); p.positions.splice(Number(prm.dataset.pfPosrm), 1); if (!p.positions.length) p.positions = [{ title: "", count: "" }]; pfQueueSave(); pfRerender(); return; }
   if (t.closest("[data-pf-svcadd]")) { p.services = [...(p.services || []), { name: "", amount: "", status: "todo" }]; pfQueueSave(); pfRerender(); return; }
   const srm = t.closest("[data-pf-svcrm]"); if (srm) { p.services.splice(Number(srm.dataset.pfSvcrm), 1); if (!p.services.length) p.services = [{ name: "", amount: "", status: "todo" }]; pfQueueSave(); pfRerender(); return; }
   const sst = t.closest("[data-pf-svcst]"); if (sst) { const [i, k] = sst.dataset.pfSvcst.split(":"); p.services[Number(i)].status = k; p.services[Number(i)].statusBy = state.user?.name || ""; p.services[Number(i)].statusAt = new Date().toISOString(); pfQueueSave(); pfRerender(); return; }
   if (t.closest("[data-pf-langgen]")) { if (!p.ret?.type) { toast("Choose the returning client type first", "#E2632B"); return; } p.ret.text = pfLang(p); pfQueueSave(); pfRerender(); return; }
   const cp = t.closest("[data-pf-copy]"); if (cp) { pfCopy(p.ret?.text || ""); return; }
   const cm = t.closest("[data-pf-copymail]"); if (cm) { pfCopy(cm.dataset.pfCopymail === "team" ? pfMailTeam(p, pfCalc(p)) : pfMailDir(p, pfCalc(p))); return; }
+  if (t.closest("[data-pf-approve]")) { if (pfIsApprover()) { pfApprove(p); pfQueueSave(); pfRerender(); toast("Approved", "var(--s-done)"); } return; }
+  if (t.closest("[data-pf-sendback]")) { if (!pfIsApprover()) return; PF.backOpen = true; pfRerender(); setTimeout(() => $("#pf-backnote")?.focus(), 30); return; }
+  if (t.closest("[data-pf-backcancel]")) { PF.backOpen = false; pfRerender(); return; }
+  if (t.closest("[data-pf-backsend]")) { if (!pfIsApprover()) return; pfSendBack(p, ($("#pf-backnote")?.value || "").trim()); PF.backOpen = false; pfQueueSave(); pfRerender(); toast("Sent back", "var(--s-done)"); return; }
   const stp = t.closest("[data-pf-step]"); if (stp) {
     const k = stp.dataset.pfStep;
-    if (k === "submitted") { const ck = pfChecks(p, pfCalc(p)); if (!ck.canSubmit) { toast(`Fill these first: ${ck.miss.slice(0, 3).join(", ")}${ck.miss.length > 3 ? "…" : ""}`, "#E2632B"); PF.open.client = true; pfRerender(); return; } }
+    if (k === "submitted") { const ck = pfChecks(p, pfCalc(p)); if (!ck.canSubmit) { PF.tried = true; toast(`Fill these first: ${ck.miss.slice(0, 3).join(", ")}${ck.miss.length > 3 ? "…" : ""}`, "#E2632B"); PF.open.client = true; pfRerender(); return; } }
     if (k === "director") p.f.director = state.user?.name || "";   // the approver is whoever clicks
     if (k === "ceo") p.f.ceo = state.user?.name || "";
+    if (k === "submitted") delete p.back;
     p.flow = p.flow || {}; p.flow[k] = { by: state.user?.name || "", at: new Date().toISOString() }; pfQueueSave(); pfRerender(); return;
   }
   const un = t.closest("[data-pf-undo]"); if (un) { const i = PF_STEPS.findIndex((s) => s[0] === un.dataset.pfUndo); PF_STEPS.slice(i).forEach(([k]) => delete p.flow[k]); delete p.flow.ended; pfQueueSave(); pfRerender(); return; }
