@@ -9409,31 +9409,9 @@ function renderHours() {
   const rows = D.clients.map((cl) => ({ cl, v: hbView(cl) }));
   const act = rows.filter((r) => r.cl.active);
   const k = { active: act.length, week: act.reduce((a, r) => a + (r.cl.thisWeek || 0), 0), over: act.filter((r) => r.v.status === "over").length, low: act.filter((r) => r.v.status === "low").length, ending: rows.filter((r) => r.v.daysToEnd != null && r.v.daysToEnd >= 0 && r.v.daysToEnd <= 30).length };
-  const F = { active: ["Active", (r) => r.cl.active], over: ["Over hours", (r) => r.v.status === "over"], low: ["Running low", (r) => r.v.status === "low"], all: ["All clients", () => true] };
-  const q = HB.q.trim().toLowerCase();
-  const list = rows.filter(F[HB.f][1]).filter((r) => !q || `${r.cl.name} ${(r.cl.team || []).map((t) => t.who).join(" ")} ${r.cl.ops?.am || ""}`.toLowerCase().includes(q))
-    .sort((a, b) => (HB_ST[a.v.status][2] - HB_ST[b.v.status][2]) || (a.cl.left - b.cl.left));
-  const kpi = (n, l, f) => `<button type="button" class="sd-kpi" data-hb-f="${f}"><b>${n}</b><span>${l}</span></button>`;
+  const kpi = (n, l) => `<div class="sd-kpi hb-kpi"><b>${n}</b><span>${l}</span></div>`;
   root.innerHTML = `<div class="sd hb">${head}
     <section class="sd-kpis">${kpi(k.active, "Active clients", "active")}${kpi(hbH(k.week), "Hours scheduled this week", "active")}${kpi(k.over, "Over their hours", "over")}${kpi(k.low, "Under 2 weeks left", "low")}${kpi(k.ending, "Minimum term ends ≤ 30 days", "all")}</section>
-    <section class="hb-sec${HB.open.clients ? " is-open" : ""}" id="hb-clients">
-    <button type="button" class="hb-sec-h" data-hb-sec="clients" aria-expanded="${HB.open.clients ? "true" : "false"}"><span><b>Client hours</b><small>${k.active} active · ${k.over ? `<em class="is-bad">${k.over} over</em>` : `<em class="is-ok">none over</em>`}${k.low ? ` · <em class="is-low">${k.low} running low</em>` : ""}</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 18)}</button>
-    <div class="hb-sec-b"><div class="hb-sec-in">
-    <div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([key, [l, fn]]) => `<button type="button" class="sd-pbtn${HB.f === key ? " is-on" : ""}" data-hb-f="${key}">${l}<span>${rows.filter(fn).length}</span></button>`).join("")}</div>
-      <label class="sd-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}<input id="hb-q" type="search" placeholder="Search clients or people…" value="${esc(HB.q)}" autocomplete="off" /></label></div>
-    <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table hb-table">
-      <thead><tr><th>Client</th><th>Director · AM</th><th class="hb-r">Sold</th><th class="hb-r">Used</th><th>Left</th><th class="hb-r">This week</th><th class="hb-r">Weeks left</th><th>Start</th><th>Status</th></tr></thead>
-      <tbody>${list.map(({ cl, v }) => { const pct = cl.sold > 0 ? Math.max(0, Math.min(100, (cl.used / cl.sold) * 100)) : 0; const dir = (cl.team || []).find((t) => /director/i.test(t.role))?.who, am = (cl.team || []).find((t) => /src/i.test(t.role))?.who; return `<tr data-hb-open="${esc(cl.key)}" tabindex="0">
-        <td><b>${esc(cl.name)}</b>${cl.billing ? `<small class="hb-sub">${esc(cl.billing)}</small>` : ""}</td>
-        <td><span class="sd-muted">${esc([dir, am].filter(Boolean).map((x) => x.split(" ")[0]).join(" · ") || "—")}</span></td>
-        <td class="hb-r">${hbH(cl.sold)}</td><td class="hb-r">${hbH(cl.used)}</td>
-        <td><span class="hb-left"><b class="${cl.left < 0 ? "is-neg" : ""}">${hbH(cl.left)}</b><span class="hb-bar"><i style="width:${pct}%" class="${cl.left < 0 ? "is-over" : v.status === "low" ? "is-low" : ""}"></i></span></span></td>
-        <td class="hb-r">${cl.thisWeek ? hbH(cl.thisWeek) : "—"}</td>
-        <td class="hb-r">${v.weeksLeft != null ? (v.weeksLeft >= 10 ? Math.round(v.weeksLeft) : v.weeksLeft.toFixed(1)) : cl.left < 0 ? "0" : "—"}</td>
-        <td class="sd-nowrap">${esc(hbDay(v.start)) || "—"}</td>
-        <td>${sdChip(HB_ST[v.status][0], HB_ST[v.status][1])}</td></tr>`; }).join("")}</tbody></table></div>` : `<p class="sd-empty">No clients match.</p>`}</section>
-    <p class="hb-foot">“Used” counts hours on the weekly schedule through each client's “hours recorded until” date in the Schedule Maker. Weeks left = hours left ÷ this week's scheduled hours.</p>
-    </div></div></section>
     ${hbsHtml()}
   </div>`;
 }

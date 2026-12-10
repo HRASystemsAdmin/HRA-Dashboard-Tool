@@ -5486,3 +5486,6 @@ body.has-viewas { padding-bottom:64px; }
 .hbs-st.is-none { background: #F3F6FA; color: #7A8AA3; border-color: transparent; }
 .hbs-bar40.is-new i { border-right: 0; }
 @media (max-width: 1100px) { .hbs-th.hbs-cth { display: none; } .hbs-cr { grid-template-columns: 1fr auto auto; } .hbs-cr .hbs-cls { grid-column: 1 / -1; grid-row: 2; } }
+
+.hb-kpi { cursor: default; }
+.hb-kpi:hover { transform: none; }
