@@ -140,6 +140,10 @@
           <span class="rail-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9.5 2.5h5"/></svg></span>
           <span class="rail-text"><span class="rail-label">Hours bank</span><span class="rail-sub">Sold · used · left</span></span>
         </button>
+        <button class="rail-item" data-tool="proforma" aria-label="Pro forma" data-short="Pro forma" hidden>
+          <span class="rail-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M12.5 11.5h-2a1.25 1.25 0 0 0 0 2.5h1a1.25 1.25 0 0 1 0 2.5h-2M11 10.5v1M11 16.5v1"/></svg></span>
+          <span class="rail-text"><span class="rail-label">Pro forma</span><span class="rail-sub">Price · approve · invoice</span></span>
+        </button>
         <span class="rail-spacer" aria-hidden="true"></span>
         <button type="button" class="rail-more-btn" data-rail-more aria-expanded="false" aria-controls="rail-more" aria-label="Show more tools" title="More tools">
           <span class="rmb-line" aria-hidden="true"></span>
@@ -309,6 +313,10 @@
 
     <main class="main tool-hours" data-tool-panel="hours" hidden>
       <div id="hb-root"></div>
+    </main>
+
+    <main class="main tool-proforma" data-tool-panel="proforma" hidden>
+      <div id="pf-root"></div>
     </main>
     </div>
   </section>
