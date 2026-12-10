@@ -582,7 +582,32 @@ function hideBoot() {
 /* --------------------------------------------------------------------------
    Auth flow
    -------------------------------------------------------------------------- */
+/* ---------- "View as" (Super J admin only): preview the dashboard as another kind of user ---------- */
+const VIEWAS = [
+  ["super", "Super admin", "Like Aaron and Kristin: sees Super admin, minus what you hide"],
+  ["admin", "Admin · Account Manager", "Like Holly and Jeff: all requests, Assign courses, Org chart"],
+  ["member", "Team member · Recruiter", "Sees only their own requests and assigned training"],
+  ["staff", "Staffing desk", "Like Ryan: only the Staffing desk"]
+];
+let VIEW_AS = ""; try { VIEW_AS = sessionStorage.getItem("hra_view_as") || ""; } catch {}
+function setViewAs(v) {
+  VIEW_AS = v || ""; try { v ? sessionStorage.setItem("hra_view_as", v) : sessionStorage.removeItem("hra_view_as"); } catch {}
+  if (state.authUser) handleUser(state.authUser);
+  if (!v) toast("Back to your own view", "var(--s-done)");
+}
+function renderViewAsBar() {
+  let bar = $("#viewas-bar");
+  if (!VIEW_AS || !state.realOwner) { bar?.remove(); document.body.classList.remove("has-viewas"); return; }
+  if (!bar) { bar = document.createElement("div"); bar.id = "viewas-bar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+  document.body.classList.add("has-viewas");
+  bar.innerHTML = `<span class="va-dot"></span><span class="va-t">Viewing as <b>${esc(VIEWAS.find((x) => x[0] === VIEW_AS)?.[1] || "")}</b><small>Anything you save is still saved as you.</small></span>
+    <span class="va-seg">${VIEWAS.map(([k, l]) => `<button type="button" class="${k === VIEW_AS ? "is-on" : ""}" data-viewas="${k}">${esc(l.split(" · ")[0])}</button>`).join("")}</span>
+    <button type="button" class="va-exit" data-viewas="">Exit preview</button>`;
+}
+document.addEventListener("click", (e) => { const b = e.target instanceof Element && e.target.closest("[data-viewas]"); if (!b || !state.realOwner) return; const v = b.dataset.viewas; if (v !== VIEW_AS) setViewAs(v); });
+
 function handleUser(u) {
+  if (u) state.authUser = u;
   if (typeof CT !== "undefined") Object.assign(CT, { built: false, q: "", cat: "", open: null });
   const ctRoot = document.getElementById("contacts-root"); if (ctRoot) ctRoot.innerHTML = "";
   if (state.unsub) { state.unsub(); state.unsub = null; }
@@ -604,14 +629,17 @@ function handleUser(u) {
   }
 
   const email = lower(u.email);
-  const isAdmin = u.role ? u.role === "admin" : ADMINS.includes(email);
+  let isAdmin = u.role ? u.role === "admin" : ADMINS.includes(email);
   const isMember = isAdmin || (u.role ? true : MEMBERS.includes(email));
+  state.realOwner = isAdmin && SUPERS.includes(email) && OWNERS.includes(email);
+  const VA = state.realOwner ? VIEW_AS : "";
+  if (VA === "member") isAdmin = false;
 
   // Staffing desk people (config.js staffingDesk.users) who aren't on the team lists: they see only the Staffing desk.
-  if (STAFF.includes(email) && !ADMINS.includes(email) && !MEMBERS.includes(email) && u.role !== "admin" && SDC.enabled !== false) {
+  if ((STAFF.includes(email) && !ADMINS.includes(email) && !MEMBERS.includes(email) && u.role !== "admin" && SDC.enabled !== false) || VA === "staff") {
     state.user = { uid: u.uid, email, name: u.name || nameFromEmail(email) };
     state.user.baseName = state.user.name;
-    state.isAdmin = false; state.isSuper = false; state.staffOnly = true;
+    state.isAdmin = false; state.isSuper = false; state.isOwner = false; state.staffOnly = true;
     document.documentElement.classList.add("staff-only");
     refreshUserUI();
     showView("view-app");
@@ -619,6 +647,7 @@ function handleUser(u) {
     applyAccess();
     setTool("staffing", true);
     hideBoot();
+    renderViewAsBar();
     return;
   }
   state.staffOnly = false;
@@ -633,8 +662,8 @@ function handleUser(u) {
 
   state.user = { uid: u.uid, email, name: u.name || nameFromEmail(email) };
   state.isAdmin = isAdmin;
-  state.isSuper = isAdmin && SUPERS.includes(email);
-  state.isOwner = state.isSuper && OWNERS.includes(email);
+  state.isSuper = isAdmin && SUPERS.includes(email) && (!VA || VA === "super");
+  state.isOwner = state.isSuper && OWNERS.includes(email) && !VA;
   state.tab = "mine";
 
   state.user.baseName = state.user.name;
@@ -665,6 +694,7 @@ function handleUser(u) {
   hideBoot();
 
   state.unsub = state.store.watch(isAdmin ? "all" : "mine", state.user, onTickets);
+  renderViewAsBar();
 }
 
 function onTickets(list) {
@@ -2591,6 +2621,8 @@ function renderSuper() {
   const sjCard = state.isOwner ? `
       <section class="su-card su-sj">
         <div class="su-card-head"><h2><span class="su-sj-badge">J</span>Super J admin</h2><p>Only you see this. Choose what ${esc(whoElse)} can see as super admin${otherSupers.length === 1 ? "" : "s"}. You always see everything.</p></div>
+        <div class="sj-viewas"><span><strong>View as</strong><small>See the dashboard the way others do. A bar at the bottom lets you switch or exit anytime.</small></span>
+          <div class="sj-va-btns">${VIEWAS.map(([k, l, d]) => `<button type="button" data-viewas="${k}" title="${esc(d)}"><b>${esc(l)}</b><small>${esc(d)}</small></button>`).join("")}</div></div>
         <div class="su-tools">${SJ_ITEMS.map(([k, label, hint]) => { const hid = Boolean(SJ.hide[k]); return `
           <div class="su-tool">
             <span class="su-tool-ico">${svgI(hid ? '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.5 9.5 6-.5.8-1.6 2.2-3.1 3.5M6.6 7.6C4.7 8.9 3.2 10.8 2.5 12c1 1.5 4.5 6 9.5 6 1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>' : '<path d="M2.5 12c1-1.5 4.5-6 9.5-6s8.5 4.5 9.5 6c-1 1.5-4.5 6-9.5 6s-8.5-4.5-9.5-6z"/><circle cx="12" cy="12" r="3"/>', 19)}</span>

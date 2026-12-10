@@ -5422,3 +5422,25 @@ html.staff-only .user-profile { pointer-events: none; }
 .hbs-addl:hover { color: var(--ink); text-decoration: underline; }
 .hbs-pr { align-items: start; } .hbs-pn, .hbs-days, .hbs-tot, [data-hbs-pst] { padding-top: 2px; }
 @media (hover: none) { .hbs-li .hbs-cx { opacity: 1; } }
+
+/* ---------- View as (Super J admin preview) ---------- */
+.sj-viewas { display:grid; gap:10px; padding:14px 0 16px; margin-bottom:6px; border-bottom:1px solid var(--line, #e6e6e6); }
+.sj-viewas > span { display:flex; flex-direction:column; gap:2px; }
+.sj-viewas small { color:var(--muted, #6b7280); font-size:12px; }
+.sj-va-btns { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; }
+.sj-va-btns button { text-align:left; display:flex; flex-direction:column; gap:3px; padding:10px 12px; border:1px solid var(--line, #e3e3e3); border-radius:6px; background:var(--card, #fff); color:inherit; font:inherit; cursor:pointer; transition:border-color .15s, transform .15s, box-shadow .15s; }
+.sj-va-btns button:hover { border-color:var(--ink, #111); transform:translateY(-1px); box-shadow:0 4px 14px rgba(0,0,0,.06); }
+.sj-va-btns b { font-size:13px; font-weight:600; }
+.sj-va-btns small { font-size:11.5px; line-height:1.35; }
+#viewas-bar { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:9000; display:flex; align-items:center; gap:14px; padding:8px 8px 8px 14px; background:#111; color:#fff; border-radius:8px; box-shadow:0 10px 30px rgba(0,0,0,.25); font-size:13px; max-width:calc(100vw - 24px); flex-wrap:wrap; animation:vaIn .25s ease-out; }
+@keyframes vaIn { from { opacity:0; transform:translate(-50%, 8px); } to { opacity:1; transform:translate(-50%, 0); } }
+#viewas-bar .va-dot { width:8px; height:8px; border-radius:50%; background:#f5a524; box-shadow:0 0 0 3px rgba(245,165,36,.25); }
+#viewas-bar .va-t { display:flex; flex-direction:column; line-height:1.25; }
+#viewas-bar .va-t small { color:rgba(255,255,255,.6); font-size:11px; }
+#viewas-bar .va-seg { display:flex; background:rgba(255,255,255,.08); border-radius:6px; padding:2px; }
+#viewas-bar .va-seg button { background:none; border:0; color:rgba(255,255,255,.75); font:inherit; font-size:12px; padding:5px 10px; border-radius:4px; cursor:pointer; transition:background .15s, color .15s; }
+#viewas-bar .va-seg button:hover { color:#fff; }
+#viewas-bar .va-seg button.is-on { background:#fff; color:#111; }
+#viewas-bar .va-exit { background:none; border:1px solid rgba(255,255,255,.3); color:#fff; font:inherit; font-size:12px; padding:5px 10px; border-radius:5px; cursor:pointer; }
+#viewas-bar .va-exit:hover { background:rgba(255,255,255,.1); }
+body.has-viewas { padding-bottom:64px; }
