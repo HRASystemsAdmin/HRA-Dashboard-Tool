@@ -5736,3 +5736,4 @@ select.pf-in { padding-right: 26px; }
 .pf-ap-back { display: inline-flex; gap: 6px; } .pf-ap-back .pf-in { width: 260px; }
 @media (max-width: 900px) { .pf-ap-n { grid-template-columns: repeat(2, 1fr); } }
 .pf-vtabs { width: max-content; justify-self: start; display: flex; }
+.pf-ex { font: 700 10px var(--body); letter-spacing: .08em; text-transform: uppercase; color: #8A5A00; background: #FFF6E5; border: 1px solid #F5DE9C; padding: 2px 6px; border-radius: 3px; vertical-align: 3px; }

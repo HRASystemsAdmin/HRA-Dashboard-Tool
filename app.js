@@ -10013,19 +10013,36 @@ function pfListHtml() {
     ${multi.length ? `<section class="sd-card pf-agr"><h3>Clients with more than one agreement</h3><p class="sd-cap">Each agreement keeps its own hours and months, so nobody has to dig through email to know what was sold.</p>${multi.map(([cl, a]) => `<div class="pf-agr-r"><b>${esc(cl)}</b><span>${a.map((r) => `<button type="button" data-pf-open="${esc(r.p.id)}">${hbH(r.c.hpw)} h/wk × ${r.c.months} mo · from ${esc(pfDate(r.p.f?.start))}</button>`).join("")}</span></div>`).join("")}</section>` : ""}`;
 }
 
+// Example pro forma waiting for approval (to test Aaron's view). Clearly marked; delete it like any other.
+function pfSample() {
+  const p = pfNew(); const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));   // next Monday
+  Object.assign(p, { sample: true,
+    f: { client: "Sunrise Heating & Air (EXAMPLE)", contact: "Mike", business: "Home Services", service: "Fractional", start: hbIso(d), minMonths: "3", sales: "Drew Epperson", director: "", ceo: "" },
+    rev: { rate: 125, months: "", placeQty: 0, placeRate: 0, hourQty: 0, hourRate: 0, onceQty: 0, onceRate: 0, salary: 65000, roles: "" },
+    positions: [{ title: "HVAC Service Technician", count: 2 }, { title: "Customer Service Rep", count: 1 }], hpw: 15,
+    labor: { ...Object.fromEntries(PF_LAB.map(([k]) => [k, 0])), am: 30, php1: 34.95 },
+    tech: { jeanieCalls: 100, jeanieMonths: null, geoMonths: 0, jazzMonths: 0, assessUsage: 0, assessMonths: null, phoneUsage: 0, phoneMonths: null, indeedDays: 5, indeedMonths: null },
+    oh: null, rebate: 0.07,
+    services: [{ name: "Recruiting Only (Full-Cycle Recruitment)", amount: "3 months", status: "todo" }, { name: "Jeanie AI", amount: "3 months", status: "todo" }, { name: "Sponsored Job Ads: Recruitment Marketing", amount: "", status: "todo" }],
+    notes: "Example to test the approval view. Delete it when you're done.",
+    flow: { submitted: { by: "Drew Epperson", at: new Date().toISOString() } } });
+  return p;
+}
+async function pfAddSample() { const p = pfSample(); PF.list.unshift(p); PF.id = p.id; PF.dirty = true; await pfSaveNow(); PF.lv = "approve"; PF.view = "list"; renderPf(); toast("Example added: Sunrise Heating & Air", "var(--s-done)"); }
+
 /* --- Aaron's approval view: everything he needs to say yes or no, on one card --- */
 function pfApprovalsHtml(waiting, tabs) {
   const me = pfIsApprover();
   const card = ({ p, c }) => { const ck = pfChecks(p, c); const bad = ck.list.filter((x) => !x.ok); const sub = p.flow?.submitted;
     return `<article class="pf-ap" data-pf-card="${esc(p.id)}">
-      <div class="pf-ap-h"><div><h3>${esc(p.f?.client || "Untitled")}</h3><small>${esc([p.f?.service, p.f?.business, p.ret?.on ? "Returning client" : ""].filter(Boolean).join(" · "))}</small></div><small>Sent by ${esc(sub?.by || p.f?.sales || "—")} · ${esc(pfDate(sub?.at))}</small></div>
+      <div class="pf-ap-h"><div><h3>${esc(p.f?.client || "Untitled")}${p.sample ? ` <span class="pf-ex">Example</span>` : ""}</h3><small>${esc([p.f?.service, p.f?.business, p.ret?.on ? "Returning client" : ""].filter(Boolean).join(" · "))}</small></div><small>Sent by ${esc(sub?.by || p.f?.sales || "—")} · ${esc(pfDate(sub?.at))}</small></div>
       <div class="pf-ap-n"><div><span>Per month</span><b>${pfMoney(c.feeMonth, 0)}</b><small>${pfMoney(pfN(p.rev?.rate), 0)}/hr × ${hbH(c.hpw)} h/wk</small></div><div><span>Months</span><b>${c.months}</b><small>starts ${esc(pfDate(p.f?.start))}</small></div><div><span>Total revenue</span><b>${pfMoney(c.revenue, 0)}</b></div>
         <div class="${c.gpPct >= PF_TARGET.gp ? "is-ok" : "is-bad"}"><span>Gross profit</span><b>${pfPct(c.gpPct)}</b><small>needs 50%+</small></div><div class="${c.niPct >= PF_TARGET.ni ? "is-ok" : "is-bad"}"><span>Net income</span><b>${pfPct(c.niPct)}</b><small>${pfMoney(c.ni, 0)} · needs 15.5%+</small></div></div>
       <p class="pf-ap-d">${esc([pfPosList(p).join(", "), (p.services || []).filter((s) => s.name).map((s) => s.name.replace(/: Recruitment Marketing$/, "")).join(", ")].filter(Boolean).join(" · ") || "—")}</p>
       ${bad.length ? `<ul class="pf-checks">${bad.map((x) => `<li class="is-warn">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="pf-ap-ok">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}Meets every rule</p>`}
       <div class="pf-ap-a"><button type="button" class="pf-link" data-pf-open="${esc(p.id)}">See everything</button>${me ? `<span class="pf-ap-back" hidden><input class="pf-in" type="text" placeholder="What should change?" data-pf-backnote /><button type="button" class="btn btn-ghost" data-pf-backok="${esc(p.id)}">Send back</button></span><button type="button" class="btn btn-ghost" data-pf-backopen>Send back</button><button type="button" class="btn btn-primary" data-pf-approveid="${esc(p.id)}">Approve</button>` : `<span class="pf-wait">Only Aaron can approve</span>`}</div>
     </article>`; };
-  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Approvals</h1><p class="hero-sub">${me ? "Pro formas waiting for your OK. Everything you need is on each card." : "Pro formas waiting for Aaron."}</p></div></header>
+  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Approvals</h1><p class="hero-sub">${me ? "Pro formas waiting for your OK. Everything you need is on each card." : "Pro formas waiting for Aaron."}</p></div>${state.isOwner ? `<div class="hb-headr"><button type="button" class="btn btn-ghost" data-pf-sample>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add an example</button></div>` : ""}</header>
     ${waiting.length ? `<div class="pf-aps">${waiting.map(card).join("")}</div>` : `<div class="sd-card pf-empty"><p>Nothing is waiting for approval.</p></div>`}`;
 }
 
@@ -10360,6 +10377,7 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-pf-ratesback]")) { PF.view = "list"; renderPf(); return; }
   if (t.closest("[data-pf-impsave]")) { pfImpSave(t.closest("[data-pf-impsave]")); return; }
   if (t.closest("[data-pf-ratessave]")) { pfRatesSave(t.closest("[data-pf-ratessave]")); return; }
+  if (t.closest("[data-pf-sample]")) { if (state.isOwner) pfAddSample(); return; }
   const lv = t.closest("[data-pf-lv]"); if (lv) { PF.lv = lv.dataset.pfLv; renderPf(); return; }
   const apid = t.closest("[data-pf-approveid]"); if (apid) { const q = PF.list.find((x) => x.id === apid.dataset.pfApproveid); if (q && pfIsApprover()) { PF.id = q.id; pfApprove(q); pfQueueSave(); pfSaveNow(); renderPf(); toast(`${q.f?.client || "Pro forma"} approved`, "var(--s-done)"); } return; }
   if (t.closest("[data-pf-backopen]")) { const card = t.closest(".pf-ap"); card.querySelector(".pf-ap-back").hidden = false; t.closest("[data-pf-backopen]").hidden = true; card.querySelector("[data-pf-backnote]").focus(); return; }
