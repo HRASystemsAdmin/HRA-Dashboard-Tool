@@ -2531,13 +2531,14 @@ const SJ_ITEMS = [
   ["superPage", "Super admin page", "The whole Super admin tab. They'd see the dashboard like a regular admin."],
   ["staffing", "Staffing desk", "The Staffing desk in the menu."],
   ["present", "Presentation", "The presentation, in Super admin and in the menu. Also hides it from admins."],
+  ["newhire", "New hire training", "The new hire paths in Training. Hide = only you see them (for everyone, not just super admins)."],
   ["hoursbank", "Hours bank", "Hours sold, used and left per client. Locked in the database too."],
   ["needs", "Needs assessment", "The Needs assessment page in the menu. Locked in the database too, not just hidden."],
   ["tools", "Tools", "The switches that choose who sees each tool. Locked in the database too."],
   ["people", "People", "The list of everyone with access."],
   ["archive", "Archived requests", "Erasing archived requests."]
 ];
-const SJ_DEFAULT = { superPage: false, staffing: true, hoursbank: true, present: true, needs: true, tools: false, people: false, archive: false };
+const SJ_DEFAULT = { superPage: false, staffing: true, newhire: true, hoursbank: true, present: true, needs: true, tools: false, people: false, archive: false };
 const SJ = { hide: { ...SJ_DEFAULT }, loaded: false, unsub: null };
 // True when this part should be hidden for the signed-in person. Until the setting loads, hide (safer).
 const sjHidden = (k) => !state.isOwner && (!SJ.loaded || Boolean(SJ.hide[k]));
@@ -5482,7 +5483,7 @@ const TR_ICONS = {
 const trColor = (c) => CT_COLORS[c] || CT_COLORS.navy;
 const linkUrl = (key) => (TR.links || {})[key] || "";
 const courseById = (id) => (TR.courses || []).find((c) => c.id === id && !c.hidden);
-const visibleCourses = () => (TR.courses || []).filter((c) => !c.hidden);
+const visibleCourses = () => (TR.courses || []).filter((c) => !c.hidden && !(c.draft && sjHidden(c.draft)));   // drafts: only the Super J admin until shown
 /* Who sees which course. Admins pick in "Assign courses"; saved in training_assign/main.
    Without a saved choice, a course is only for assigned people (nobody yet), unless training.js says assign: "everyone". */
 const TRA = { data: null, unsub: null, known: null };

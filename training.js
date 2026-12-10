@@ -22,6 +22,8 @@
                       everyone, always, and show in the Account setup section.
                       Guides have no quick checks (quiz steps are skipped in guides).
                       pdf: "assets/..."  makes the download button "Download as PDF" with that file.
+   Drafts:            draft: "newhire"  keeps a course visible only to the Super J admin until it's set to Show
+                      in Super admin → Super J admin → "New hire training".
    Links: { label, key } uses links below · { label, url } a direct address · { label, course } opens another course.
    ========================================================================== */
 
@@ -200,6 +202,7 @@
     },
 
     categories: [
+      { id: "paths", label: "New hire paths", sub: "One path for contractors and one for full-time employees, then a track for each role." },
       { id: "onboarding", label: "Onboarding" },
       { id: "setup", label: "Account setup", sub: "Step-by-step guides to set up your accounts and apps. Available to everyone." },
       { id: "guides", label: "Training guides" },
@@ -347,6 +350,98 @@
         ]
       },
       /* ---------------- ACCOUNT SETUP GUIDES (not courses: everyone can open them) ---------------- */
+      /* ---------- NEW HIRE PATHS (draft: only the Super J admin sees these until "New hire training" is set to Show) ---------- */
+      {
+        id: "newhire-contractor", category: "paths", draft: "newhire", icon: "rocket", color: "orange",
+        title: "New Hire Training · Contractor", minutes: 60,
+        summary: "The contractor path from the New Hire Training Guide: culture, tools, compliance, the recruiting basics and how we work.",
+        pdf: "assets/training/newhire/New_Hire_Training_Guide_Contractor.pdf",
+        modules: [
+          culture("awards"),
+          tools("contractor"),
+          { id: "learning", title: "Learning", steps: [
+            { id: "workable-academy", type: "resources", visual: "recruiting", title: "Workable is our ATS",
+              text: "Workable Academy is an online course that walks you through the system. Sign up, then start with the courses.",
+              items: [
+                { title: "Workable Academy: courses", note: "Online courses", url: L.workableAcademy },
+                { title: "Getting started with Workable Academy", note: "How to sign up", url: L.workableStart }
+              ] },
+            { id: "udemy", type: "content", title: "Udemy training",
+              text: "Your Udemy courses, in this order. Start on Day 2 and keep going through the week.",
+              bullets: [
+                "Compliance · Cyber Security Awareness Training (1 h 27 min)",
+                "Compliance · Preventing Workplace Harassment 101 (19 min)",
+                "Compliance · Overcome Unconscious Bias in Hiring (1 h 22 min)",
+                "Working well as a team · Working Remotely: How to Succeed in the New Workplace (2 h 6 min)",
+                "Working well as a team · Feedback is Fuel (32 min)",
+                "Working well as a team · Goal Crushing: Use OKRs to Achieve Business Results (32 min)",
+                "Working well as a team · Write Magnetic Emails (1 h 32 min)",
+                "AI Literacy at Work: Essential Skills for Every Employee (54 min)"
+              ],
+              callout: { tone: "info", text: "Compliance courses come first. Let your manager know when each one is done." } }
+          ] },
+          jobBasics(),
+          { id: "work", title: "Work", steps: [
+            firstAssignment(true),
+            templates(["Interview", "Job posting", "Submissions", "Communications"]),
+            ...candidateMgmt(),
+            { id: "home-services", type: "content", visual: "trades", title: "Home Services",
+              text: "Most of our clients are in home services. Your trainer will walk you through:",
+              chips: ["Typical roles", "Responsibilities", "Pay scales", "Commission", "Why home services is unique"] },
+            responsibility(["Candidate submission templates", "Weekly Account Manager updates", "Account Manager expectations", "Time blocking"]),
+            done("You've finished the contractor training guide. Keep the First 5 Days checklist handy, and welcome to the team!")
+          ] }
+        ]
+      },
+      {
+        id: "newhire-5days-contractor", category: "paths", draft: "newhire", icon: "check", color: "navy",
+        title: "First 5 Days · Contractor checklist", minutes: 10,
+        summary: "Day by day: what to set up, learn and practice in your first week. Items marked Full Recruiter don't apply if you're sourcing-only.",
+        pdf: "assets/training/newhire/HRA_Contractor_New_Hire_Checklist_5_Days.pdf",
+        modules: [
+          { id: "before", title: "Before Day 1", steps: [
+            { id: "how", type: "content", visual: "roadmap", title: "Your first 5 days",
+              text: "Each day has its own checklist. Tick a day when everything on it is done, and meet briefly with your manager or Director each day for feedback.",
+              callout: { tone: "info", text: "Items marked “Full Recruiter” don't apply if you're sourcing-only." } },
+            { id: "manager-prep", type: "content", title: "Before Day 1: your manager prepares",
+              text: "Your manager sets these up before you start, so everything works on Day 1:",
+              bullets: ["Your email, then access to Workable, JazzHR, Zoom, Udemy, Classet (Jeanie) and Indeed", "QuickBooks Time and contractor invoicing access", "Daily 15-minute feedback check-ins for Days 1–5"] }
+          ] },
+          { id: "day1", title: "Day 1", steps: [
+            { id: "d1", type: "action", title: "Day 1: company, systems and tool setup",
+              bullets: ["Review “Our Values, Our Mission, Our Legacy”", "Review “The Ideal Team Player” by Patrick Lencioni (book review within 1 month)", "Walk through the HRA Team Site; review the employee contact list", "Confirm access to Community Shared Resources", "Set up your HRA email signature", "Download and test the Zoom Workplace app; set your Zoom virtual background", "Set up Microsoft Authenticator", "Confirm Remote Desktop access for LinkedIn; set your cover photo", "Set up Workable (ATS) access and verify your email", "Confirm access to Classet and review Jeanie", "Know the IT escalation path: manager or Director first, then it@hunterrecruitment.net"],
+              callout: { tone: "info", text: "Day One goal: every tool set up, working, and with the right access." },
+              confirm: "Everything on Day 1 is done" }
+          ] },
+          { id: "day2", title: "Day 2", steps: [
+            { id: "d2", type: "action", title: "Day 2: compliance and recruiting fundamentals",
+              bullets: ["Review company recruiting policies", "Start Udemy training", "Job description vs. job posting; what is applicant tracking?", "Recruiter daily workflow and time blocking", "Set up contractor invoicing (due Mondays by 10:30 am ET) and QuickBooks time entry, if needed", "Set up a free Calendly account"],
+              links: [{ label: "Calendly", url: L.calendly }, { label: "Video: setting up Calendly", url: L.calendlyVideo }],
+              confirm: "Everything on Day 2 is done" }
+          ] },
+          { id: "day3", title: "Day 3", steps: [
+            { id: "d3", type: "action", title: "Day 3: candidate sourcing and phone screens",
+              bullets: ["Continue Udemy training", "Kick off your first sourcing assignment", "Load a candidate into Workable (Full Recruiter)", "Phone screen setup and sending interview invites (Full Recruiter)", "Phone screen process: intro, finding the pain point, STAR method (Full Recruiter)", "After the phone screen: update status, submit, confirm the next interview, 48-hour follow-up (Full Recruiter)"],
+              confirm: "Everything on Day 3 is done" }
+          ] },
+          { id: "day4", title: "Day 4", steps: [
+            { id: "d4", type: "action", title: "Day 4: templates, industry knowledge and shadowing",
+              bullets: ["Review candidate communication, job posting and interview templates", "Review submission templates (Full Recruiter)", "Home Services industry overview: roles, pay, why it's unique", "Recruiter responsibility: weekly Account Manager updates, time blocking; confirm the update format", "Shadow a teammate's phone screen (Full Recruiter)", "Continue your first sourcing assignment"],
+              confirm: "Everything on Day 4 is done" }
+          ] },
+          { id: "day5", title: "Day 5", steps: [
+            { id: "d5", type: "action", title: "Day 5: practice and check-in",
+              bullets: ["Run a phone screen with a teammate listening in (Full Recruiter)", "Complete your first sourcing assignment", "End-of-Day-5 check-in with your manager"],
+              confirm: "Everything on Day 5 is done" },
+            { id: "able", type: "content", visual: "explore", title: "By the end of Day 5, you can…",
+              bullets: ["Use HRA's systems and tools on your own", "Run keyword and Boolean searches to source candidates", "Explain the Home Services recruiting market", "Communicate with candidates and Account Managers using HRA processes and templates", "Manage candidates in the ATS end to end, including phone screens and submissions (Full Recruiter)"] },
+            done("Your first week is complete. Great work, and welcome to the team!")
+          ] }
+        ]
+      },
+      { id: "newhire-fulltime", category: "paths", draft: "newhire", soon: true, icon: "rocket", color: "navy", title: "New Hire Training · Full-time", summary: "The full-time employee path. Waiting on the full-time presentation and checklist." },
+      { id: "track-recruiter", category: "paths", draft: "newhire", soon: true, icon: "search", color: "teal", title: "Recruiter track", summary: "After the new hire path: the full interviewing process, start to finish, recorded, from sourcing to a submittal." },
+      { id: "track-am", category: "paths", draft: "newhire", soon: true, icon: "hands", color: "purple", title: "Account Manager track", summary: "After the new hire path: what account managers need to know." },
       {
         id: "setup-windows365", kind: "guide", category: "setup", icon: "monitor", color: "navy",
         title: "Windows 365 Setup", minutes: 10,
