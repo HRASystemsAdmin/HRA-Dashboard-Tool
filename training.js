@@ -439,9 +439,6 @@
           ] }
         ]
       },
-      { id: "newhire-fulltime", category: "paths", draft: "newhire", soon: true, icon: "rocket", color: "navy", title: "New Hire Training · Full-time", summary: "The full-time employee path. Waiting on the full-time presentation and checklist." },
-      { id: "track-recruiter", category: "paths", draft: "newhire", soon: true, icon: "search", color: "teal", title: "Recruiter track", summary: "After the new hire path: the full interviewing process, start to finish, recorded, from sourcing to a submittal." },
-      { id: "track-am", category: "paths", draft: "newhire", soon: true, icon: "hands", color: "purple", title: "Account Manager track", summary: "After the new hire path: what account managers need to know." },
       {
         id: "setup-windows365", kind: "guide", category: "setup", icon: "monitor", color: "navy",
         title: "Windows 365 Setup", minutes: 10,
