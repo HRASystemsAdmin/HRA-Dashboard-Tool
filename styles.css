@@ -5444,3 +5444,45 @@ html.staff-only .user-profile { pointer-events: none; }
 #viewas-bar .va-exit { background:none; border:1px solid rgba(255,255,255,.3); color:#fff; font:inherit; font-size:12px; padding:5px 10px; border-radius:5px; cursor:pointer; }
 #viewas-bar .va-exit:hover { background:rgba(255,255,255,.1); }
 body.has-viewas { padding-bottom:64px; }
+
+/* ---------- Hours bank: expandable sections + client scheduler ---------- */
+.hb-sec { margin-top: 16px; border: 1px solid var(--sd-line); border-radius: 8px; background: rgba(255,255,255,.7); }
+.hb-sec.hbs { padding-top: 0; border-top: 1px solid var(--sd-line); display: block; margin-top: 16px; }
+.hb-sec-h { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 20px; background: none; border: 0; cursor: pointer; text-align: left; font: inherit; color: var(--ink); border-radius: 8px; transition: background .15s; }
+.hb-sec-h:hover { background: rgba(10,30,63,.03); }
+.hb-sec-h > span { display: flex; flex-direction: column; gap: 3px; }
+.hb-sec-h b { font: 700 19px var(--display); letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
+.hb-sec-h small { font-size: 12.5px; color: #6B7A93; }
+.hb-sec-h em { font-style: normal; font-weight: 600; }
+.hb-sec-h em.is-bad { color: #C0392B; } .hb-sec-h em.is-ok { color: #1E7F4F; } .hb-sec-h em.is-low { color: #A15C00; }
+.hb-sec-h svg { color: #6B7A93; transition: transform .3s var(--ease-out, ease); flex: none; }
+.hb-sec.is-open > .hb-sec-h svg { transform: rotate(180deg); }
+.hb-sec-b { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .35s var(--ease-out, ease); }
+.hb-sec.is-open > .hb-sec-b { grid-template-rows: 1fr; }
+.hb-sec-in { overflow: hidden; min-height: 0; padding: 0 20px; display: grid; gap: 14px; opacity: 0; transition: opacity .25s, padding .35s; }
+.hb-sec.is-open .hb-sec-in { padding: 4px 20px 20px; opacity: 1; }
+.hb-sec.is-open .hb-sec-in { overflow: visible; }
+.hb-sec .hb-foot { margin: 0; }
+.hbs-th.hbs-cth, .hbs-cr { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 2.6fr) 110px 150px; gap: 16px; align-items: start; padding: 0 22px; }
+.hbs-th.hbs-cth { padding-top: 12px; padding-bottom: 10px; }
+.hbs-cr { padding-top: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--sd-line); border-left: 3px solid transparent; transition: background .2s, border-color .2s; }
+.hbs-cr:last-child { border-bottom: 0; }
+.hbs-cr.is-bad { background: #FFF7F7; border-left-color: #E5484D; }
+.hbs-cr.is-warn { background: #FFFAF5; border-left-color: #F26A26; }
+.hbs-cr.is-low { border-left-color: #E0A100; }
+.hbs-cr.is-none { opacity: .72; }
+.hbs-cr.is-bad .hbs-tot b { color: #C0392B; }
+.hbs-cr .hbs-pn, .hbs-cr .hbs-tot, .hbs-cr [data-hbs-cst] { padding-top: 0; }
+.hbs-cname { background: none; border: 0; padding: 0; font: 600 14px var(--body); color: var(--ink); cursor: pointer; text-align: left; }
+.hbs-cname:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hbs-csub { display: block; margin-top: 3px; font-size: 12px; color: #6B7A93; }
+.hbs-newtag { font-style: normal; font-size: 9.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #1D4FC4; background: #EAF1FF; padding: 1px 5px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; }
+.hbs-li-p .hbs-li-n { display: flex; flex-direction: column; white-space: normal; line-height: 1.3; }
+.hbs-ptag { font-size: 11.5px; color: #8494AC; font-weight: 500; }
+.hbs-ptag.is-pto { color: #B84A12; font-weight: 600; }
+.hbs-ptag.is-bad { color: #C0392B; font-weight: 600; }
+.hbs-st.is-warn { background: #FFF1E7; color: #B84A12; border-color: #FFD9BF; }
+.hbs-st.is-low { background: #FFF8E1; color: #8A5A00; border-color: #F5DE9C; }
+.hbs-st.is-none { background: #F3F6FA; color: #7A8AA3; border-color: transparent; }
+.hbs-bar40.is-new i { border-right: 0; }
+@media (max-width: 1100px) { .hbs-th.hbs-cth { display: none; } .hbs-cr { grid-template-columns: 1fr auto auto; } .hbs-cr .hbs-cls { grid-column: 1 / -1; grid-row: 2; } }
