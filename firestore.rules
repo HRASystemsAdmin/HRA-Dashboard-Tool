@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-14 (Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
+// RULES VERSION: 2026-12-14b (Admin queue for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -71,8 +71,8 @@ service cloud.firestore {
     }
 
     match /tickets/{ticketId} {
-      // Admins see everything; members only see their own requests.
-      allow read: if isAdmin()
+      // Super admins see everything; admins and members only see their own requests.
+      allow read: if isSuperAdmin()
                   || (isMember() && resource.data.createdBy.uid == request.auth.uid);
 
       // Members create requests as themselves, always starting as "open".
@@ -87,7 +87,7 @@ service cloud.firestore {
                     && (request.resource.data.type != 'new_employee' || isAdmin());
 
       // Admins change status. The requester may only add attachments (and record the email result) on their own request.
-      allow update: if (isAdmin()
+      allow update: if (isSuperAdmin()
                         && request.resource.data.createdBy == resource.data.createdBy)
                     || (isMember()
                         && resource.data.createdBy.uid == request.auth.uid
@@ -96,19 +96,19 @@ service cloud.firestore {
                         && (!('comments' in request.resource.data) || request.resource.data.comments.size() <= 300));
 
       // Admins can delete any request; employees can delete their own once it's completed.
-      allow delete: if isAdmin()
+      allow delete: if isSuperAdmin()
                     || (isMember()
                         && resource.data.createdBy.uid == request.auth.uid
                         && resource.data.status == 'completed');
 
       // Attachment data, split into pieces under 1 MB each.
       match /chunks/{chunkId} {
-        allow read:   if isAdmin() || (isMember() && ownerOf(ticketId) == request.auth.uid);
-        allow create: if (isAdmin() || (isMember() && ownerOf(ticketId) == request.auth.uid))
+        allow read:   if isSuperAdmin() || (isMember() && ownerOf(ticketId) == request.auth.uid);
+        allow create: if (isSuperAdmin() || (isMember() && ownerOf(ticketId) == request.auth.uid))
                       && request.resource.data.keys().hasOnly(['data'])
                       && request.resource.data.data is string
                       && request.resource.data.data.size() <= 800000;
-        allow delete: if isAdmin()
+        allow delete: if isSuperAdmin()
                       || (isMember()
                           && ticket(ticketId).createdBy.uid == request.auth.uid
                           && ticket(ticketId).status == 'completed');

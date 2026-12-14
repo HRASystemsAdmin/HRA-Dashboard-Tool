@@ -713,7 +713,7 @@ function handleUser(u) {
   setTool(savedTool, true);
   hideBoot();
 
-  state.unsub = state.store.watch(isAdmin ? "all" : "mine", state.user, onTickets);
+  state.unsub = state.store.watch(qAdmin() ? "all" : "mine", state.user, onTickets);   // only super admins see everyone's requests
   renderViewAsBar();
 }
 
@@ -724,7 +724,7 @@ function onTickets(list) {
   if (!first) {
     for (const t of list) {
       const prev = state.known.get(t.id);
-      if (prev === undefined && state.isAdmin && t.createdBy?.uid !== state.user.uid) {
+      if (prev === undefined && qAdmin() && t.createdBy?.uid !== state.user.uid) {
         notify({ kind: "ticket", title: "New request", body: `${t.createdBy?.name || "A colleague"}: ${t.title}`, action: () => { setTool("requests"); openTicket(t.id); } });
         flashIds.add(t.id);
       } else if (prev && prev !== t.status && t.createdBy?.uid === state.user.uid && t.assignee?.email !== state.user.email) {
@@ -753,6 +753,8 @@ const flashIds = new Set();
    Rendering
    -------------------------------------------------------------------------- */
 const GROUPS = CFG.groups || {};
+// The Admin queue (everyone's requests) is for super admins only. Admins see their own requests, like everyone else.
+const qAdmin = () => Boolean(state.isSuper);
 const canUseType = (t) => t && !t.hideInPicker && (!t.adminOnly || state.isAdmin);   // hideInPicker: created from its own page (e.g. Accounts)
 function typeLabel(key) {
   const t = CFG.requestTypes[key];
@@ -866,7 +868,7 @@ const PRI = { Urgent: 0, Soon: 1 };
 function getBoards() {
   const tabs = {};
   for (const [key, t] of Object.entries(CFG.requestTypes)) {
-    if (!t.adminTab) continue;
+    if (!t.adminTab || CFG.separateTabsOff !== false) continue;   // "New employees" tab is off for now: those requests show in the Admin queue
     const id = t.adminTab.id;
     tabs[id] ||= { id, label: t.adminTab.label, short: t.adminTab.short || t.adminTab.label, blurb: t.adminTab.blurb || "", types: [] };
     tabs[id].types.push(key);
@@ -911,7 +913,7 @@ function boardPanelHTML(b) {
 function buildBoards() {
   $$("[data-board-tab]").forEach((el) => el.remove());
   $$(".panel[data-board]").forEach((el) => el.remove());
-  BOARDS = state.isAdmin ? getBoards() : [];
+  BOARDS = qAdmin() ? getBoards() : [];
   const ind = $("#tabs .tab-indicator");
   for (const b of BOARDS) {
     boardState[b.id] = { filter: "active", search: "", archive: false };
@@ -961,7 +963,7 @@ function renderBoard(b) {
 }
 
 function renderQueue() {
-  if (!state.isAdmin) return;
+  if (!qAdmin()) return;
   BOARDS.forEach(renderBoard);
 }
 
@@ -1522,7 +1524,7 @@ function showUploadProgress(form, btn) {
 }
 
 /* ---- drawer section ---- */
-function canAttach(t) { return state.isAdmin || t.createdBy?.uid === state.user.uid; }
+function canAttach(t) { return qAdmin() || t.createdBy?.uid === state.user.uid; }
 
 function attachmentsHTML(t) {
   const list = t.attachments || [];
@@ -1639,7 +1641,7 @@ function checklistHTML(t) {
   return `<section class="ob">
     <div class="ob-head"><h3 class="drawer-h">Access removed</h3><span class="ob-count${all ? " is-done" : ""}">${n} of ${items.length}</span></div>
     <div class="ob-bar"><span style="width:${Math.round(n / items.length * 100)}%"></span></div>
-    <div class="ob-list">${items.map((i) => `<button type="button" class="ob-item${done[i] ? " is-on" : ""}" ${state.isAdmin ? `data-ob="${esc(i)}"` : "disabled"} aria-pressed="${Boolean(done[i])}">
+    <div class="ob-list">${items.map((i) => `<button type="button" class="ob-item${done[i] ? " is-on" : ""}" ${qAdmin() ? `data-ob="${esc(i)}"` : "disabled"} aria-pressed="${Boolean(done[i])}">
       <span class="st-box"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
       <span class="ob-name">${esc(i)}</span>${done[i] ? `<small>${esc(done[i].by?.split(" ")[0] || "")} · ${esc(new Date(done[i].at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</small>` : ""}</button>`).join("")}</div>
     ${all && t.status !== "completed" ? `<p class="ob-ready">All access removed. Mark the request as completed when you're done.</p>` : ""}
@@ -1648,14 +1650,14 @@ function checklistHTML(t) {
 /* Conversation on a request: the requester and admins talk without changing the status */
 function convoHTML(t) {
   const mine = (c) => c.byUid === state.user.uid, list = t.comments || [];
-  const canPost = state.isAdmin || t.createdBy?.uid === state.user.uid;
+  const canPost = qAdmin() || t.createdBy?.uid === state.user.uid;
   return `<section class="cv">
     <h3 class="drawer-h">Conversation${list.length ? ` <span class="cv-n">${list.length}</span>` : ""}</h3>
     <div class="cv-list">${list.length ? list.map((c, i) => `<div class="cv-msg${mine(c) ? " is-mine" : ""}" style="--i:${Math.min(i, 10)}">
         ${mine(c) ? "" : `<span class="cv-av">${avatarInner(c.by || "?", c.byUid, c.byEmail)}</span>`}
         <div class="cv-bubble"><div class="cv-meta"><strong>${esc(mine(c) ? "You" : c.by || "Someone")}</strong>${c.admin && !mine(c) ? `<span class="cv-tag">Admin</span>` : ""}<span>${esc(new Date(c.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</span></div><p>${esc(c.text)}</p></div>
       </div>`).join("") : `<p class="cv-empty">No messages yet. Ask a question or add details here; the status doesn't change.</p>`}</div>
-    ${canPost ? `<div class="cv-add"><textarea id="cv-text" rows="1" maxlength="2000" placeholder="${state.isAdmin && t.createdBy?.uid !== state.user.uid ? `Message ${esc((t.createdBy?.name || "the requester").split(" ")[0])}` : "Add details or reply"}"></textarea><button type="button" class="cv-send" data-cv-send aria-label="Send message"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></div>` : ""}
+    ${canPost ? `<div class="cv-add"><textarea id="cv-text" rows="1" maxlength="2000" placeholder="${qAdmin() && t.createdBy?.uid !== state.user.uid ? `Message ${esc((t.createdBy?.name || "the requester").split(" ")[0])}` : "Add details or reply"}"></textarea><button type="button" class="cv-send" data-cv-send aria-label="Send message"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></div>` : ""}
   </section>`;
 }
 async function sendComment() {
@@ -1668,7 +1670,7 @@ async function sendComment() {
   catch (e) { console.error(e); t.comments = t.comments.filter((x) => x !== c); renderDrawer(); toast(e?.code === "permission-denied" ? "Sending is blocked. Publish the latest firestore.rules." : "Couldn't send. Check your connection.", "#E2632B"); }
 }
 async function toggleChecklist(item) {
-  const t = state.tickets.find((x) => x.id === state.openId); if (!t || !state.isAdmin) return;
+  const t = state.tickets.find((x) => x.id === state.openId); if (!t || !qAdmin()) return;
   const cl = { ...(t.checklist || {}) }; const on = !cl[item];
   if (on) cl[item] = { by: state.user.name, at: new Date().toISOString() }; else delete cl[item];
   t.checklist = cl; renderDrawer();
@@ -1678,7 +1680,7 @@ async function toggleChecklist(item) {
 
 async function archiveTicket(on) {
   const t = state.tickets.find((x) => x.id === state.openId);
-  if (!t || !state.isAdmin) return;
+  if (!t || !qAdmin()) return;
   const now = new Date().toISOString();
   try {
     await state.store.update(t.id, { archived: on, archivedAt: on ? now : null, archivedBy: on ? state.user.name : null },
@@ -1856,7 +1858,7 @@ function emailHTML(t) {
     <span class="mailbox-text">${line}</span>
     ${OUTLOOK && canAttach(t)
       ? `<span class="mailbox-btns"><button type="button" class="btn-mini" data-draft="${esc(t.id)}">${st ? "Open email again" : "Open email"}</button><button type="button" class="btn-mini" data-copy-details="${esc(t.id)}">Copy details</button></span>`
-      : state.isAdmin ? `<button type="button" class="btn-mini" data-resend><span class="btn-text">${st?.sent ? "Send again" : "Send email"}</span><span class="spinner" aria-hidden="true"></span></button>` : ""}
+      : qAdmin() ? `<button type="button" class="btn-mini" data-resend><span class="btn-text">${st?.sent ? "Send again" : "Send email"}</span><span class="spinner" aria-hidden="true"></span></button>` : ""}
   </div>`;
 }
 
@@ -1897,7 +1899,7 @@ function renderDrawer() {
     </li>`).join("");
 
   let admin = "";
-  if (state.isAdmin) {
+  if (qAdmin()) {
     const actions = {
       open:        `<button class="btn btn-primary" data-set="in_progress">Take request</button><button class="btn btn-success" data-set="completed">Complete</button>`,
       in_progress: `<button class="btn btn-success" data-set="completed">Complete</button><button class="btn btn-ghost" data-set="open">Move back to submitted</button>`,
@@ -1920,7 +1922,7 @@ function renderDrawer() {
     <h2 class="drawer-title" id="drawer-title">${esc(t.title)}</h2>
     ${track(t.status)}
     <dl class="details">
-      <div class="detail"><dt>Requested by</dt><dd>${esc(t.createdBy?.name)}${state.isAdmin ? ` <span style="color:var(--muted)">${esc(t.createdBy?.email)}</span>` : ""}</dd></div>
+      <div class="detail"><dt>Requested by</dt><dd>${esc(t.createdBy?.name)}${qAdmin() ? ` <span style="color:var(--muted)">${esc(t.createdBy?.email)}</span>` : ""}</dd></div>
       <div class="detail"><dt>Type</dt><dd>${esc(typeLabel(t.type))}</dd></div>
       ${rows}
       ${(CFG.requestTypes[t.type]?.standardInfo || []).map((info) => `<div class="detail detail-std"><dt>${esc(info.label)}</dt><dd><ul class="std-lines">${(info.lines || []).map(([k, v]) => `<li><strong>${esc(k)}</strong><span>${esc(v)}</span></li>`).join("")}</ul></dd></div>`).join("")}
@@ -2116,7 +2118,7 @@ function bind() {
     }
     if (t.closest("[data-np-test]")) {
       unlockAudio();
-      const kind = state.isAdmin ? "ticket" : "done";
+      const kind = qAdmin() ? "ticket" : "done";
       if (windowsReady()) {
         chime(kind);
         const ok = desktopNotify({ kind, title: "HRA Dashboard test", body: "Windows notifications are working. This is how alerts and request updates will appear." }, true);
@@ -4869,11 +4871,11 @@ function notifItems() {
   }
   for (const t of state.tickets) {
     const created = toDate(t.createdAt).toISOString();
-    if (state.isAdmin && t.createdBy?.uid !== state.user.uid && new Date(created).getTime() > since)
+    if (qAdmin() && t.createdBy?.uid !== state.user.uid && new Date(created).getTime() > since)
       items.push({ id: "n:" + t.id, group: "more", kind: "ticket", title: `${t.createdBy?.name || "Someone"} sent a request`, text: t.title, who: t.createdBy?.name, whoUid: t.createdBy?.uid, whoEmail: t.createdBy?.email, at: created, open: () => { setTool("requests"); openTicket(t.id); } });
     for (const c of t.comments || []) {
       if (c.byUid === state.user.uid || !c.at || new Date(c.at).getTime() < since) continue;
-      if (t.createdBy?.uid === state.user.uid || state.isAdmin)
+      if (t.createdBy?.uid === state.user.uid || qAdmin())
         items.push({ id: "m:" + t.id + ":" + c.id, group: "more", kind: "ticket", title: `${c.by || "Someone"} sent a message`, text: `${ref(t.id)}: ${c.text.slice(0, 90)}`, who: c.by, whoUid: c.byUid, whoEmail: c.byEmail, at: c.at, open: () => { setTool("requests"); openTicket(t.id); } });
     }
     if (t.createdBy?.uid === state.user.uid) {
