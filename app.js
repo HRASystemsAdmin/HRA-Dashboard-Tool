@@ -10879,9 +10879,10 @@ function renderVideoCall() {
       <button type="button" class="vc-btn${VC.mic ? "" : " is-off"}" data-vc-mic title="Microphone">${svgI(VC.mic ? vcIcon.mic : vcIcon.micOff, 20)}</button>
       <button type="button" class="vc-btn${VC.cam ? "" : " is-off"}" data-vc-cam title="Camera">${svgI(VC.cam ? vcIcon.cam : vcIcon.camOff, 20)}</button>
       <button type="button" class="vc-btn${VC.screen ? " is-on" : ""}" data-vc-screen title="Share screen">${svgI(vcIcon.screen, 20)}</button>
+      <span class="vc-fxwrap"><button type="button" class="vc-btn${VCFX.mode !== "none" ? " is-on" : ""}" data-vc-fx title="Background">${svgI('<path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>', 20)}</button><div class="vc-fx" id="vc-fx" hidden></div></span>
       <button type="button" class="vc-btn is-end" data-vc-leave title="Leave">${svgI(vcIcon.end, 22)}</button>
     </div></div>`;
-  const lv = $("#vc-local"); if (lv && VC.local) lv.srcObject = VC.screen || VC.local;
+  if (VC.local) vcPreview(); vcFxMenu();
   const rv = $("#vc-remote"); if (rv && VC.remote) rv.srcObject = VC.remote;
   vcUi();
 }
@@ -10913,6 +10914,7 @@ async function vcStart(code, isNew) {
   VC.unRoom = state.store.callWatch(code, (room) => vcOnRoom(room));
   VC.beat = setInterval(() => state.store.callBeat(VC.code, VC.me.id).catch(() => {}), 30000);
   VC.tick = setInterval(vcTick, 1000);
+  if (VCFX.mode !== "none" && VC.cam) vcFxSet(VCFX.mode);   // use the background chosen last time
   addEventListener("pagehide", vcLeaveQuiet);
 }
 function vcOnRoom(room) {
@@ -10926,7 +10928,7 @@ function vcOnRoom(room) {
 function vcMakePeer() {
   const pc = new RTCPeerConnection({ iceServers: VC_ICE }); VC.pc = pc; VC.pending = [];
   VC.local.getTracks().forEach((t) => pc.addTrack(t, VC.local));
-  if (VC.screen) { const s = pc.getSenders().find((x) => x.track?.kind === "video"); s?.replaceTrack(VC.screen.getVideoTracks()[0]).catch(() => {}); }
+  { const s = pc.getSenders().find((x) => x.track?.kind === "video"); const tr = VC.screen ? VC.screen.getVideoTracks()[0] : vcCamTrack(); if (s && tr && tr !== s.track) s.replaceTrack(tr).catch(() => {}); }
   pc.onicecandidate = (e) => { if (e.candidate && VC.other) state.store.callSend(VC.code, { from: VC.me.id, to: VC.other.id, type: "ice", candidate: JSON.stringify(e.candidate.toJSON()) }).catch(() => {}); };
   pc.ontrack = (e) => { VC.remote = e.streams[0] || new MediaStream([e.track]); const rv = $("#vc-remote"); if (rv) rv.srcObject = VC.remote; };
   pc.onconnectionstatechange = () => {
@@ -10963,7 +10965,7 @@ function vcTick() {
   if (s >= 600 && !VC.warned) { VC.warned = true; toast("10 minutes. Time to wrap up?", "var(--s-progress)"); }
 }
 function vcClosePeer() { try { VC.pc?.close(); } catch {} VC.pc = null; VC.remote = null; VC.startAt = 0; const rv = $("#vc-remote"); if (rv) rv.srcObject = null; }
-function vcStopMedia() { [VC.local, VC.screen].forEach((s) => s?.getTracks().forEach((t) => t.stop())); VC.local = null; VC.screen = null; }
+function vcStopMedia() { vcFxStop(); VCFX.open = false; [VC.local, VC.screen].forEach((s) => s?.getTracks().forEach((t) => t.stop())); VC.local = null; VC.screen = null; }
 async function vcLeave() {
   if (VC.view !== "call") return;
   const code = VC.code, me = VC.me;
@@ -10976,7 +10978,7 @@ async function vcLeave() {
 function vcLeaveQuiet() { if (VC.view === "call") { state.store.callLeave(VC.code, VC.me.id).catch(() => {}); } }
 async function vcToggleScreen() {
   const sender = VC.pc?.getSenders().find((s) => s.track?.kind === "video");
-  if (VC.screen) { VC.screen.getTracks().forEach((t) => t.stop()); VC.screen = null; const cam = VC.local.getVideoTracks()[0]; if (sender && cam) await sender.replaceTrack(cam); renderVideoCall(); return; }
+  if (VC.screen) { VC.screen.getTracks().forEach((t) => t.stop()); VC.screen = null; const cam = vcCamTrack(); if (sender && cam) await sender.replaceTrack(cam); renderVideoCall(); return; }
   try {
     VC.screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
     const tr = VC.screen.getVideoTracks()[0]; tr.onended = () => { if (VC.screen) vcToggleScreen(); };
@@ -10993,6 +10995,90 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-vc-copy]")) { navigator.clipboard?.writeText(vcLink(VC.code)).then(() => toast("Link copied. Send it to the person you're calling.", "var(--s-done)"), () => toast(vcLink(VC.code))); return; }
   if (t.closest("[data-vc-leave]")) { vcLeave(); return; }
   if (t.closest("[data-vc-mic]")) { VC.mic = !VC.mic; VC.local?.getAudioTracks().forEach((x) => { x.enabled = VC.mic; }); renderVideoCall(); return; }
-  if (t.closest("[data-vc-cam]")) { if (!VC.local?.getVideoTracks().length) return; VC.cam = !VC.cam; VC.local.getVideoTracks().forEach((x) => { x.enabled = VC.cam; }); renderVideoCall(); return; }
+  if (t.closest("[data-vc-cam]")) { if (!VC.local?.getVideoTracks().length) return; VC.cam = !VC.cam; VC.local.getVideoTracks().forEach((x) => { x.enabled = VC.cam; }); if (VCFX.track) VCFX.track.enabled = VC.cam; renderVideoCall(); return; }
   if (t.closest("[data-vc-screen]")) { vcToggleScreen(); return; }
 });
+
+/* --- Background effects (blur / image). Runs only on this computer (MediaPipe, free, from jsDelivr). Nothing is uploaded. --- */
+const VC_MP = "https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/";
+const VC_BGS = [
+  ["none", "None"], ["blur", "Blur"], ["blur2", "More blur"],
+  ["navy", "Navy", "linear-gradient(135deg,#0A1E3F,#1F3B6E 60%,#2D6BFF)"],
+  ["light", "Light", "linear-gradient(135deg,#F7F9FC,#DCE6F5)"],
+  ["warm", "Warm", "linear-gradient(135deg,#F9E7D6,#F2B58A 55%,#E2632B)"]
+];
+const VCFX = { mode: (() => { try { return localStorage.getItem("hra_vc_bg") || "none"; } catch { return "none"; } })(), seg: null, loading: null, canvas: null, ctx: null, vid: null, track: null, timer: 0, busy: false, bg: null, open: false };
+function vcBgImage(mode) {
+  const c = document.createElement("canvas"); c.width = 640; c.height = 360; const x = c.getContext("2d");
+  if (mode === "custom") { try { const src = localStorage.getItem("hra_vc_bgimg"); if (src) { const im = new Image(); im.src = src; return im; } } catch {} }
+  const stops = { navy: ["#0A1E3F", "#1F3B6E", "#2D6BFF"], light: ["#F7F9FC", "#E9EFF7", "#DCE6F5"], warm: ["#F9E7D6", "#F2B58A", "#E2632B"] }[mode] || ["#333", "#333", "#333"];
+  const g = x.createLinearGradient(0, 0, 640, 360); g.addColorStop(0, stops[0]); g.addColorStop(0.6, stops[1]); g.addColorStop(1, stops[2]); x.fillStyle = g; x.fillRect(0, 0, 640, 360);
+  return c;
+}
+async function vcFxLoad() {
+  if (VCFX.seg) return VCFX.seg;
+  if (!VCFX.loading) VCFX.loading = (async () => {
+    if (!window.SelfieSegmentation) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = VC_MP + "selfie_segmentation.js"; s.crossOrigin = "anonymous"; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    const seg = new window.SelfieSegmentation({ locateFile: (f) => VC_MP + f });
+    seg.setOptions({ modelSelection: 1, selfieMode: false });
+    seg.onResults(vcFxDraw);
+    await seg.initialize();
+    VCFX.seg = seg; return seg;
+  })().catch((e) => { VCFX.loading = null; throw e; });
+  return VCFX.loading;
+}
+function vcFxDraw(r) {
+  const x = VCFX.ctx, c = VCFX.canvas; if (!x) return;
+  const w = c.width, h = c.height;
+  x.save(); x.clearRect(0, 0, w, h);
+  x.drawImage(r.segmentationMask, 0, 0, w, h);
+  x.globalCompositeOperation = "source-in"; x.drawImage(r.image, 0, 0, w, h);           // keep the person
+  x.globalCompositeOperation = "destination-over";                                        // then put the background behind
+  if (VCFX.mode === "blur" || VCFX.mode === "blur2") { x.filter = `blur(${VCFX.mode === "blur2" ? 18 : 8}px)`; x.drawImage(r.image, 0, 0, w, h); x.filter = "none"; }
+  else if (VCFX.bg) { const b = VCFX.bg, bw = b.naturalWidth || b.width, bh = b.naturalHeight || b.height, s = Math.max(w / bw, h / bh); x.drawImage(b, (w - bw * s) / 2, (h - bh * s) / 2, bw * s, bh * s); }
+  x.restore();
+}
+function vcVideoSender() { return VC.pc?.getSenders().find((s) => s.track?.kind === "video" || s.track === null); }
+const vcCamTrack = () => (VCFX.track && VCFX.mode !== "none" ? VCFX.track : VC.local?.getVideoTracks()[0]);
+async function vcFxSet(mode) {
+  VCFX.mode = mode; try { localStorage.setItem("hra_vc_bg", mode); } catch {}
+  const cam = VC.local?.getVideoTracks()[0];
+  if (mode === "none" || !cam) { vcFxStop(); if (cam && !VC.screen) await vcVideoSender()?.replaceTrack(cam).catch(() => {}); vcPreview(); vcFxMenu(); return; }
+  VCFX.bg = mode.startsWith("blur") ? null : vcBgImage(mode);
+  if (!VCFX.track) {
+    toast("Loading background…", "var(--s-progress)");
+    try { await vcFxLoad(); } catch (e) { console.error(e); toast("Backgrounds couldn't load on this computer.", "#E2632B"); VCFX.mode = "none"; vcFxMenu(); return; }
+    if (VC.view !== "call" || !VC.local) return;
+    const st = cam.getSettings(); VCFX.canvas = document.createElement("canvas"); VCFX.canvas.width = 640; VCFX.canvas.height = Math.round(640 * ((st.height || 360) / (st.width || 640)));
+    VCFX.ctx = VCFX.canvas.getContext("2d");
+    VCFX.vid = document.createElement("video"); VCFX.vid.muted = true; VCFX.vid.playsInline = true; VCFX.vid.srcObject = new MediaStream([cam]); await VCFX.vid.play().catch(() => {});
+    VCFX.track = VCFX.canvas.captureStream(24).getVideoTracks()[0];
+    const loop = async () => { if (!VCFX.track) return; if (!VCFX.busy && VCFX.vid.readyState >= 2) { VCFX.busy = true; try { await VCFX.seg.send({ image: VCFX.vid }); } catch {} VCFX.busy = false; } VCFX.timer = setTimeout(loop, 40); };
+    loop();
+  }
+  VCFX.track.enabled = VC.cam;
+  if (!VC.screen) await vcVideoSender()?.replaceTrack(VCFX.track).catch(() => {});
+  vcPreview(); vcFxMenu();
+}
+function vcFxStop() { clearTimeout(VCFX.timer); VCFX.track?.stop(); VCFX.track = null; if (VCFX.vid) VCFX.vid.srcObject = null; VCFX.vid = null; VCFX.ctx = null; VCFX.canvas = null; }
+function vcPreview() { const lv = $("#vc-local"); if (!lv) return; lv.srcObject = VC.screen || (VCFX.track && VCFX.mode !== "none" ? new MediaStream([VCFX.track]) : VC.local); lv.classList.toggle("is-screen", Boolean(VC.screen)); }
+function vcFxMenu() {
+  const m = $("#vc-fx"); if (!m) return; m.hidden = !VCFX.open;
+  const custom = (() => { try { return localStorage.getItem("hra_vc_bgimg"); } catch { return null; } })();
+  m.innerHTML = `${VC_BGS.map(([k, l, g]) => `<button type="button" class="vc-fx-t${VCFX.mode === k ? " is-on" : ""}" data-vc-bg="${k}" title="${l}" style="${g ? `background:${g}` : ""}">${k === "none" ? svgI('<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>', 18) : k.startsWith("blur") ? `<span class="vc-fx-blur${k === "blur2" ? " is-more" : ""}"></span>` : ""}<small>${l}</small></button>`).join("")}
+    ${custom ? `<button type="button" class="vc-fx-t${VCFX.mode === "custom" ? " is-on" : ""}" data-vc-bg="custom" style="background-image:url('${custom}');background-size:cover"><small>Yours</small></button>` : ""}
+    <label class="vc-fx-t vc-fx-up" title="Use your own picture">${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 18)}<small>Upload</small><input type="file" accept="image/*" data-vc-bgfile hidden /></label>`;
+}
+async function vcBgUpload(file) {
+  const url = URL.createObjectURL(file); const im = new Image(); im.src = url; await im.decode().catch(() => {});
+  const c = document.createElement("canvas"); const s = Math.min(1, 1280 / im.naturalWidth); c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s); c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+  try { localStorage.setItem("hra_vc_bgimg", c.toDataURL("image/jpeg", 0.82)); } catch { toast("That picture is too big. Try a smaller one.", "#E2632B"); return; }
+  vcFxSet("custom");
+}
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element)) return;
+  if (t.closest("[data-vc-fx]")) { VCFX.open = !VCFX.open; vcFxMenu(); return; }
+  const b = t.closest("[data-vc-bg]"); if (b) { vcFxSet(b.dataset.vcBg); return; }
+  if (VCFX.open && !t.closest("#vc-fx")) { VCFX.open = false; vcFxMenu(); }
+});
+document.addEventListener("change", (e) => { if (e.target.matches?.("[data-vc-bgfile]") && e.target.files?.[0]) vcBgUpload(e.target.files[0]); });
