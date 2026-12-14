@@ -148,6 +148,10 @@
           <span class="rail-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><path d="M12 15v2"/></svg></span>
           <span class="rail-text"><span class="rail-label">Accounts</span><span class="rail-sub">Request access</span></span>
         </button>
+        <button class="rail-item" data-tool="videocall" aria-label="Video call" data-short="Call" hidden>
+          <span class="rail-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg></span>
+          <span class="rail-text"><span class="rail-label">Video call</span><span class="rail-sub">1-on-1 · free</span></span>
+        </button>
         <span class="rail-spacer" aria-hidden="true"></span>
         <button type="button" class="rail-more-btn" data-rail-more aria-expanded="false" aria-controls="rail-more" aria-label="Show more tools" title="More tools">
           <span class="rmb-line" aria-hidden="true"></span>
@@ -325,6 +329,10 @@
 
     <main class="main tool-accounts" data-tool-panel="accounts" hidden>
       <div id="ac-root"></div>
+    </main>
+
+    <main class="main tool-videocall" data-tool-panel="videocall" hidden>
+      <div id="vc-root"></div>
     </main>
     </div>
   </section>

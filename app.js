@@ -210,6 +210,13 @@ function createDemoStore() {
     // Hours bank (demo)
     async getHoursBank() { try { return JSON.parse(localStorage.getItem("hra_demo_hours") || "null") || {}; } catch { return {}; } },
     async saveHoursBank(part) { const cur = JSON.parse(localStorage.getItem("hra_demo_hours") || "{}"); localStorage.setItem("hra_demo_hours", JSON.stringify({ ...cur, ...part })); },
+    // Video call (demo: two tabs of the same browser talk through BroadcastChannel)
+    async callJoin(code, me, isNew) { const k = "hra_demo_call_" + code; const r = JSON.parse(localStorage.getItem(k) || "null"); if (!r && !isNew) throw { code: "missing" }; const peers = Object.fromEntries(Object.entries(r?.peers || {}).filter(([, p]) => Date.now() - new Date(p.at).getTime() < 75000)); if (!peers[me.id] && Object.keys(peers).length >= 2) throw { code: "full" }; peers[me.id] = { name: me.name, uid: me.uid, at: new Date().toISOString() }; localStorage.setItem(k, JSON.stringify({ ...(r || { createdAt: new Date().toISOString() }), peers })); new BroadcastChannel("hra-call-" + code).postMessage({ kind: "room" }); },
+    callWatch(code, cb) { const k = "hra_demo_call_" + code, bc = new BroadcastChannel("hra-call-" + code); const fire = () => cb(JSON.parse(localStorage.getItem(k) || "null")); bc.onmessage = (e) => { if (e.data?.kind === "room") fire(); }; setTimeout(fire, 0); return () => bc.close(); },
+    async callBeat(code, id) { const k = "hra_demo_call_" + code; const r = JSON.parse(localStorage.getItem(k) || "null"); if (!r?.peers?.[id]) return; r.peers[id].at = new Date().toISOString(); localStorage.setItem(k, JSON.stringify(r)); },
+    async callSend(code, m) { new BroadcastChannel("hra-call-" + code).postMessage({ kind: "msg", m }); },
+    callInbox(code, id, cb) { const bc = new BroadcastChannel("hra-call-" + code); bc.onmessage = (e) => { if (e.data?.kind === "msg" && e.data.m.to === id) cb(e.data.m); }; return () => bc.close(); },
+    async callLeave(code, id) { const k = "hra_demo_call_" + code; const r = JSON.parse(localStorage.getItem(k) || "null"); if (!r) return; delete r.peers[id]; if (!Object.keys(r.peers).length) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(r)); new BroadcastChannel("hra-call-" + code).postMessage({ kind: "room" }); },
     // Accounts (demo)
     async listAccounts() { try { return Object.values(JSON.parse(localStorage.getItem("hra_demo_ac") || "{}")); } catch { return []; } },
     async saveAccount(id, data) { const m = JSON.parse(localStorage.getItem("hra_demo_ac") || "{}"); m[id] = data; localStorage.setItem("hra_demo_ac", JSON.stringify(m)); },
@@ -493,6 +500,31 @@ async function createFirebaseStore() {
       if (part.main) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "main"), part.main);
       if (part.manual) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "manual"), part.manual);
     },
+    // Video call handshake: calls/{code} (who's in) + calls/{code}/msgs (offer, answer, network info). Deleted after.
+    async callJoin(code, me, isNew) {
+      const ref = fsMod.doc(db, "calls", code);
+      await fsMod.runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref); if (!snap.exists() && !isNew) throw { code: "missing" };
+        const d = snap.exists() ? snap.data() : { createdAt: new Date().toISOString(), createdBy: me.name };
+        const peers = Object.fromEntries(Object.entries(d.peers || {}).filter(([, p]) => Date.now() - new Date(p.at).getTime() < 75000));
+        if (!peers[me.id] && Object.keys(peers).length >= 2) throw { code: "full" };
+        peers[me.id] = { name: me.name, uid: me.uid, at: new Date().toISOString() };
+        tx.set(ref, { ...d, peers });
+      });
+    },
+    callWatch(code, cb) { return fsMod.onSnapshot(fsMod.doc(db, "calls", code), (s) => cb(s.exists() ? s.data() : null), (e) => console.error("call", e)); },
+    callBeat(code, id) { return fsMod.updateDoc(fsMod.doc(db, "calls", code), { [`peers.${id}.at`]: new Date().toISOString() }); },
+    callSend(code, m) { return fsMod.addDoc(fsMod.collection(db, "calls", code, "msgs"), { ...m, at: new Date().toISOString() }); },
+    callInbox(code, id, cb) {
+      return fsMod.onSnapshot(fsMod.query(fsMod.collection(db, "calls", code, "msgs"), fsMod.where("to", "==", id)), (snap) => {
+        snap.docChanges().forEach((ch) => { if (ch.type === "added") { cb(ch.doc.data()); fsMod.deleteDoc(ch.doc.ref).catch(() => {}); } });
+      }, (e) => console.error("call", e));
+    },
+    async callLeave(code, id) {
+      const ref = fsMod.doc(db, "calls", code); let empty = false;
+      await fsMod.runTransaction(db, async (tx) => { const s = await tx.get(ref); if (!s.exists()) { empty = true; return; } const peers = { ...(s.data().peers || {}) }; delete peers[id]; if (!Object.keys(peers).length) { empty = true; tx.delete(ref); } else tx.update(ref, { peers }); });
+      if (empty) { const q = await fsMod.getDocs(fsMod.collection(db, "calls", code, "msgs")); await Promise.all(q.docs.map((d) => fsMod.deleteDoc(d.ref))); }
+    },
     // Accounts list (no passwords, ever): accounts_catalog/{id}
     async listAccounts() { const q = await fsMod.getDocs(fsMod.collection(db, "accounts_catalog")); return q.docs.map((d) => ({ ...d.data(), id: d.id })); },
     saveAccount(id, data) { return fsMod.setDoc(fsMod.doc(db, "accounts_catalog", id), data); },
@@ -715,6 +747,7 @@ function handleUser(u) {
 
   state.unsub = state.store.watch(isAdmin ? "all" : "mine", state.user, onTickets);   // admins see everyone's requests (view only); super admins work them
   renderViewAsBar();
+  if (new URLSearchParams(location.search).get("call") && vcCanSee()) setTimeout(() => setTool("videocall"), 0);
 }
 
 function onTickets(list) {
@@ -2565,6 +2598,7 @@ function applyAccess() {
   const hbr = $('#rail [data-tool="hours"]'); if (hbr) hbr.hidden = !hbCanSee();
   const pfr = $('#rail [data-tool="proforma"]'); if (pfr) pfr.hidden = !pfCanSee();
   const acr = $('#rail [data-tool="accounts"]'); if (acr) acr.hidden = !acCanSee();
+  const vcr = $('#rail [data-tool="videocall"]'); if (vcr) vcr.hidden = !vcCanSee();
   if (state.staffOnly) {   // staffing-only people: nothing else in the sidebar
     $$("#rail .rail-item").forEach((b) => { if (b.dataset.tool !== "staffing") b.hidden = true; });
     const more = $("[data-rail-more]"); if (more) more.hidden = true;
@@ -2588,6 +2622,7 @@ const SJ_ITEMS = [
   ["present", "Presentation", "The presentation, in Super admin and in the menu. Also hides it from admins."],
   ["newhire", "New hire training", "The new hire paths in Training. Hide = only you see them (for everyone, not just super admins)."],
   ["hoursbank", "Hours bank", "Hours sold, used and left per client. Locked in the database too."],
+  ["videocall", "Video call", "Free 1-on-1 calls inside the dashboard. Test."],
   ["accounts", "Accounts", "The list of our accounts with Request access. No passwords stored. Everyone signed in sees it when shown."],
   ["proforma", "Pro forma", "Pricing, approvals, contracts and invoices. Locked in the database too. The rates stay yours only."],
   ["needs", "Needs assessment", "The Needs assessment page in the menu. Locked in the database too, not just hidden."],
@@ -2595,7 +2630,7 @@ const SJ_ITEMS = [
   ["people", "People", "The list of everyone with access."],
   ["archive", "Archived requests", "Erasing archived requests."]
 ];
-const SJ_DEFAULT = { superPage: false, staffing: true, newhire: true, hoursbank: true, proforma: true, accounts: true, present: true, needs: true, tools: false, people: false, archive: false };
+const SJ_DEFAULT = { superPage: false, staffing: true, newhire: true, hoursbank: true, proforma: true, accounts: true, videocall: true, present: true, needs: true, tools: false, people: false, archive: false };
 const SJ = { hide: { ...SJ_DEFAULT }, loaded: false, unsub: null };
 // True when this part should be hidden for the signed-in person. Until the setting loads, hide (safer).
 const sjHidden = (k) => !state.isOwner && (!SJ.loaded || Boolean(SJ.hide[k]));
@@ -2607,6 +2642,7 @@ function sjApply() {
   else if (currentTool === "hours" && !hbCanSee()) setTool("requests");
   else if (currentTool === "proforma" && !pfCanSee()) setTool("requests");
   else if (currentTool === "accounts" && !acCanSee()) setTool("requests");
+  else if (currentTool === "videocall" && !vcCanSee()) setTool("requests");
   if (!hbCanSee()) hbClose();
   else if (currentTool === "super") renderSuper();
   if (sjHidden("needs") && !$("#na")?.hidden) closeOverlay($("#na"));
@@ -2850,8 +2886,9 @@ function setTool(id, silent) {
   if (id === "hours" && !hbCanSee()) id = "requests";
   if (id === "proforma" && !pfCanSee()) id = "requests";
   if (id === "accounts" && !acCanSee()) id = "requests";
+  if (id === "videocall" && !vcCanSee()) id = "requests";
   if (state.staffOnly) id = "staffing";
-  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && id !== "proforma" && id !== "accounts" && toolAccess(id) === "hidden") id = firstOpenTool();
+  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && id !== "proforma" && id !== "accounts" && id !== "videocall" && toolAccess(id) === "hidden") id = firstOpenTool();
   const changed = id !== currentTool;
   currentTool = id;
   try { localStorage.setItem(TOOL_KEY, id); } catch {}
@@ -2879,6 +2916,7 @@ function setTool(id, silent) {
   if (id === "hours") hbOpenPage();
   if (id === "proforma") pfOpenPage();
   if (id === "accounts") acOpenPage();
+  if (id === "videocall") vcOpenPage();
   if (id !== "proforma" && PF.dirty) pfSaveNow();
   if (id === "meetings") mtLoad();
   if (id === "org") startOrg();
@@ -10787,4 +10825,174 @@ document.addEventListener("click", async (e) => {
   const uh = t.closest("[data-ac-unhold]"); if (uh) { const [id, i] = uh.dataset.acUnhold.split(":"); const a = byId(id); a.holders.splice(Number(i), 1); try { await acSave(a); acHistory(a); renderAccounts(); } catch (er) { console.error(er); toast("That didn't save.", "#E2632B"); } return; }
   const lv = t.closest("[data-ac-leaverok]"); if (lv) { const key = $("#ac-leaver")?.value; if (!key) { toast("Choose who left", "#E2632B"); return; } lv.classList.add("is-loading"); lv.disabled = true; const hit = AC.list.filter((a) => (a.holders || []).some((h) => (h.email || h.name) === key));
     try { for (const a of hit) { a.holders = a.holders.filter((h) => (h.email || h.name) !== key); a.needsChange = true; await acSave(a); } acClose(); renderAccounts(); toast("Access removed", "var(--s-done)"); } catch (er) { console.error(er); lv.classList.remove("is-loading"); lv.disabled = false; toast("That didn't save.", "#E2632B"); } return; }
+});
+
+/* =====================================================================================================
+   VIDEO CALL (test · Super J switch "videocall"): free 1-on-1 calls, browser to browser (WebRTC).
+   Firebase only carries the short "handshake" (calls/{code} + calls/{code}/msgs) and everything is deleted
+   when the call ends. Video and audio go straight between the two computers. Max 2 people.
+   ===================================================================================================== */
+const VC = { view: "lobby", code: "", me: null, pc: null, local: null, screen: null, remote: null, unRoom: null, unInbox: null, beat: 0, tick: 0, startAt: 0, warned: false, other: null, mic: true, cam: true, pending: [], initiator: false, status: "" };
+const VC_ICE = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
+const VC_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+const vcCanSee = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || !sjHidden("videocall"));
+const vcNewCode = () => Array.from({ length: 6 }, () => VC_ALPHA[Math.floor(Math.random() * VC_ALPHA.length)]).join("");
+const vcLink = (code) => `${location.origin}${location.pathname}?call=${code}`;
+const vcIcon = {
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  micOff: '<path d="M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3"/><path d="M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3M4 4l16 16"/>',
+  cam: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',
+  camOff: '<path d="M16 16v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h1M10 5h4a2 2 0 0 1 2 2v3l5-3v10M3 3l18 18"/>',
+  screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  end: '<path d="M4 15c4.5-4 11.5-4 16 0l-2 3-3-1v-3c-2-.6-4-.6-6 0v3l-3 1z"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'
+};
+
+function vcOpenPage() {
+  if (!vcCanSee()) return;
+  const q = new URLSearchParams(location.search).get("call");
+  if (q && VC.view === "lobby") VC.prefill = q.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6);
+  renderVideoCall();
+}
+function renderVideoCall() {
+  const root = $("#vc-root"); if (!root) return;
+  if (VC.view === "lobby") {
+    root.innerHTML = `<div class="sd vc"><div class="vc-lobby">
+      <h1 class="hero-title">Video call</h1>
+      <p class="vc-sub">1-on-1 · free · nothing is recorded</p>
+      <button type="button" class="btn btn-primary vc-big" data-vc-start>${svgI(vcIcon.cam, 18)}Start a call</button>
+      <div class="vc-or"><span>or join</span></div>
+      <form class="vc-join" data-vc-joinform><input id="vc-code" maxlength="6" placeholder="CODE" autocomplete="off" value="${esc(VC.prefill || "")}" aria-label="Call code" /><button type="submit" class="btn btn-ghost">Join</button></form>
+    </div></div>`;
+    if (VC.prefill) setTimeout(() => $("#vc-code")?.focus(), 30);
+    return;
+  }
+  root.innerHTML = `<div class="sd vc vc-on">
+    <div class="vc-stage">
+      <video id="vc-remote" autoplay playsinline></video>
+      <div class="vc-wait" id="vc-wait"><b id="vc-status">${esc(VC.status || "Waiting for the other person…")}</b>
+        <div class="vc-share"><span class="vc-code">${esc(VC.code)}</span><button type="button" class="btn btn-ghost" data-vc-copy>${svgI(vcIcon.link, 15)}Copy link</button></div></div>
+      <video id="vc-local" autoplay playsinline muted></video>
+      <div class="vc-top"><span class="vc-name" id="vc-other"></span><span class="vc-time" id="vc-time">0:00</span></div>
+    </div>
+    <div class="vc-bar">
+      <button type="button" class="vc-btn${VC.mic ? "" : " is-off"}" data-vc-mic title="Microphone">${svgI(VC.mic ? vcIcon.mic : vcIcon.micOff, 20)}</button>
+      <button type="button" class="vc-btn${VC.cam ? "" : " is-off"}" data-vc-cam title="Camera">${svgI(VC.cam ? vcIcon.cam : vcIcon.camOff, 20)}</button>
+      <button type="button" class="vc-btn${VC.screen ? " is-on" : ""}" data-vc-screen title="Share screen">${svgI(vcIcon.screen, 20)}</button>
+      <button type="button" class="vc-btn is-end" data-vc-leave title="Leave">${svgI(vcIcon.end, 22)}</button>
+    </div></div>`;
+  const lv = $("#vc-local"); if (lv && VC.local) lv.srcObject = VC.screen || VC.local;
+  const rv = $("#vc-remote"); if (rv && VC.remote) rv.srcObject = VC.remote;
+  vcUi();
+}
+function vcUi() {
+  const connected = VC.pc?.connectionState === "connected";
+  const w = $("#vc-wait"); if (w) w.hidden = connected;
+  const st = $("#vc-status"); if (st) st.textContent = VC.status || "Waiting for the other person…";
+  const o = $("#vc-other"); if (o) o.textContent = connected && VC.other ? VC.other.name : "";
+  $("#vc-root .vc-on")?.classList.toggle("is-live", connected);
+}
+
+async function vcStart(code, isNew) {
+  if (VC.view !== "lobby") return;
+  code = String(code || "").toUpperCase().replace(/[^A-Z]/g, "");
+  if (code.length !== 6) { toast("The code has 6 letters", "#E2632B"); return; }
+  try {
+    VC.local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: { width: { ideal: 1280 }, height: { ideal: 720 } } });
+  } catch (e) {
+    try { VC.local = await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); VC.cam = false; toast("No camera found. Joining with audio only.", "#E2632B"); }
+    catch { toast("Allow the camera and microphone in your browser to join.", "#E2632B"); return; }
+  }
+  VC.me = { id: Math.random().toString(36).slice(2, 10), name: state.user?.name || "Someone", uid: state.user?.uid || "" };
+  VC.code = code; VC.status = isNew ? "Waiting for the other person…" : "Connecting…"; VC.mic = true; VC.cam = VC.cam !== false && VC.local.getVideoTracks().length > 0; VC.warned = false; VC.startAt = 0; VC.pending = []; VC.other = null;
+  try { await state.store.callJoin(code, VC.me, isNew); }
+  catch (e) { vcStopMedia(); toast(e?.code === "full" ? "This call already has 2 people." : e?.code === "missing" ? "No call with that code. Check the letters." : e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't join. Check your connection.", "#E2632B"); return; }
+  VC.view = "call"; renderVideoCall();
+  if (isNew) { try { history.replaceState(null, "", `?call=${code}`); } catch {} }
+  VC.unInbox = state.store.callInbox(code, VC.me.id, (m) => vcOnMsg(m).catch((er) => console.error("call", er)));
+  VC.unRoom = state.store.callWatch(code, (room) => vcOnRoom(room));
+  VC.beat = setInterval(() => state.store.callBeat(VC.code, VC.me.id).catch(() => {}), 30000);
+  VC.tick = setInterval(vcTick, 1000);
+  addEventListener("pagehide", vcLeaveQuiet);
+}
+function vcOnRoom(room) {
+  if (VC.view !== "call") return;
+  const peers = Object.entries(room?.peers || {}).filter(([id, p]) => id !== VC.me.id && Date.now() - new Date(p.at).getTime() < 75000);
+  const other = peers[0];
+  if (!other) { if (VC.other) { VC.status = `${VC.other.name} left the call`; vcClosePeer(); VC.other = null; } vcUi(); return; }
+  const [id, p] = other;
+  if (!VC.other || VC.other.id !== id) { VC.other = { id, name: p.name }; vcClosePeer(); vcMakePeer(); VC.initiator = VC.me.id < id; VC.status = "Connecting…"; vcUi(); if (VC.initiator) vcOffer(); }
+}
+function vcMakePeer() {
+  const pc = new RTCPeerConnection({ iceServers: VC_ICE }); VC.pc = pc; VC.pending = [];
+  VC.local.getTracks().forEach((t) => pc.addTrack(t, VC.local));
+  if (VC.screen) { const s = pc.getSenders().find((x) => x.track?.kind === "video"); s?.replaceTrack(VC.screen.getVideoTracks()[0]).catch(() => {}); }
+  pc.onicecandidate = (e) => { if (e.candidate && VC.other) state.store.callSend(VC.code, { from: VC.me.id, to: VC.other.id, type: "ice", candidate: JSON.stringify(e.candidate.toJSON()) }).catch(() => {}); };
+  pc.ontrack = (e) => { VC.remote = e.streams[0] || new MediaStream([e.track]); const rv = $("#vc-remote"); if (rv) rv.srcObject = VC.remote; };
+  pc.onconnectionstatechange = () => {
+    if (pc !== VC.pc) return;
+    if (pc.connectionState === "connected") { if (!VC.startAt) VC.startAt = Date.now(); VC.status = ""; }
+    if (pc.connectionState === "failed") { VC.status = "Couldn't connect. One of the networks may be blocking calls."; if (VC.initiator) vcOffer(true); }
+    if (pc.connectionState === "disconnected") VC.status = "Reconnecting…";
+    vcUi();
+  };
+}
+async function vcOffer(restart) {
+  if (!VC.pc || !VC.other) return;
+  const o = await VC.pc.createOffer({ iceRestart: !!restart }); await VC.pc.setLocalDescription(o);
+  await state.store.callSend(VC.code, { from: VC.me.id, to: VC.other.id, type: "offer", sdp: VC.pc.localDescription.sdp, name: VC.me.name });
+}
+async function vcOnMsg(m) {
+  if (VC.view !== "call" || !VC.me || m.to !== VC.me.id) return;
+  if (!VC.pc || (VC.other && m.from !== VC.other.id)) { if (m.type === "offer") { VC.other = { id: m.from, name: m.name || "…" }; vcClosePeer(); vcMakePeer(); VC.initiator = false; } else return; }
+  if (m.type === "offer") {
+    await VC.pc.setRemoteDescription({ type: "offer", sdp: m.sdp });
+    for (const c of VC.pending.splice(0)) await VC.pc.addIceCandidate(c).catch(() => {});
+    const a = await VC.pc.createAnswer(); await VC.pc.setLocalDescription(a);
+    await state.store.callSend(VC.code, { from: VC.me.id, to: m.from, type: "answer", sdp: VC.pc.localDescription.sdp, name: VC.me.name });
+  } else if (m.type === "answer") {
+    if (VC.pc.signalingState === "have-local-offer") { await VC.pc.setRemoteDescription({ type: "answer", sdp: m.sdp }); for (const c of VC.pending.splice(0)) await VC.pc.addIceCandidate(c).catch(() => {}); }
+  } else if (m.type === "ice") {
+    const c = JSON.parse(m.candidate);
+    if (VC.pc.remoteDescription) await VC.pc.addIceCandidate(c).catch(() => {}); else VC.pending.push(c);
+  }
+}
+function vcTick() {
+  const el = $("#vc-time"); if (!VC.startAt) { if (el) el.textContent = "0:00"; return; }
+  const s = Math.floor((Date.now() - VC.startAt) / 1000); if (el) { el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; el.classList.toggle("is-long", s >= 600); }
+  if (s >= 600 && !VC.warned) { VC.warned = true; toast("10 minutes. Time to wrap up?", "var(--s-progress)"); }
+}
+function vcClosePeer() { try { VC.pc?.close(); } catch {} VC.pc = null; VC.remote = null; VC.startAt = 0; const rv = $("#vc-remote"); if (rv) rv.srcObject = null; }
+function vcStopMedia() { [VC.local, VC.screen].forEach((s) => s?.getTracks().forEach((t) => t.stop())); VC.local = null; VC.screen = null; }
+async function vcLeave() {
+  if (VC.view !== "call") return;
+  const code = VC.code, me = VC.me;
+  clearInterval(VC.beat); clearInterval(VC.tick); VC.unRoom?.(); VC.unInbox?.(); removeEventListener("pagehide", vcLeaveQuiet);
+  vcClosePeer(); vcStopMedia(); VC.view = "lobby"; VC.other = null; VC.status = ""; VC.prefill = "";
+  try { history.replaceState(null, "", location.pathname); } catch {}
+  renderVideoCall();
+  try { await state.store.callLeave(code, me.id); } catch (e) { console.warn("call cleanup", e); }
+}
+function vcLeaveQuiet() { if (VC.view === "call") { state.store.callLeave(VC.code, VC.me.id).catch(() => {}); } }
+async function vcToggleScreen() {
+  const sender = VC.pc?.getSenders().find((s) => s.track?.kind === "video");
+  if (VC.screen) { VC.screen.getTracks().forEach((t) => t.stop()); VC.screen = null; const cam = VC.local.getVideoTracks()[0]; if (sender && cam) await sender.replaceTrack(cam); renderVideoCall(); return; }
+  try {
+    VC.screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const tr = VC.screen.getVideoTracks()[0]; tr.onended = () => { if (VC.screen) vcToggleScreen(); };
+    if (sender) await sender.replaceTrack(tr);
+    renderVideoCall();
+  } catch { VC.screen = null; }
+}
+
+document.addEventListener("submit", (e) => { if (e.target.matches?.("[data-vc-joinform]")) { e.preventDefault(); vcStart($("#vc-code")?.value, false); } });
+document.addEventListener("input", (e) => { if (e.target.id === "vc-code") { const p = e.target.selectionStart; e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ""); try { e.target.setSelectionRange(p, p); } catch {} } });
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element) || !t.closest("#vc-root")) return;
+  if (t.closest("[data-vc-start]")) { vcStart(vcNewCode(), true); return; }
+  if (t.closest("[data-vc-copy]")) { navigator.clipboard?.writeText(vcLink(VC.code)).then(() => toast("Link copied. Send it to the person you're calling.", "var(--s-done)"), () => toast(vcLink(VC.code))); return; }
+  if (t.closest("[data-vc-leave]")) { vcLeave(); return; }
+  if (t.closest("[data-vc-mic]")) { VC.mic = !VC.mic; VC.local?.getAudioTracks().forEach((x) => { x.enabled = VC.mic; }); renderVideoCall(); return; }
+  if (t.closest("[data-vc-cam]")) { if (!VC.local?.getVideoTracks().length) return; VC.cam = !VC.cam; VC.local.getVideoTracks().forEach((x) => { x.enabled = VC.cam; }); renderVideoCall(); return; }
+  if (t.closest("[data-vc-screen]")) { vcToggleScreen(); return; }
 });
