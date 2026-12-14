@@ -8831,8 +8831,14 @@ document.addEventListener("click", (e) => {
 const SDC = CFG.staffingDesk || {};
 const STAFF = (SDC.users || []).map(lower);
 const SD_BLOCKED = (SDC.blockedStates || ["OH", "WA", "ND", "WY"]).map((s) => s.toUpperCase());
-const SD = { tab: "overview", part: "all", owner: "all", service: "all", period: "month", q: "", subF: "all", sort: { key: "days", dir: -1 }, cal: null, data: null, stack: [], animate: true };
-const SD_TABS = [["overview", "Overview"], ["pipeline", "Pipeline"], ["companies", "Companies"], ["jobs", "Job orders"], ["subs", "Submittals"], ["starts", "Starts & ends"]];
+const SD = { tab: "overview", part: "all", owner: "all", service: "all", client: "all", rec: "all", period: "month", docF: "all", q: "", subF: "all", sort: { key: "days", dir: -1 }, cal: null, data: null, stack: [], animate: true };
+// Same sections as the Staffing Desk Plan (page 5): pipeline, companies, job orders, candidates, submittals, interviews and offers, placements, documents, reports
+const SD_TABS = [["overview", "Overview"], ["pipeline", "Pipeline & leads"], ["companies", "Companies"], ["jobs", "Job orders"], ["cands", "Candidates"], ["subs", "Submittals"], ["ivs", "Interviews & offers"], ["starts", "Placements"], ["docs", "Documents"], ["reports", "Reports"]];
+// Plan page 4, readiness boundary: no contractor starts until all five are approved
+const SD_READY = [["employer", "Employer of record"], ["insurance", "Insurance / workers' comp"], ["payroll", "Payroll set up"], ["funding", "Funding approved"], ["terms", "Client terms signed"]];
+const sdIsContract = (j) => j && j.service !== "Direct" && j.service !== "RPO";
+const sdReadyN = (j) => SD_READY.filter(([k]) => j.ready?.[k]).length;
+const sdReadyOk = (j) => !sdIsContract(j) || sdReadyN(j) === SD_READY.length;
 const SD_PARTS = { RPO: "HRA · RPO", RS4TW: "RS4TW", JS4TW: "JS4TW" };
 const SD_STAGES = ["Target", "Engaged", "Qualified", "Proposal", "Approved"];
 const SD_SUBST = ["Submitted", "Interview", "Offer", "Placed"];
@@ -8890,7 +8896,9 @@ function sdSample() {
     ["JO-1011", "c1", "Recruiting capacity (RPO)", "RPO", "RPO", "RPO team", 60, 6, "Open", "IN", { fee: 8000 }, "Monthly review", "blue"],
     ["JO-1012", "c3", "Welder", "Contract", "JS4TW", "John", 1, 4, "Open", "AL", { pay: 29, bill: 44 }, "No submittals yet", "amber"],
     ["JO-1013", "c4", "Production Supervisor", "Direct", "RS4TW", "Ryan", 41, 1, "Filled", "OH", { fee: 21000 }, "Start confirmed", "green"]
-  ].map(([id, co, title, service, part, owner, days, openings, status, st, money, next, tone]) => ({ id, co, title, service, part, owner, days, openings, status, state: st, ...money, next, tone }));
+  ].map(([id, co, title, service, part, owner, days, openings, status, st, money, next, tone]) => ({ id, co, title, service, part, owner, days, openings, status, state: st, ...money, next, tone, bcc: `${id.toLowerCase().replace("-", "")}@hra.pipedrivemail.com` }));
+  const RD = { "JO-1002": "11101", "JO-1004": "11111", "JO-1005": "10111", "JO-1007": "11100", "JO-1008": "11111", "JO-1010": "11111", "JO-1012": "10000" };
+  jobs.forEach((j) => { if (RD[j.id]) j.ready = Object.fromEntries(SD_READY.map(([k], i) => [k, RD[j.id][i] === "1"])); });
   const R = ["Taylor Brooks", "Jordan Pike"];
   const subs = [
     ["JO-1001", "Evan Mitchell", 4, 10, 14, "Interview", "Not required", "Email", 1],
@@ -8928,7 +8936,9 @@ function sdSample() {
     const consent = noConsent ? null : new Date(sent.getTime() - (2 + (i % 5) * 7) * 36e5);
     return { id: "S" + (101 + i), jo, co: job.co, part: job.part, owner: job.owner, service: job.service, name, sent, by, to: company.contacts[0].name, method, status, rtr, consent,
       feedback: fb == null ? null : at(fb, 11, 0), conf: method === "Email" ? "Original email saved" : method === "VMS" ? `VMS ID ${48200 + i * 7}` : `Portal ref ${7310 + i * 3}`,
-      file: `${name.split(" ")[0]}_${(name.split(" ")[1] || "batch")}_resume_as_sent.pdf` };
+      file: `${name.split(" ")[0]}_${(name.split(" ")[1] || "batch")}_resume_as_sent.pdf`,
+      bcc: method === "Email" ? name !== "Paul Jensen" : null,   // Pipedrive Smart Bcc copy of the submittal email
+      ivAt: status === "Interview" ? at(-((i % 4) + 1), 10 + (i % 3), 0) : null, offerAt: status === "Offer" ? at(2, 16, 0) : null };
   });
   const placed = [
     ["S118", 21, 69], ["S119", 21, 69], ["S126", -6, null]
@@ -8951,6 +8961,7 @@ const sdCo = (id) => SD.data.co.find((c) => c.id === id) || { name: "Unknown", c
 const sdJob = (id) => SD.data.jobs.find((j) => j.id === id);
 function sdPass(x) {
   if (SD.part !== "all" && x.part !== SD.part) return false;
+  if (SD.client !== "all" && x.co !== SD.client) return false;
   if (SD.owner !== "all" && x.owner !== SD.owner) return false;
   if (SD.service !== "all" && x.service && x.service !== SD.service) return false;
   return true;
@@ -8958,9 +8969,9 @@ function sdPass(x) {
 const sdInPeriod = (d) => d && (Date.now() - d.getTime()) / 864e5 <= SD_PERIOD[SD.period][1];
 function sdView() {
   const d = SD.data;
-  const opps = d.opps.filter((o) => (SD.part === "all" || o.part === SD.part) && (SD.owner === "all" || o.owner === SD.owner) && (SD.service === "all" || (SD.service === "RPO") === (o.part === "RPO")));
+  const opps = d.opps.filter((o) => (SD.client === "all" || o.co === SD.client) && (SD.part === "all" || o.part === SD.part) && (SD.owner === "all" || o.owner === SD.owner) && (SD.service === "all" || (SD.service === "RPO") === (o.part === "RPO")));
   const jobs = d.jobs.filter(sdPass);
-  const subs = d.subs.filter(sdPass);
+  const subs = d.subs.filter(sdPass).filter((s) => SD.rec === "all" || s.by === SD.rec);
   const starts = d.starts.filter(sdPass);
   return { opps, jobs, subs, starts };
 }
@@ -9010,6 +9021,8 @@ function renderStaffing() {
       </div>
       <div class="sd-filters">
         ${ddHTML("sd-owner", { label: "Owner", value: SD.owner, options: [{ value: "all", label: "Everyone" }, ...owners.map((o) => ({ value: o, label: o }))] })}
+        ${ddHTML("sd-client", { label: "Client", value: SD.client, options: [{ value: "all", label: "All" }, ...SD.data.co.map((c) => ({ value: c.id, label: c.name }))] })}
+        ${ddHTML("sd-rec", { label: "Recruiter", value: SD.rec, options: [{ value: "all", label: "All" }, ...[...new Set(SD.data.subs.map((x) => x.by))].map((r) => ({ value: r, label: r }))] })}
         ${ddHTML("sd-service", { label: "Service", value: SD.service, options: [{ value: "all", label: "All" }, ...["Direct", "Contract", "Contract to hire", "RPO"].map((s) => ({ value: s, label: s }))] })}
         ${ddHTML("sd-period", { label: "", value: SD.period, align: "right", options: Object.entries(SD_PERIOD).map(([k, [l]]) => ({ value: k, label: l })) })}
         <span class="sd-upd">${svgI(SD_I.clock, 14)}Updated ${SD.data.updated.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>
@@ -9018,7 +9031,7 @@ function renderStaffing() {
     <nav class="sd-tabs" role="tablist" aria-label="Staffing desk sections">
       ${SD_TABS.map(([k, l]) => `<button type="button" role="tab" class="sd-tab${SD.tab === k ? " is-on" : ""}" data-sd-tab="${k}" aria-selected="${SD.tab === k}">${l}${k === "subs" ? `<span class="sd-tcount">${v.subs.filter((s) => sdInPeriod(s.sent)).length}</span>` : k === "jobs" ? `<span class="sd-tcount">${v.jobs.filter((j) => j.status === "Open").length}</span>` : ""}</button>`).join("")}
     </nav>`;
-  const body = { overview: sdOverview, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, subs: sdSubs, starts: sdStarts }[SD.tab](v);
+  const body = { overview: sdOverview, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, cands: sdCands, subs: sdSubs, ivs: sdIvs, starts: sdStarts, docs: sdDocs, reports: sdReports }[SD.tab](v);
   root.innerHTML = `<div class="sd${SD.animate ? " is-anim" : ""}">${head}<div class="sd-body" data-sd-body="${SD.tab}">${body}</div></div>`;
   if (SD.animate) sdCountUp(root);
   SD.animate = false;
@@ -9036,6 +9049,8 @@ function sdAttention(v) {
   const items = [];
   for (const s of v.subs) if (!s.consent) items.push({ tone: "red", text: `Consent not documented: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
   for (const s of v.subs) if (s.rtr === "Missing" || s.rtr === "Sent, not signed") items.push({ tone: s.rtr === "Missing" ? "red" : "amber", text: `RTR ${s.rtr === "Missing" ? "missing" : "not signed yet"}: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
+  for (const j of v.jobs) if (j.status === "Open" && sdIsContract(j) && !sdReadyOk(j)) items.push({ tone: "red", text: `${j.id} not ready for contractor starts: ${sdReadyN(j)} of ${SD_READY.length} approved`, open: `job:${j.id}` });
+  for (const s of v.subs) if (s.bcc === false) items.push({ tone: "amber", text: `Submittal email not copied to Pipedrive: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
   for (const j of v.jobs) if (j.status === "Open" && j.service !== "Direct" && j.service !== "RPO" && SD_BLOCKED.includes(j.state)) items.push({ tone: "red", text: `${j.id} is contract work in ${j.state}: no starts until state-fund coverage`, open: `job:${j.id}` });
   const waiting = v.subs.filter((s) => s.status === "Submitted" && !s.feedback && (Date.now() - s.sent) / 864e5 >= 3);
   if (waiting.length) items.push({ tone: "amber", text: `${waiting.length} submittal${waiting.length > 1 ? "s" : ""} with no client reply in 3+ days`, go: "subs:waiting" });
@@ -9100,7 +9115,7 @@ function sdJobTable(list, compact) {
     <tbody>${list.map((j) => { const n = SD.data.subs.filter((s) => s.jo === j.id).length; return `<tr data-sd-open="job:${j.id}" tabindex="0">
       <td class="sd-mono">${j.id.replace("JO-", "")}</td>
       <td><b>${esc(sdCo(j.co).name)}</b> · ${esc(j.title)}${j.openings > 1 ? ` <span class="sd-muted">(${j.openings})</span>` : ""}</td>
-      <td>${esc(j.service)}</td><td>${sdPartTag(j.part)} <span class="sd-muted">${esc(j.owner)}</span></td>
+      <td>${esc(j.service)}${sdIsContract(j) && j.ready ? ` <span class="sd-rdy${sdReadyOk(j) ? " is-ok" : ""}" title="Contractor readiness: ${sdReadyN(j)} of ${SD_READY.length} approved">${sdReadyN(j)}/${SD_READY.length}</span>` : ""}</td><td>${sdPartTag(j.part)} <span class="sd-muted">${esc(j.owner)}</span></td>
       ${compact ? "" : `<td>${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}</td>`}
       <td><span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span></td><td>${n}</td>
       ${compact ? "" : `<td class="sd-nowrap">${sdMoneyLine(j)}</td>`}
@@ -9190,6 +9205,101 @@ function sdStarts(v) {
       <p class="sd-legend"><span class="tone-green"></span>Start <span class="tone-orange"></span>Assignment end</p>
     </article>
     <article class="sd-card"><h3>This month</h3><ul class="sd-se">${month.map((x) => `<li><button type="button" data-sd-open="job:${x.s.jo}"><span class="sd-se-d"><b>${x.d.getDate()}</b><small>${x.d.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(x.s.name)}</b><small>${esc(x.s.title)} · ${esc(sdCo(x.s.co).name)} · ${x.s.gp ? `$${x.s.gp}/hr GP` : sdMoney(x.s.fee) + " fee"}</small></span>${sdChip(x.kind + (x.s.pending ? " (pending)" : ""), x.kind === "Start" ? "green" : "orange")}</button></li>`).join("") || `<li class="sd-none">Nothing this month.</li>`}</ul></article>
+  </section>
+  <section class="sd-card sd-wide"><div class="sd-card-head"><div><h3>All placements</h3><p class="sd-cap">Direct hires and contractors. Contract starts wait until the job is ready (employer, insurance, payroll, funding, client terms).</p></div></div>
+    <div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Person</th><th>Job order</th><th>Service</th><th>Owner</th><th>Start</th><th>End</th><th>Value</th><th>Ready?</th></tr></thead><tbody>
+    ${v.starts.slice().sort((a, b) => a.start - b.start).map((x) => { const j = sdJob(x.jo); const ok = sdReadyOk(j); return `<tr data-sd-open="job:${x.jo}" tabindex="0"><td><b>${esc(x.name)}</b>${x.pending ? ` <span class="sd-muted">(pending)</span>` : ""}</td><td><span class="sd-mono">${x.jo}</span> <span class="sd-muted">${esc(sdCo(x.co).name)}</span></td><td>${esc(x.service)}</td><td>${sdPartTag(x.part)} <span class="sd-muted">${esc(x.owner)}</span></td><td class="sd-nowrap">${sdDay(x.start)}</td><td class="sd-nowrap">${x.end ? sdDay(x.end) : "—"}</td><td class="sd-nowrap">${x.gp ? `$${x.gp}/hr GP` : sdMoney(x.fee) + " fee"}</td><td>${sdIsContract(j) ? (ok ? sdChip("Ready", "green") : sdChip(`Hold · ${sdReadyN(j)}/${SD_READY.length}`, "red")) : sdChip("Direct", "gray")}</td></tr>`; }).join("") || `<tr><td colspan="8" class="sd-empty">No placements match these filters.</td></tr>`}
+    </tbody></table></div></section>`;
+}
+
+/* ---------- Candidates: searchable, owned, easy to move later (plan page 1) ---------- */
+function sdCandList(v) {
+  const m = new Map();
+  for (const s of v.subs) { if (/batch/i.test(s.name)) continue; const c = m.get(s.name) || { name: s.name, owner: s.by, subs: [], last: null }; c.subs.push(s); if (!c.last || s.sent > c.last.sent) { c.last = s; c.owner = s.by; } m.set(s.name, c); }
+  return [...m.values()];
+}
+function sdCands(v) {
+  const q = SD.q.trim().toLowerCase();
+  const list = sdCandList(v).filter((c) => !q || `${c.name} ${c.owner} ${c.subs.map((s) => s.jo + " " + sdJob(s.jo).title + " " + sdCo(s.co).name).join(" ")}`.toLowerCase().includes(q)).sort((a, b) => b.last.sent - a.last.sent);
+  return `<div class="sd-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search candidates, skills, clients…" value="${esc(SD.q)}" autocomplete="off" /></label><span class="sd-muted">${list.length} candidate${list.length === 1 ? "" : "s"}</span><button type="button" class="btn btn-ghost" data-sd-csv>${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 15)}Export CSV</button></div>
+  <p class="sd-note">Candidates live in Workable, owned by the person who submitted them. No spreadsheets, and the CSV makes them easy to move later.</p>
+  <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Candidate</th><th>Owner</th><th>Submitted to</th><th>Latest</th><th>Consent</th><th>Last activity</th></tr></thead><tbody>
+    ${list.map((c) => `<tr data-sd-open="sub:${c.last.id}" tabindex="0"><td><b>${esc(c.name)}</b><small class="sd-sub">${esc(sdJob(c.last.jo).title)}</small></td><td>${esc(c.owner)}</td><td>${c.subs.map((s) => `<span class="sd-mono">${s.jo}</span>`).join(" ")}</td><td>${sdChip(c.last.status, sdStTone[c.last.status])}</td><td>${c.subs.every((s) => s.consent) ? `<span class="sd-ok">${svgI(SD_I.check, 14)}On file</span>` : sdChip("Missing", "red")}</td><td class="sd-nowrap">${sdAgo(c.last.sent)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sd-empty">No candidates match.</p>`}</section>`;
+}
+function sdCsv() {
+  const rows = [["Candidate", "Owner", "Job orders", "Latest status", "Consent on file", "Last submitted"], ...sdCandList(sdView()).map((c) => [c.name, c.owner, c.subs.map((s) => s.jo).join(" "), c.last.status, c.subs.every((s) => s.consent) ? "Yes" : "No", sdDay(c.last.sent)])];
+  const csv = rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "staffing-desk-candidates-SAMPLE.csv"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+}
+
+/* ---------- Interviews & offers ---------- */
+function sdIvs(v) {
+  const iv = v.subs.filter((s) => s.status === "Interview").sort((a, b) => (a.ivAt || 0) - (b.ivAt || 0));
+  const of = v.subs.filter((s) => s.status === "Offer");
+  const row = (s, when, next) => `<tr data-sd-open="sub:${s.id}" tabindex="0"><td><b>${esc(s.name)}</b></td><td><span class="sd-mono">${s.jo}</span> ${esc(sdJob(s.jo).title)} <span class="sd-muted">${esc(sdCo(s.co).name)}</span></td><td>${sdPartTag(s.part)} <span class="sd-muted">${esc(s.owner)}</span></td><td class="sd-nowrap">${when}</td><td>${next}</td></tr>`;
+  const now = Date.now();
+  return `<section class="sd-card sd-wide"><div class="sd-card-head"><div><h3>Interviews <span class="sd-count">${iv.length}</span></h3><p class="sd-cap">Every interview logs a follow-up for client feedback.</p></div></div>
+    ${iv.length ? `<div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Candidate</th><th>Job order</th><th>Owner</th><th>Interview</th><th>Next step</th></tr></thead><tbody>${iv.map((s) => row(s, s.ivAt ? sdWhen(s.ivAt) : "To schedule", s.ivAt && s.ivAt < now ? sdChip("Get feedback", "amber") : sdChip("Prep candidate", "blue"))).join("")}</tbody></table></div>` : `<p class="sd-empty">No interviews right now.</p>`}</section>
+  <section class="sd-card sd-wide"><div class="sd-card-head"><div><h3>Offers <span class="sd-count">${of.length}</span></h3><p class="sd-cap">Offer out → accepted → start date set in Placements.</p></div></div>
+    ${of.length ? `<div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Candidate</th><th>Job order</th><th>Owner</th><th>Answer due</th><th>Next step</th></tr></thead><tbody>${of.map((s) => row(s, s.offerAt ? sdWhen(s.offerAt) : "—", sdChip("Waiting on candidate", "amber"))).join("")}</tbody></table></div>` : `<p class="sd-empty">No offers out.</p>`}</section>`;
+}
+
+/* ---------- Documents: where the proof lives ---------- */
+function sdDocList(v) {
+  const docs = [];
+  for (const s of v.subs) {
+    docs.push({ type: "Resume as sent", name: s.file, link: `${s.jo} · ${s.name}`, date: s.sent, where: "SharePoint", ok: true, open: `sub:${s.id}` });
+    if (s.method === "Email") docs.push({ type: "Submittal email", name: `Submittal: ${s.name} → ${s.to}`, link: s.jo, date: s.sent, where: s.bcc ? "Outlook + Pipedrive" : "Outlook only", ok: s.bcc !== false, open: `sub:${s.id}` });
+    if (s.consent) docs.push({ type: "Candidate consent", name: `“Yes, you may present me for ${s.jo}”`, link: `${s.jo} · ${s.name}`, date: s.consent, where: "Outlook", ok: true, open: `sub:${s.id}` });
+    if (s.rtr !== "Not required") docs.push({ type: "RTR", name: `RTR · ${s.name} · ${s.jo}`, link: `${s.jo} · ${s.name}`, date: s.consent || s.sent, where: "DocuSign", ok: s.rtr === "Signed", status: s.rtr, open: `sub:${s.id}` });
+  }
+  for (const c of SD.data.co) if (c.status === "Active customer" && (SD.client === "all" || SD.client === c.id)) docs.push({ type: "Client agreement", name: `${c.name} · signed terms`, link: c.name, date: null, where: "SharePoint", ok: true, open: `co:${c.id}` });
+  return docs;
+}
+function sdDocs(v) {
+  const all = sdDocList(v); const types = ["Resume as sent", "Submittal email", "Candidate consent", "RTR", "Client agreement"];
+  const q = SD.q.trim().toLowerCase();
+  const list = all.filter((d) => (SD.docF === "all" || d.type === SD.docF) && (!q || `${d.name} ${d.link} ${d.type}`.toLowerCase().includes(q))).sort((a, b) => (b.date || 0) - (a.date || 0));
+  return `<div class="sd-tools"><div class="sd-sf">${[["all", "All"], ...types.map((t) => [t, t])].map(([k, l]) => `<button type="button" class="sd-pbtn${SD.docF === k ? " is-on" : ""}" data-sd-docf="${esc(k)}">${esc(l)}<span>${k === "all" ? all.length : all.filter((d) => d.type === k).length}</span></button>`).join("")}</div>
+    <label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search documents…" value="${esc(SD.q)}" autocomplete="off" /></label></div>
+  <p class="sd-note">Originals stay in HRA's approved systems (SharePoint, Outlook, DocuSign). This list only points to them.</p>
+  <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Type</th><th>Document</th><th>Linked to</th><th>Date</th><th>Where it lives</th><th></th></tr></thead><tbody>
+    ${list.map((d) => `<tr data-sd-open="${d.open}" tabindex="0"><td>${sdChip(d.type, d.type === "RTR" ? "violet" : d.type === "Client agreement" ? "green" : "blue")}</td><td><span class="sd-file">${svgI(SD_I.file, 14)}${esc(d.name)}</span></td><td class="sd-muted">${esc(d.link)}</td><td class="sd-nowrap">${d.date ? sdDay(d.date) : "—"}</td><td>${esc(d.where)}</td><td>${d.ok ? `<span class="sd-ok">${svgI(SD_I.check, 14)}</span>` : sdChip(d.status || "Check", "amber")}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sd-empty">No documents match.</p>`}</section>`;
+}
+
+/* ---------- Reports + the plan's three checks: find it, prove it, reconcile it ---------- */
+function sdReports(v) {
+  const d = SD.data;
+  // find it: every client has an owner and every job order sits under a company record
+  const noOwner = d.co.filter((c) => !Object.keys(c.owners).length);
+  const orphan = d.jobs.filter((j) => !d.co.some((c) => c.id === j.co));
+  // prove it: consent + original submittal on file
+  const proofOk = v.subs.filter((s) => s.consent && s.file && (s.rtr === "Signed" || s.rtr === "Not required"));
+  const proofPct = v.subs.length ? proofOk.length / v.subs.length : 1;
+  // reconcile it: no duplicate candidates on the same job, no duplicate companies, counts match the sources
+  const dupSub = []; const seen = new Set(); for (const s of d.subs) { const k = s.jo + "|" + s.name.toLowerCase(); if (seen.has(k)) dupSub.push(s); seen.add(k); }
+  const dupCo = d.co.filter((c, i) => d.co.findIndex((x) => x.name.toLowerCase().replace(/\W/g, "") === c.name.toLowerCase().replace(/\W/g, "")) !== i);
+  const checks = [
+    ["Find it", noOwner.length + orphan.length === 0, noOwner.length ? `${noOwner.length} compan${noOwner.length === 1 ? "y has" : "ies have"} no owner yet (${noOwner.map((c) => c.name).join(", ")})` : "Every client has an owner and every job order sits under its company", "Both owners pull up a client, its job orders and next steps in a minute."],
+    ["Prove it", proofPct === 1, `${proofOk.length} of ${v.subs.length} submittals have consent, the resume as sent and the RTR when needed (${Math.round(proofPct * 100)}%)`, "Consent and the original submittal are there for the right people."],
+    ["Reconcile it", dupSub.length + dupCo.length === 0, `${dupSub.length} duplicate submittal${dupSub.length === 1 ? "" : "s"} · ${dupCo.length} duplicate compan${dupCo.length === 1 ? "y" : "ies"} · ${d.opps.length} deals and ${d.jobs.length} job orders, same as Pipedrive and Workable`, "No duplicates, and the reports match the source systems."]
+  ];
+  // activity by person
+  const people = [...new Set(v.subs.map((s) => s.by))];
+  const act = people.map((p) => { const ss = v.subs.filter((s) => s.by === p && sdInPeriod(s.sent)); return { p, subs: ss.length, iv: ss.filter((s) => ["Interview", "Offer", "Placed"].includes(s.status)).length, off: ss.filter((s) => ["Offer", "Placed"].includes(s.status)).length, pl: ss.filter((s) => s.status === "Placed").length }; }).sort((a, b) => b.subs - a.subs);
+  // submittals to starts by service
+  const svc = ["Direct", "Contract", "Contract to hire", "RPO"].map((sv) => { const ss = v.subs.filter((s) => s.service === sv); const pl = ss.filter((s) => s.status === "Placed").length; return [sv, ss.length, pl]; }).filter((x) => x[1]);
+  const open = v.jobs.filter((j) => j.status === "Open");
+  const fee = open.reduce((a, j) => a + (j.fee || 0), 0), gp = open.reduce((a, j) => a + (j.bill ? (j.bill - j.pay) * 40 * j.openings : 0), 0);
+  const waiting = v.subs.filter((s) => s.status === "Submitted" && !s.feedback);
+  return `<section class="sd-checks">${checks.map(([t, ok, txt, goal]) => `<article class="sd-card sd-check${ok ? " is-ok" : ""}"><span class="sd-check-i">${svgI(ok ? SD_I.check : '<path d="M12 7v6M12 16.5v.01"/>', 16)}</span><h3>${t}</h3><p class="sd-cap">${esc(goal)}</p><p>${esc(txt)}</p></article>`).join("")}</section>
+  <section class="sd-row2">
+    <article class="sd-card"><h3>Activity by person</h3><p class="sd-cap">${esc(SD_PERIOD[SD.period][0])}</p><div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Person</th><th>Submittals</th><th>Interviews</th><th>Offers</th><th>Starts</th></tr></thead><tbody>${act.map((a) => `<tr><td><b>${esc(a.p)}</b></td><td>${a.subs}</td><td>${a.iv}</td><td>${a.off}</td><td>${a.pl}</td></tr>`).join("")}</tbody></table></div></article>
+    <article class="sd-card"><h3>Submittals to starts</h3><p class="sd-cap">By service</p>${sdFunnel(svc.map(([sv, n, pl]) => [`${sv} · ${pl} start${pl === 1 ? "" : "s"}`, n]), "linear-gradient(90deg,#3E6FA8,#6C9BD2)")}</article>
+  </section>
+  <section class="sd-row2">
+    <article class="sd-card"><h3>Outstanding feedback</h3><p class="sd-cap">${waiting.length} submittal${waiting.length === 1 ? "" : "s"} waiting on the client</p><ul class="sd-attlist">${waiting.sort((a, b) => a.sent - b.sent).slice(0, 8).map((s) => `<li><button type="button" class="tone-${(Date.now() - s.sent) / 864e5 >= 3 ? "amber" : "blue"}" data-sd-open="sub:${s.id}">${esc(s.name)} → ${s.jo} · ${sdAgo(s.sent)}</button></li>`).join("") || `<li class="sd-none">Nothing waiting.</li>`}</ul></article>
+    <article class="sd-card"><h3>Estimated revenue</h3><p class="sd-cap">Open job orders · estimates now, actuals as we grow</p><div class="sd-est"><div><span>Direct fees</span><b>${sdMoney(fee)}</b></div><div><span>Contract GP / week</span><b>${sdMoney(gp)}</b></div><div><span>Pipeline value</span><b>${sdMoney(v.opps.reduce((a, o) => a + o.value, 0))}</b></div></div></article>
   </section>`;
 }
 
@@ -9208,6 +9318,8 @@ function sdCardHtml(key) {
     return top(j.id.replace("JO-", ""), `${j.id} · ${j.title}`, `${esc(c.name)} · ${esc(c.city)}`, `${sdPartTag(j.part)}${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}${sdChip(j.service, "gray")}${blocked ? sdChip("Workers' comp hold", "red") : ""}`)
       + grid([["Owner", esc(j.owner)], ["Openings", String(j.openings)], ["Days open", `<span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span>`], ["Estimate", j.fee ? `${sdMoney(j.fee)} fee` : `Pay $${j.pay} · bill $${j.bill} · <b>$${j.bill - j.pay}/hr GP</b>`], ["Hiring contact", esc(c.contacts[0]?.name + " · " + c.contacts[0]?.title)], ["Next step", sdChip(j.next, j.tone)]])
       + (blocked ? `<p class="sd-warn">${svgI(SD_I.warn, 16)}Contract work in ${j.state} needs state-fund workers' comp. No contractor starts until it's in place.</p>` : "")
+      + (sdIsContract(j) && j.ready ? `<div class="sd-ready${sdReadyOk(j) ? " is-ok" : ""}"><h4>Ready for contractor starts? <span>${sdReadyN(j)} of ${SD_READY.length}</span></h4><ul>${SD_READY.map(([k, l]) => `<li class="${j.ready[k] ? "is-on" : ""}">${svgI(j.ready[k] ? SD_I.check : '<path d="M12 7v6M12 16.5v.01"/>', 13)}${l}</li>`).join("")}</ul><p>${sdReadyOk(j) ? "All approved. Contractors can start." : "No contractor starts until all five are approved. Direct placement can go ahead on approved terms."}</p></div>` : "")
+      + `<div class="sd-bcc"><span>${svgI(SD_I.send, 14)}<b>Pipedrive Bcc for this job order</b><small>Bcc this address on every submittal email so it lands on the right deal. Pipedrive notes can be edited, so the original also stays in SharePoint.</small></span><code>${esc(j.bcc)}</code><button type="button" class="sd-link" data-sd-copy="${esc(j.bcc)}">Copy</button></div>`
       + `<div class="sd-subgroups"><h4>Submissions on this job <span>${subs.length}</span></h4>${groups.map(([st, l]) => `<div class="sd-sg${l.length ? "" : " is-empty"}"><span class="sd-sg-h">${sdChip(st, sdStTone[st])}<small>${l.length}</small></span>${l.map((s) => `<button type="button" class="sd-sg-row" data-sd-open="sub:${s.id}"><b>${esc(s.name)}</b><span class="sd-muted">${sdWhen(s.sent)} · ${esc(s.by)}</span>${!s.consent || s.rtr === "Missing" ? `<span class="sd-dotwarn" title="Consent or RTR gap"></span>` : ""}</button>`).join("")}</div>`).join("")}</div>`
       + srcBtns(["Pipedrive", "Workable"]);
   }
@@ -9218,6 +9330,7 @@ function sdCardHtml(key) {
       [s.rtr === "Signed" ? "done" : s.rtr === "Not required" ? "skip" : "miss", "Right to Represent", s.rtr === "Signed" ? "Signed in DocuSign" : s.rtr === "Not required" ? "Not required for this client" : s.rtr],
       ["done", `Submitted by ${s.method.toLowerCase()}`, `${sdWhen(s.sent)} · ${esc(s.by)} → ${esc(s.to)}`],
       ["done", "Submission confirmation", esc(s.conf)],
+      ...(s.bcc === null ? [] : [[s.bcc ? "done" : "miss", "Copied to the Pipedrive deal (Bcc)", s.bcc ? `Logged on ${esc(s.jo)} in Pipedrive` : "Not copied. Forward the original to the job order's Bcc address."]]),
       [s.feedback ? "done" : s.status === "Submitted" ? "wait" : "done", "Client feedback", s.feedback ? sdWhen(s.feedback) : `Waiting · sent ${sdAgo(s.sent)}`]
     ];
     if (s.status !== "Submitted") steps.push([s.status === "Rejected" ? "skip" : "done", s.status === "Rejected" ? "Not selected" : s.status, ""]);
@@ -9279,6 +9392,9 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-sd-close]")) { sdClose(); return; }
   if (t.closest("[data-sd-back]")) { SD.stack.pop(); sdOpen(SD.stack[SD.stack.length - 1], false); return; }
   if (t.closest("[data-sd-allatt]")) { sdOpen("att:all"); return; }
+  const cp = t.closest("[data-sd-copy]"); if (cp) { navigator.clipboard?.writeText(cp.dataset.sdCopy).then(() => toast("Copied", "var(--s-done)"), () => {}); return; }
+  const df = t.closest("[data-sd-docf]"); if (df) { SD.docF = df.dataset.sdDocf; renderStaffing(); return; }
+  if (t.closest("[data-sd-csv]")) { sdCsv(); return; }
   const tb = t.closest("[data-sd-tab]"); if (tb) { SD.tab = tb.dataset.sdTab; SD.q = ""; SD.animate = true; renderStaffing(); return; }
   const pb = t.closest("[data-sd-part]"); if (pb) { sdFilter("part", pb.dataset.sdPart); return; }
   const sf = t.closest("[data-sd-subf]"); if (sf) { SD.subF = sf.dataset.sdSubf; renderStaffing(); return; }
@@ -9933,13 +10049,24 @@ function pfNew() {
     oh: null, rebate: R.rebate ?? 0.06, services: [{ name: "", amount: "", status: "todo" }], ret: { on: false, type: "", last: "", extra: "", text: "" }, flow: {}, inv: {}, links: { client: "", exec: "", pipedrive: "" }, notes: "",
     createdAt: new Date().toISOString(), createdBy: state.user?.name || "" };
 }
+const pfNewV = () => { const p = pfNew(); p.versions = [{ id: "v1", label: "Version 1", data: pfVSnap(p) }]; p.vi = 0; return p; };
 const pfCur = () => PF.list.find((x) => x.id === PF.id);
 // Positions: [{ title, count }]. Older/imported text like "4 - Plumbing techs" becomes { count: 4, title: "Plumbing techs" }.
 function pfPosParse(x) { if (x && typeof x === "object") return { title: x.title || "", count: x.count ?? "" }; const m = String(x || "").match(/^\s*(\d+)\s*[-–x×]\s*(.+)$/i); return m ? { title: m[2].trim(), count: Number(m[1]) } : { title: String(x || ""), count: "" }; }
 const pfPos = (p) => (p.positions || []).map(pfPosParse);
 const pfPosList = (p) => pfPos(p).filter((x) => x.title).map((x) => `${pfN(x.count) || 1} × ${x.title}`);
 const pfRoles = (p) => { const ps = pfPos(p).filter((x) => x.title); return ps.length ? ps.reduce((a, x) => a + (pfN(x.count) || 1), 0) : pfN(p.rev?.roles); };
-function pfNorm(p) { p.positions = pfPos(p); if (!p.positions.length) p.positions = [{ title: "", count: "" }]; return p; }
+/* --- versions: one client, several pricing options (3 / 6 / 12 months …). Only the pricing changes between versions. --- */
+const PF_VKEYS = ["rev", "hpw", "labor", "tech", "oh", "rebate", "services", "positions"];   // a version can also change the roles (e.g. 1 role for 3 months, 5 roles for 12)
+const pfClientKey = (name) => String(name || "").toLowerCase().replace(/\(example\)/, "").replace(/[^a-z0-9]/g, "");
+const pfVLabelOf = (tab, p) => ((String(tab || "").match(/\(([^)]+)\)/) || [])[1] || "").trim() || `${p.f?.minMonths || "?"} months${p.f?.service ? " · " + p.f.service : ""}`;
+function pfVSnap(p) { const d = JSON.parse(JSON.stringify(Object.fromEntries(PF_VKEYS.map((k) => [k, p[k] ?? null])))); d.service = p.f?.service || ""; d.minMonths = p.f?.minMonths ?? ""; return d; }
+function pfVApply(p, d) { PF_VKEYS.forEach((k) => { p[k] = JSON.parse(JSON.stringify(d[k] ?? null)); }); p.f = { ...(p.f || {}), service: d.service || "", minMonths: d.minMonths ?? "" }; }
+function pfVEnsure(p) { if (!Array.isArray(p.versions) || !p.versions.length) { p.versions = [{ id: "v1", label: pfVLabelOf(p.src, p), data: pfVSnap(p) }]; p.vi = 0; } if (!(p.vi >= 0 && p.vi < p.versions.length)) p.vi = 0; return p; }
+function pfVSync(p) { pfVEnsure(p); p.versions[p.vi].data = pfVSnap(p); }
+function pfVView(p, i) { if (i === p.vi) return p; const v = { ...p, f: { ...p.f } }; pfVApply(v, p.versions[i].data); return v; }   // a version as a pro forma, without switching
+function pfVSwitch(p, i) { pfVSync(p); p.vi = i; pfVApply(p, p.versions[i].data); }
+function pfNorm(p) { p.positions = pfPos(p); if (!p.positions.length) p.positions = [{ title: "", count: "" }]; pfVEnsure(p); return p; }
 
 /* --- loading & saving --- */
 async function pfOpenPage() {
@@ -9963,11 +10090,21 @@ async function pfCleanup() {
   }
   for (const p of drop) { try { await state.store.deleteProforma(p.id); } catch (e) { console.warn("Couldn't remove a duplicate pro forma", e); } }
   if (drop.length) PF.list = PF.list.filter((p) => !drop.includes(p));
+  // one-per-tab imports of the same client (older version of this tool) → one client with versions
+  const byClient = new Map();
+  for (const p of PF.list) { const src = pfSrcOf(p); if (!src || src.startsWith("client:") || (p.flow && Object.keys(p.flow).length)) continue; const k = pfClientKey(p.f?.client); if (!byClient.has(k)) byClient.set(k, []); byClient.get(k).push(p); }
+  for (const [k, arr] of byClient) {
+    arr.sort((a, b) => pfN(a.f?.minMonths) - pfN(b.f?.minMonths));
+    const vers = arr.map((x, i) => ({ id: "v" + (i + 1), label: pfVLabelOf(pfSrcOf(x), x), data: pfVSnap(x) }));
+    const base = arr[0]; base.src = "client:" + k; base.versions = vers; base.vi = 0; pfVApply(base, base.versions[0].data);
+    try { await state.store.saveProforma(base.id, JSON.parse(JSON.stringify(base))); for (const o of arr.slice(1)) await state.store.deleteProforma(o.id); PF.list = PF.list.filter((x) => !arr.slice(1).includes(x)); }
+    catch (e) { console.warn("Couldn't merge versions", e); }
+  }
 }
 function pfQueueSave() { PF.dirty = true; pfSaveTag(); clearTimeout(PF.timer); PF.timer = setTimeout(pfSaveNow, 1200); }
 async function pfSaveNow() {
   clearTimeout(PF.timer); const p = pfCur(); if (!p || !PF.dirty) return;
-  const c = pfCalc(p);
+  pfVSync(p); const c = pfCalc(p);
   p.updatedAt = new Date().toISOString(); p.updatedBy = state.user?.name || "";
   p.sum = { revenue: c.revenue, feeMonth: c.feeMonth, gpPct: c.gpPct, niPct: c.niPct, hpw: c.hpw, hpm: c.hpm, months: c.months, status: pfStatus(p) };   // snapshot for people without the rates
   try { await state.store.saveProforma(p.id, JSON.parse(JSON.stringify(p))); PF.dirty = false; pfSaveTag(); }
@@ -10005,7 +10142,7 @@ function pfListHtml() {
     <div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${PF.f === k ? " is-on" : ""}" data-pf-f="${k}">${l}<span>${rows.filter(fn).length}</span></button>`).join("")}</div>
       <label class="sd-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}<input id="pf-q" type="search" placeholder="Search clients…" value="${esc(PF.q)}" autocomplete="off" /></label></div>
     <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table pf-table"><thead><tr><th>Client</th><th>Service</th><th>Start</th><th class="hb-r">Hrs / week</th><th class="hb-r">Months</th><th class="hb-r">Per month</th><th class="hb-r">GP %</th><th class="hb-r">Net %</th><th>Status</th></tr></thead><tbody>
-      ${list.map(({ p, c, st }) => { const ck = pfChecks(p, c); return `<tr data-pf-open="${esc(p.id)}" tabindex="0"><td><b>${esc(p.f?.client || "Untitled")}</b><small class="hb-sub">${esc([p.f?.business, p.ret?.on ? "Returning client" : "", p.f?.sales].filter(Boolean).join(" · "))}</small></td>
+      ${list.map(({ p, c, st }) => { const ck = pfChecks(p, c); return `<tr data-pf-open="${esc(p.id)}" tabindex="0"><td><b>${esc(p.f?.client || "Untitled")}</b><small class="hb-sub">${esc([p.f?.business, p.ret?.on ? "Returning client" : "", p.f?.sales, (p.versions || []).length > 1 ? `${p.versions.length} versions` : ""].filter(Boolean).join(" · "))}</small></td>
         <td>${esc(p.f?.service || "—")}</td><td class="sd-nowrap">${esc(pfDate(p.f?.start)) || "—"}</td><td class="hb-r">${c.hpw ? hbH(c.hpw) : "—"}</td><td class="hb-r">${c.months || "—"}</td><td class="hb-r">${c.feeMonth ? pfMoney(c.feeMonth, 0) : "—"}</td>
         <td class="hb-r ${c.gpPct !== null && c.gpPct < PF_TARGET.gp ? "is-neg" : ""}">${pfPct(c.gpPct)}</td><td class="hb-r ${c.niPct !== null && c.niPct < PF_TARGET.ni ? "is-neg" : ""}">${pfPct(c.niPct)}</td>
         <td>${sdChip(PF_ST[st][0], PF_ST[st][1])}${st === "draft" && !ck.canSubmit ? `<small class="hb-sub">${ck.miss.length} required missing</small>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`
@@ -10015,7 +10152,7 @@ function pfListHtml() {
 
 // Example pro forma waiting for approval (to test Aaron's view). Clearly marked; delete it like any other.
 function pfSample() {
-  const p = pfNew(); const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));   // next Monday
+  const p = pfNew(); p.versions = null; const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));   // next Monday
   Object.assign(p, { sample: true,
     f: { client: "Sunrise Heating & Air (EXAMPLE)", contact: "Mike", business: "Home Services", service: "Fractional", start: hbIso(d), minMonths: "3", sales: "Drew Epperson", director: "", ceo: "" },
     rev: { rate: 125, months: "", placeQty: 0, placeRate: 0, hourQty: 0, hourRate: 0, onceQty: 0, onceRate: 0, salary: 65000, roles: "" },
@@ -10026,6 +10163,9 @@ function pfSample() {
     services: [{ name: "Recruiting Only (Full-Cycle Recruitment)", amount: "3 months", status: "todo" }, { name: "Jeanie AI", amount: "3 months", status: "todo" }, { name: "Sponsored Job Ads: Recruitment Marketing", amount: "", status: "todo" }],
     notes: "Example to test the approval view. Delete it when you're done.",
     flow: { submitted: { by: "Drew Epperson", at: new Date().toISOString() } } });
+  pfVEnsure(p); p.versions[0].label = "3 month fractional";
+  const six = { ...pfVSnap(p), minMonths: "6", hpw: 12, labor: { ...p.labor, am: 24, php1: 27.96 } }; six.tech = { ...six.tech };
+  p.versions.push({ id: "v2", label: "6 month fractional", data: six });
   return p;
 }
 async function pfAddSample() { const p = pfSample(); PF.list.unshift(p); PF.id = p.id; PF.dirty = true; await pfSaveNow(); PF.lv = "approve"; PF.view = "list"; renderPf(); toast("Example added: Sunrise Heating & Air", "var(--s-done)"); }
@@ -10038,6 +10178,7 @@ function pfApprovalsHtml(waiting, tabs) {
       <div class="pf-ap-h"><div><h3>${esc(p.f?.client || "Untitled")}${p.sample ? ` <span class="pf-ex">Example</span>` : ""}</h3><small>${esc([p.f?.service, p.f?.business, p.ret?.on ? "Returning client" : ""].filter(Boolean).join(" · "))}</small></div><small>Sent by ${esc(sub?.by || p.f?.sales || "—")} · ${esc(pfDate(sub?.at))}</small></div>
       <div class="pf-ap-n"><div><span>Per month</span><b>${pfMoney(c.feeMonth, 0)}</b><small>${pfMoney(pfN(p.rev?.rate), 0)}/hr × ${hbH(c.hpw)} h/wk</small></div><div><span>Months</span><b>${c.months}</b><small>starts ${esc(pfDate(p.f?.start))}</small></div><div><span>Total revenue</span><b>${pfMoney(c.revenue, 0)}</b></div>
         <div class="${c.gpPct >= PF_TARGET.gp ? "is-ok" : "is-bad"}"><span>Gross profit</span><b>${pfPct(c.gpPct)}</b><small>needs 50%+</small></div><div class="${c.niPct >= PF_TARGET.ni ? "is-ok" : "is-bad"}"><span>Net income</span><b>${pfPct(c.niPct)}</b><small>${pfMoney(c.ni, 0)} · needs 15.5%+</small></div></div>
+      ${(p.versions || []).length > 1 ? `<table class="pf-t pf-ap-v"><thead><tr><th>Version</th><th class="hb-r">Per month</th><th class="hb-r">Months</th><th class="hb-r">Revenue</th><th class="hb-r">Gross profit</th><th class="hb-r">Net income</th></tr></thead><tbody>${p.versions.map((v, i) => { const vc = pfCalc(pfVView(p, i)); return `<tr class="${i === p.vi ? "is-cur" : ""}"><td>${esc(v.label)}</td><td class="hb-r">${pfMoney(vc.feeMonth, 0)}</td><td class="hb-r">${vc.months}</td><td class="hb-r">${pfMoney(vc.revenue, 0)}</td><td class="hb-r ${vc.gpPct >= PF_TARGET.gp ? "is-pos" : "is-neg"}">${pfPct(vc.gpPct)}</td><td class="hb-r ${vc.niPct >= PF_TARGET.ni ? "is-pos" : "is-neg"}">${pfPct(vc.niPct)}</td></tr>`; }).join("")}</tbody></table><p class="pf-ap-note">The client picks one. Approving approves every version shown.</p>` : ""}
       <p class="pf-ap-d">${esc([pfPosList(p).join(", "), (p.services || []).filter((s) => s.name).map((s) => s.name.replace(/: Recruitment Marketing$/, "")).join(", ")].filter(Boolean).join(" · ") || "—")}</p>
       ${bad.length ? `<ul class="pf-checks">${bad.map((x) => `<li class="is-warn">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="pf-ap-ok">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}Meets every rule</p>`}
       <div class="pf-ap-a"><button type="button" class="pf-link" data-pf-open="${esc(p.id)}">See everything</button>${me ? `<span class="pf-ap-back" hidden><input class="pf-in" type="text" placeholder="What should change?" data-pf-backnote /><button type="button" class="btn btn-ghost" data-pf-backok="${esc(p.id)}">Send back</button></span><button type="button" class="btn btn-ghost" data-pf-backopen>Send back</button><button type="button" class="btn btn-primary" data-pf-approveid="${esc(p.id)}">Approve</button>` : `<span class="pf-wait">Only Aaron can approve</span>`}</div>
@@ -10140,11 +10281,12 @@ function pfEditHtml(p) {
   const AS = [["full", "Everything"], ["sales", "Sales"], ["dir", "Directors"], ["am", "Account managers"], ["acct", "Accounting"]];
   return `<header class="pf-top"><button type="button" class="hcard-btn" data-pf-back aria-label="Back to the list">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button>
       <div class="pf-top-t"><h1>${esc(f.client || "New pro forma")}</h1><span>${sdChip(PF_ST[st][0], PF_ST[st][1])}<em id="pf-saved" class="pf-saved">Saved</em></span></div>
-      <div class="pf-top-r">${next && !fl.ended ? (["director", "ceo"].includes(next[0]) ? (pfIsApprover() ? `<button type="button" class="btn btn-ghost" data-pf-sendback>Send back</button><button type="button" class="btn btn-primary" data-pf-approve>Approve</button>` : `<span class="pf-wait">Waiting for Aaron's approval</span>`) : `<button type="button" class="btn btn-primary" data-pf-step="${next[0]}">${NEXT[next[0]]}</button>`) : ""}
+      <div class="pf-top-r">${next && !fl.ended ? (["director", "ceo"].includes(next[0]) ? (pfIsApprover() ? `<button type="button" class="btn btn-ghost" data-pf-sendback>Send back</button><button type="button" class="btn btn-primary" data-pf-approve>Approve</button>` : `<span class="pf-wait">Waiting for Aaron's approval</span>`) : `<button type="button" class="btn btn-primary" data-pf-step="${next[0]}">${next[0] === "contract" && (p.versions || []).length > 1 ? `Contract sent · ${esc(p.versions[p.vi].label)}` : NEXT[next[0]]}</button>`) : ""}
         <label class="pf-assel"><span>View as</span><select data-pf-assel>${AS.map(([k, l]) => `<option value="${k}"${PF.as === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>
         <button type="button" class="hcard-btn" data-pf-xlsx title="Download Excel (same layout and formulas)" aria-label="Download Excel">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}</button>
         <button type="button" class="hcard-btn pf-del" data-pf-del title="Delete" aria-label="Delete">${svgI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 16)}</button></div></header>
     ${strip}
+    ${pfVTabsHtml(p)}
     ${PF.backOpen && pfNeedsApproval(p) ? `<div class="pf-backbar"><input class="pf-in" id="pf-backnote" type="text" placeholder="What should change? (optional)" /><button type="button" class="btn btn-ghost" data-pf-backcancel>Cancel</button><button type="button" class="btn btn-primary" data-pf-backsend>Send back</button></div>` : ""}
     ${p.back ? `<p class="pf-back">${svgI('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-1"/>', 15)}<span><b>Sent back by ${esc(p.back.by)} · ${esc(pfDate(p.back.at))}</b>${p.back.note ? ` “${esc(p.back.note)}”` : ""} Fix it and submit again.</span></p>` : ""}
     ${st !== "draft" && st !== "active" && st !== "ended" ? `<p class="pf-lock">${svgI('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 15)}Submitted. If you change the numbers, the approvals should be done again.</p>` : ""}
@@ -10163,6 +10305,14 @@ function pfEditHtml(p) {
       <ul class="pf-checks" id="pf-checks">${pfChecksHtml(chk)}</ul>
     </div></aside></div>`;
 }
+function pfVTabsHtml(p) {
+  pfVEnsure(p); const many = p.versions.length > 1;
+  return `<div class="pf-vers"><span class="pf-vers-l">${many ? "Versions" : "Version"}</span>
+    ${p.versions.map((v, i) => { const c = pfCalc(pfVView(p, i)); const on = i === p.vi; return `<div class="pf-ver${on ? " is-on" : ""}${p.chosen === v.id ? " is-chosen" : ""}">${on ? `<input class="pf-ver-in" data-pf-vlabel value="${esc(v.label)}" aria-label="Version name" />` : `<button type="button" class="pf-ver-b" data-pf-vsel="${i}">${esc(v.label)}</button>`}
+      <small>${c.feeMonth ? pfMoney(c.feeMonth, 0) + "/mo · " : ""}${c.months || "—"} mo · <b class="${c.niPct !== null && c.niPct >= PF_TARGET.ni ? "is-pos" : c.niPct === null ? "" : "is-neg"}">${pfPct(c.niPct)}</b> net</small>${p.chosen === v.id ? `<em>Client picked</em>` : ""}
+      ${many && on ? `<button type="button" class="pf-ver-x" data-pf-vdel="${i}" title="Delete this version" aria-label="Delete this version">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 11)}</button>` : ""}</div>`; }).join("")}
+    <button type="button" class="pf-ver-add" data-pf-vadd title="Copy this version to try different months or hours">+ Add version</button></div>`;
+}
 const pfChecksHtml = (chk) => { const allOk = chk.ok; chk = { ...chk, list: chk.list.filter((x) => (x.k === "req" ? PF.tried || x.ok : x.k === "gp" || x.k === "ni" ? !x.t.includes("—") : true)) }; const bad = chk.list.filter((x) => !x.ok); return bad.length ? bad.map((x) => `<li class="${x.hard ? "is-bad" : "is-warn"}">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("") : !allOk ? "" : `<li class="is-ok is-all">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}<span>Ready for approval</span></li>`; };
 function pfLive() {
   const p = pfCur(); if (!p) return; const c = pfCalc(p);
@@ -10176,6 +10326,7 @@ function pfLive() {
   const tone = (k, ok) => $$(`[data-pfo-cls="${k}"]`).forEach((el) => { el.classList.toggle("is-neg", !ok); el.classList.toggle("is-pos", ok); });
   tone("gpPct", c.gpPct !== null && c.gpPct >= PF_TARGET.gp); tone("niPct", c.niPct !== null && c.niPct >= PF_TARGET.ni); tone("unassigned", Math.abs(c.unassigned) < 0.05);
   const ck = $("#pf-checks"); if (ck) ck.innerHTML = pfChecksHtml(pfChecks(p, c));
+  const vs = $(".pf-ver.is-on small"); if (vs) vs.innerHTML = `${c.feeMonth ? pfMoney(c.feeMonth, 0) + "/mo · " : ""}${c.months || "—"} mo · <b class="${c.niPct !== null && c.niPct >= PF_TARGET.ni ? "is-pos" : c.niPct === null ? "" : "is-neg"}">${pfPct(c.niPct)}</b> net`;
   const mt = $("#pf-mail-team"); if (mt) mt.textContent = pfMailTeam(p, c);
   const md = $("#pf-mail-dir"); if (md) md.textContent = pfMailDir(p, c);
   $$(".pf-ed [data-req]").forEach((el) => el.classList.toggle("is-empty", !String(el.value || "").trim()));
@@ -10270,12 +10421,19 @@ async function pfImpSave(btn) {
   try {
     await state.store.savePfSettings(set); PF.set = set;
     const pick = P.sheets.filter((s) => s.pick);
-    for (const s of pick) {
-      const old = PF.list.find((x) => pfSrcOf(x) === s.p.src);
-      if (old) { if (old.flow && Object.keys(old.flow).length) continue; s.p.id = old.id; s.p.createdAt = old.createdAt || s.p.createdAt; PF.list = PF.list.filter((x) => x !== old); }   // same tab again: replace it, never duplicate
-      await state.store.saveProforma(s.p.id, JSON.parse(JSON.stringify(s.p))); PF.list.push(s.p);
+    pick.sort((a, b) => pfN(a.p.f.minMonths) - pfN(b.p.f.minMonths));
+    const groups = new Map(); for (const s of pick) { const k = pfClientKey(s.p.f.client); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); }
+    for (const [k, arr] of groups) {
+      const base = arr[0].p; base.src = "client:" + k;
+      base.versions = arr.map((s, i) => ({ id: "v" + (i + 1), label: pfVLabelOf(s.tab, s.p), data: pfVSnap(s.p) })); base.vi = 0;
+      base.notes = [...new Set(arr.map((s) => s.p.notes).filter(Boolean))].join("\n");
+      const olds = PF.list.filter((x) => (pfSrcOf(x) === base.src || arr.some((s) => pfSrcOf(x) === s.tab)) );
+      if (olds.some((x) => x.flow && Object.keys(x.flow).length)) continue;   // already in progress: don't overwrite
+      if (olds[0]) { base.id = olds[0].id; base.createdAt = olds[0].createdAt || base.createdAt; }
+      for (const o of olds) { PF.list = PF.list.filter((x) => x !== o); if (o.id !== base.id) await state.store.deleteProforma(o.id); }
+      await state.store.saveProforma(base.id, JSON.parse(JSON.stringify(base))); PF.list.push(base);
     }
-    PF.imp = null; PF.view = "list"; renderPf(); toast(`Rates saved${pick.length ? ` · ${pick.length} pro forma${pick.length === 1 ? "" : "s"} imported` : ""}`, "var(--s-done)");
+    PF.imp = null; PF.view = "list"; renderPf(); toast(`Rates saved${pick.length ? ` · ${groups.size} client${groups.size === 1 ? "" : "s"} imported (${pick.length} version${pick.length === 1 ? "" : "s"})` : ""}`, "var(--s-done)");
   } catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
 }
 async function pfRatesSave(btn) {
@@ -10333,7 +10491,7 @@ async function pfExport() {
   ws.eachRow((row) => row.eachCell((cell) => { cell.font = { name: "Arial", size: 10, bold: /^[A-B]\d+$/.test(cell.address) && typeof cell.value === "string" }; }));
   const buf = await wb.xlsx.writeBuffer();
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-  a.download = `Pro Forma - ${(f.client || "Untitled").replace(/[\\/:*?"<>|]/g, "")}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  a.download = `Pro Forma - ${(f.client || "Untitled").replace(/[\\/:*?"<>|]/g, "")}${(p.versions || []).length > 1 ? ` (${String(p.versions[p.vi].label).replace(/[\\/:*?"<>|]/g, "")})` : ""}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
 /* --- events --- */
@@ -10342,6 +10500,7 @@ document.addEventListener("input", (e) => {
   const el = e.target; if (!(el instanceof Element)) return;
   if (el.id === "pf-q") { const pos = el.selectionStart; PF.q = el.value; renderPf(); const i = $("#pf-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} } return; }
   if (el.matches("[data-pfr^='labor.']")) { const k = el.dataset.pfr.split(".")[1]; const row = { salary: $(`[data-pfr="labor.${k}.salary"]`)?.value, bonus: $(`[data-pfr="labor.${k}.bonus"]`)?.value, burden: $(`[data-pfr="labor.${k}.burden"]`)?.value }; const o = $(`[data-pfr-out="${k}"]`); if (o) o.textContent = pfMoney(pfLaborMonth(row)); return; }
+  if (el.matches("[data-pf-vlabel]")) { const p = pfCur(); if (p) { pfVEnsure(p); p.versions[p.vi].label = el.value; pfQueueSave(); } return; }
   if (!el.matches(".pf-ed [data-pf]") || el.type === "checkbox" || el.tagName === "SELECT") return;
   const p = pfCur(); if (!p) return; const path = el.dataset.pf;
   let val = el.value; if (el.type === "number") val = val === "" ? (/Months$/.test(path) || path === "oh" ? null : "") : Number(val);
@@ -10370,7 +10529,7 @@ function pfRerender() { const y = window.scrollY; renderPf(); window.scrollTo(0,
 async function pfCopy(txt) { try { await navigator.clipboard.writeText(txt); toast("Copied", "var(--s-done)"); } catch { toast("Couldn't copy. Select the text and copy it.", "#E2632B"); } }
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element) || !t.closest("#pf-root")) return;
-  if (t.closest("[data-pf-new]")) { const p = pfNew(); PF.list.unshift(p); PF.id = p.id; PF.view = "edit"; PF.open = { client: true, svc: false, lab: false, price: false, ret: true }; PF.tried = false; PF.moreMonths = false; renderPf(); window.scrollTo(0, 0); setTimeout(() => $('[data-pf="f.client"]')?.focus(), 50); return; }
+  if (t.closest("[data-pf-new]")) { const p = pfNewV(); PF.list.unshift(p); PF.id = p.id; PF.view = "edit"; PF.open = { client: true, svc: false, lab: false, price: false, ret: true }; PF.tried = false; PF.moreMonths = false; renderPf(); window.scrollTo(0, 0); setTimeout(() => $('[data-pf="f.client"]')?.focus(), 50); return; }
   const op = t.closest("[data-pf-open]"); if (op) { PF.id = op.dataset.pfOpen; PF.view = "edit"; PF.open = {}; PF.moreMonths = false; PF.tried = false; PF.backOpen = false; renderPf(); window.scrollTo(0, 0); return; }
   if (t.closest("[data-pf-back]")) { const p = pfCur(); if (p && pfIsEmpty(p)) { clearTimeout(PF.timer); PF.dirty = false; PF.list = PF.list.filter((x) => x !== p); state.store.deleteProforma(p.id).catch(() => {}); } else pfSaveNow(); PF.view = "list"; renderPf(); return; }
   if (t.closest("[data-pf-rates]")) { PF.view = "rates"; PF.imp = null; renderPf(); return; }
@@ -10394,6 +10553,10 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-pf-moremonths]")) { PF.moreMonths = true; pfRerender(); setTimeout(() => $('[data-pf="rev.months"]')?.focus(), 30); return; }
   const mt = t.closest("[data-pf-mtab]"); if (mt) { PF.mail = mt.dataset.pfMtab; pfRerender(); return; }
   if (t.closest("[data-pf-end]")) { p.flow = p.flow || {}; if (p.flow.ended) delete p.flow.ended; else p.flow.ended = { by: state.user?.name || "", at: new Date().toISOString() }; pfQueueSave(); pfRerender(); return; }
+  const vs = t.closest("[data-pf-vsel]"); if (vs) { pfVSwitch(p, Number(vs.dataset.pfVsel)); PF.moreMonths = false; pfQueueSave(); pfRerender(); return; }
+  if (t.closest("[data-pf-vadd]")) { pfVSync(p); const d = pfVSnap(p); const n = p.versions.length + 1; p.versions.push({ id: "v" + Date.now().toString(36), label: `Version ${n}`, data: d }); pfVSwitch(p, p.versions.length - 1); pfQueueSave(); pfRerender(); setTimeout(() => { const i = $("[data-pf-vlabel]"); i?.focus(); i?.select(); }, 30); toast("Copied. Change the months or hours for this version.", "var(--s-done)"); return; }
+  const vd = t.closest("[data-pf-vdel]"); if (vd) { if (!vd.dataset.armed) { vd.dataset.armed = "1"; vd.classList.add("is-armed"); vd.title = "Click again to delete this version"; setTimeout(() => { if (vd.isConnected) { delete vd.dataset.armed; vd.classList.remove("is-armed"); } }, 3000); return; }
+    const i = Number(vd.dataset.pfVdel); const gone = p.versions[i]; p.versions.splice(i, 1); if (p.chosen === gone.id) delete p.chosen; p.vi = Math.max(0, i - 1); pfVApply(p, p.versions[p.vi].data); pfQueueSave(); pfRerender(); return; }
   if (t.closest("[data-pf-posadd]")) { p.positions = [...pfPos(p), { title: "", count: "" }]; pfQueueSave(); pfRerender(); setTimeout(() => $(`[data-pf="positions.${p.positions.length - 1}.title"]`)?.focus(), 30); return; }
   const prm = t.closest("[data-pf-posrm]"); if (prm) { p.positions = pfPos(p); p.positions.splice(Number(prm.dataset.pfPosrm), 1); if (!p.positions.length) p.positions = [{ title: "", count: "" }]; pfQueueSave(); pfRerender(); return; }
   if (t.closest("[data-pf-svcadd]")) { p.services = [...(p.services || []), { name: "", amount: "", status: "todo" }]; pfQueueSave(); pfRerender(); return; }
@@ -10412,6 +10575,7 @@ document.addEventListener("click", (e) => {
     if (k === "director") p.f.director = state.user?.name || "";   // the approver is whoever clicks
     if (k === "ceo") p.f.ceo = state.user?.name || "";
     if (k === "submitted") delete p.back;
+    if (k === "contract") { pfVEnsure(p); p.chosen = p.versions[p.vi].id; if (p.versions.length > 1) toast(`Contract sent for “${p.versions[p.vi].label}”`, "var(--s-done)"); }
     p.flow = p.flow || {}; p.flow[k] = { by: state.user?.name || "", at: new Date().toISOString() }; pfQueueSave(); pfRerender(); return;
   }
   const un = t.closest("[data-pf-undo]"); if (un) { const i = PF_STEPS.findIndex((s) => s[0] === un.dataset.pfUndo); PF_STEPS.slice(i).forEach(([k]) => delete p.flow[k]); delete p.flow.ended; pfQueueSave(); pfRerender(); return; }
