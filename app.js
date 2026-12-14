@@ -2622,7 +2622,7 @@ const SJ_ITEMS = [
   ["present", "Presentation", "The presentation, in Super admin and in the menu. Also hides it from admins."],
   ["newhire", "New hire training", "The new hire paths in Training. Hide = only you see them (for everyone, not just super admins)."],
   ["hoursbank", "Hours bank", "Hours sold, used and left per client. Locked in the database too."],
-  ["videocall", "Video call", "Free 1-on-1 calls inside the dashboard. Test."],
+  ["videocall", "Help call", "Free 1-on-1 voice calls with screen sharing. Test."],
   ["accounts", "Accounts", "The list of our accounts with Request access. No passwords stored. Everyone signed in sees it when shown."],
   ["proforma", "Pro forma", "Pricing, approvals, contracts and invoices. Locked in the database too. The rates stay yours only."],
   ["needs", "Needs assessment", "The Needs assessment page in the menu. Locked in the database too, not just hidden."],
@@ -10828,11 +10828,10 @@ document.addEventListener("click", async (e) => {
 });
 
 /* =====================================================================================================
-   VIDEO CALL (test · Super J switch "videocall"): free 1-on-1 calls, browser to browser (WebRTC).
-   Firebase only carries the short "handshake" (calls/{code} + calls/{code}/msgs) and everything is deleted
-   when the call ends. Video and audio go straight between the two computers. Max 2 people.
+   HELP CALL (test · Super J switch "videocall"): free 1-on-1 voice + screen sharing, browser to browser (WebRTC).
+   No camera. Firebase only carries the short handshake (calls/{code} + calls/{code}/msgs), deleted after.
    ===================================================================================================== */
-const VC = { view: "lobby", code: "", me: null, pc: null, local: null, screen: null, remote: null, unRoom: null, unInbox: null, beat: 0, tick: 0, startAt: 0, warned: false, other: null, mic: true, cam: true, pending: [], initiator: false, status: "" };
+const VC = { view: "lobby", code: "", me: null, pc: null, local: null, screen: null, remote: null, unRoom: null, unInbox: null, beat: 0, tick: 0, startAt: 0, warned: false, other: null, mic: true, pending: [], initiator: false, status: "", theyShare: false, pick: false, asked: false, prefill: "" };
 const VC_ICE = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
 const VC_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const vcCanSee = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || !sjHidden("videocall"));
@@ -10841,12 +10840,16 @@ const vcLink = (code) => `${location.origin}${location.pathname}?call=${code}`;
 const vcIcon = {
   mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   micOff: '<path d="M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3"/><path d="M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3M4 4l16 16"/>',
-  cam: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',
-  camOff: '<path d="M16 16v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h1M10 5h4a2 2 0 0 1 2 2v3l5-3v10M3 3l18 18"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
+  tab: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18M7 5v4M12 5v4"/>',
   end: '<path d="M4 15c4.5-4 11.5-4 16 0l-2 3-3-1v-3c-2-.6-4-.6-6 0v3l-3 1z"/>',
-  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  hand: '<path d="M8 13V6a1.5 1.5 0 0 1 3 0v5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6h-.5a5.5 5.5 0 0 1-4.6-2.5L4 13.5a1.5 1.5 0 0 1 2.4-1.8L8 13.5"/>'
 };
+const VC_PICK = [["monitor", "Entire screen", "Everything you see", "screen"], ["window", "One window", "Just one app, like Excel or Outlook", "window"], ["browser", "One browser tab", "Just one website", "tab"]];
+const vcFirst = (n) => String(n || "").replace(/["“”]/g, "").trim().split(/\s+/)[0] || "them";
 
 function vcOpenPage() {
   if (!vcCanSee()) return;
@@ -10858,100 +10861,113 @@ function renderVideoCall() {
   const root = $("#vc-root"); if (!root) return;
   if (VC.view === "lobby") {
     root.innerHTML = `<div class="sd vc"><div class="vc-lobby">
-      <h1 class="hero-title">Video call</h1>
-      <p class="vc-sub">1-on-1 · free · nothing is recorded</p>
-      <button type="button" class="btn btn-primary vc-big" data-vc-start>${svgI(vcIcon.cam, 18)}Start a call</button>
+      <h1 class="hero-title">Help call</h1>
+      <p class="vc-sub">Talk and share your screen · 1-on-1</p>
+      <button type="button" class="btn btn-primary vc-big" data-vc-start>${svgI(vcIcon.screen, 18)}Start a help call</button>
       <div class="vc-or"><span>or join</span></div>
       <form class="vc-join" data-vc-joinform><input id="vc-code" maxlength="6" placeholder="CODE" autocomplete="off" value="${esc(VC.prefill || "")}" aria-label="Call code" /><button type="submit" class="btn btn-ghost">Join</button></form>
     </div></div>`;
     if (VC.prefill) setTimeout(() => $("#vc-code")?.focus(), 30);
     return;
   }
-  root.innerHTML = `<div class="sd vc vc-on">
-    <div class="vc-stage">
-      <video id="vc-remote" autoplay playsinline></video>
-      <div class="vc-wait" id="vc-wait"><b id="vc-status">${esc(VC.status || "Waiting for the other person…")}</b>
-        <div class="vc-share"><span class="vc-code">${esc(VC.code)}</span><button type="button" class="btn btn-ghost" data-vc-copy>${svgI(vcIcon.link, 15)}Copy link</button></div></div>
-      <video id="vc-local" autoplay playsinline muted></video>
-      <div class="vc-top"><span class="vc-name" id="vc-other"></span><span class="vc-time" id="vc-time">0:00</span></div>
+  const live = VC.pc?.connectionState === "connected", other = VC.other?.name || "";
+  let stage;
+  if (VC.theyShare && live) stage = `<video id="vc-remote" autoplay playsinline></video><button type="button" class="vc-fs" data-vc-full title="Full screen">${svgI(vcIcon.full, 16)}</button><span class="vc-tag">${esc(vcFirst(other))}'s screen</span>`;
+  else if (VC.screen) stage = `<div class="vc-mine"><video id="vc-mypreview" autoplay playsinline muted></video><div><b>You're sharing your screen</b><span>${live ? `${esc(vcFirst(other))} can see it` : "They'll see it when they join"}</span>
+      <div class="vc-mine-a"><button type="button" class="btn btn-ghost" data-vc-pick>Change what I share</button><button type="button" class="btn btn-primary vc-stop" data-vc-stopshare>Stop sharing</button></div></div></div>`;
+  else if (!live) stage = `<div class="vc-wait"><b>${esc(VC.status || "Waiting for the other person…")}</b><div class="vc-share"><span class="vc-code">${esc(VC.code)}</span><button type="button" class="btn btn-ghost" data-vc-copy>${svgI(vcIcon.link, 15)}Copy link</button></div></div>`;
+  else stage = `<div class="vc-idle"><div class="vc-people"><span class="vc-av">${esc(initials(state.user?.name || "Me"))}</span><span class="vc-av is-other">${esc(initials(other))}</span></div><p>You're talking with <b>${esc(other)}</b></p>
+      <div class="vc-idle-a"><button type="button" class="btn btn-primary" data-vc-pick>${svgI(vcIcon.screen, 16)}Share my screen</button><button type="button" class="btn btn-ghost" data-vc-ask${VC.asked ? " disabled" : ""}>${svgI(vcIcon.hand, 16)}${VC.asked ? "Asked" : `Ask ${esc(vcFirst(other))} to share`}</button></div></div>`;
+  root.innerHTML = `<div class="sd vc vc-on${live ? " is-live" : ""}">
+    <div class="vc-stage${VC.theyShare && live ? " is-screen" : ""}">${stage}
+      <div class="vc-top"><span class="vc-name">${live ? esc(other) : ""}</span><span class="vc-time" id="vc-time">0:00</span></div>
+      ${VC.pick ? vcPickHtml() : ""}
     </div>
+    <audio id="vc-audio" autoplay></audio>
     <div class="vc-bar">
-      <button type="button" class="vc-btn${VC.mic ? "" : " is-off"}" data-vc-mic title="Microphone">${svgI(VC.mic ? vcIcon.mic : vcIcon.micOff, 20)}</button>
-      <button type="button" class="vc-btn${VC.cam ? "" : " is-off"}" data-vc-cam title="Camera">${svgI(VC.cam ? vcIcon.cam : vcIcon.camOff, 20)}</button>
-      <button type="button" class="vc-btn${VC.screen ? " is-on" : ""}" data-vc-screen title="Share screen">${svgI(vcIcon.screen, 20)}</button>
-      <span class="vc-fxwrap"><button type="button" class="vc-btn${VCFX.mode !== "none" ? " is-on" : ""}" data-vc-fx title="Background">${svgI('<path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>', 20)}</button><div class="vc-fx" id="vc-fx" hidden></div></span>
+      <button type="button" class="vc-btn${VC.mic ? "" : " is-off"}" data-vc-mic title="${VC.mic ? "Mute" : "Unmute"}">${svgI(VC.mic ? vcIcon.mic : vcIcon.micOff, 20)}</button>
+      <button type="button" class="vc-btn${VC.screen ? " is-on" : ""}" data-vc-${VC.screen ? "stopshare" : "pick"} title="${VC.screen ? "Stop sharing" : "Share my screen"}">${svgI(vcIcon.screen, 20)}</button>
       <button type="button" class="vc-btn is-end" data-vc-leave title="Leave">${svgI(vcIcon.end, 22)}</button>
     </div></div>`;
-  if (VC.local) vcPreview(); vcFxMenu();
   const rv = $("#vc-remote"); if (rv && VC.remote) rv.srcObject = VC.remote;
-  vcUi();
+  const au = $("#vc-audio"); if (au && VC.remote) au.srcObject = VC.remote;
+  const mp = $("#vc-mypreview"); if (mp && VC.screen) mp.srcObject = VC.screen;
+  vcTick();
 }
-function vcUi() {
-  const connected = VC.pc?.connectionState === "connected";
-  const w = $("#vc-wait"); if (w) w.hidden = connected;
-  const st = $("#vc-status"); if (st) st.textContent = VC.status || "Waiting for the other person…";
-  const o = $("#vc-other"); if (o) o.textContent = connected && VC.other ? VC.other.name : "";
-  $("#vc-root .vc-on")?.classList.toggle("is-live", connected);
+function vcPickHtml() {
+  return `<div class="vc-pick" role="dialog" aria-label="What do you want to share?"><div class="vc-pick-c"><b>What do you want to share?</b>
+    ${VC_PICK.map(([k, l, d, ic]) => `<button type="button" class="vc-pick-o" data-vc-share="${k}">${svgI(vcIcon[ic], 22)}<span><strong>${l}</strong><small>${d}</small></span></button>`).join("")}
+    <button type="button" class="pf-link" data-vc-pickx>Cancel</button></div></div>`;
 }
 
 async function vcStart(code, isNew) {
   if (VC.view !== "lobby") return;
   code = String(code || "").toUpperCase().replace(/[^A-Z]/g, "");
   if (code.length !== 6) { toast("The code has 6 letters", "#E2632B"); return; }
-  try {
-    VC.local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: { width: { ideal: 1280 }, height: { ideal: 720 } } });
-  } catch (e) {
-    try { VC.local = await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); VC.cam = false; toast("No camera found. Joining with audio only.", "#E2632B"); }
-    catch { toast("Allow the camera and microphone in your browser to join.", "#E2632B"); return; }
-  }
+  try { VC.local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false }); VC.mic = true; }
+  catch { VC.local = new MediaStream(); VC.mic = false; toast("No microphone allowed. You can still share and see screens.", "#E2632B"); }
   VC.me = { id: Math.random().toString(36).slice(2, 10), name: state.user?.name || "Someone", uid: state.user?.uid || "" };
-  VC.code = code; VC.status = isNew ? "Waiting for the other person…" : "Connecting…"; VC.mic = true; VC.cam = VC.cam !== false && VC.local.getVideoTracks().length > 0; VC.warned = false; VC.startAt = 0; VC.pending = []; VC.other = null;
+  Object.assign(VC, { code, status: isNew ? "Waiting for the other person…" : "Connecting…", warned: false, startAt: 0, pending: [], other: null, theyShare: false, asked: false, pick: false });
   try { await state.store.callJoin(code, VC.me, isNew); }
   catch (e) { vcStopMedia(); toast(e?.code === "full" ? "This call already has 2 people." : e?.code === "missing" ? "No call with that code. Check the letters." : e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't join. Check your connection.", "#E2632B"); return; }
   VC.view = "call"; renderVideoCall();
-  if (isNew) { try { history.replaceState(null, "", `?call=${code}`); } catch {} }
+  try { history.replaceState(null, "", `?call=${code}`); } catch {}
   VC.unInbox = state.store.callInbox(code, VC.me.id, (m) => vcOnMsg(m).catch((er) => console.error("call", er)));
   VC.unRoom = state.store.callWatch(code, (room) => vcOnRoom(room));
   VC.beat = setInterval(() => state.store.callBeat(VC.code, VC.me.id).catch(() => {}), 30000);
   VC.tick = setInterval(vcTick, 1000);
-  if (VCFX.mode !== "none" && VC.cam) vcFxSet(VCFX.mode);   // use the background chosen last time
   addEventListener("pagehide", vcLeaveQuiet);
 }
 function vcOnRoom(room) {
   if (VC.view !== "call") return;
   const peers = Object.entries(room?.peers || {}).filter(([id, p]) => id !== VC.me.id && Date.now() - new Date(p.at).getTime() < 75000);
   const other = peers[0];
-  if (!other) { if (VC.other) { VC.status = `${VC.other.name} left the call`; vcClosePeer(); VC.other = null; } vcUi(); return; }
+  if (!other) { if (VC.other) { VC.status = `${VC.other.name} left the call`; vcClosePeer(); VC.other = null; VC.theyShare = false; renderVideoCall(); } return; }
   const [id, p] = other;
-  if (!VC.other || VC.other.id !== id) { VC.other = { id, name: p.name }; vcClosePeer(); vcMakePeer(); VC.initiator = VC.me.id < id; VC.status = "Connecting…"; vcUi(); if (VC.initiator) vcOffer(); }
+  if (!VC.other || VC.other.id !== id) {
+    VC.other = { id, name: p.name }; vcClosePeer(); VC.initiator = VC.me.id < id; vcMakePeer(); VC.status = "Connecting…"; VC.theyShare = false; VC.asked = false; renderVideoCall();
+    if (VC.initiator) vcOffer();
+  }
 }
 function vcMakePeer() {
   const pc = new RTCPeerConnection({ iceServers: VC_ICE }); VC.pc = pc; VC.pending = [];
-  VC.local.getTracks().forEach((t) => pc.addTrack(t, VC.local));
-  { const s = pc.getSenders().find((x) => x.track?.kind === "video"); const tr = VC.screen ? VC.screen.getVideoTracks()[0] : vcCamTrack(); if (s && tr && tr !== s.track) s.replaceTrack(tr).catch(() => {}); }
+  const a = VC.local.getAudioTracks()[0];
+  if (VC.initiator) {
+    if (a) pc.addTransceiver(a, { direction: "sendrecv", streams: [VC.local] }); else pc.addTransceiver("audio", { direction: "recvonly" });
+    pc.addTransceiver("video", { direction: "sendrecv", streams: [VC.local] });   // screen goes here, with no renegotiation needed
+    if (VC.screen) pc.getTransceivers()[1].sender.replaceTrack(VC.screen.getVideoTracks()[0]).catch(() => {});
+  }
   pc.onicecandidate = (e) => { if (e.candidate && VC.other) state.store.callSend(VC.code, { from: VC.me.id, to: VC.other.id, type: "ice", candidate: JSON.stringify(e.candidate.toJSON()) }).catch(() => {}); };
-  pc.ontrack = (e) => { VC.remote = e.streams[0] || new MediaStream([e.track]); const rv = $("#vc-remote"); if (rv) rv.srcObject = VC.remote; };
+  pc.ontrack = (e) => { if (!VC.remote) VC.remote = new MediaStream(); if (!VC.remote.getTracks().includes(e.track)) VC.remote.addTrack(e.track); const au = $("#vc-audio"); if (au) au.srcObject = VC.remote; const rv = $("#vc-remote"); if (rv) rv.srcObject = VC.remote; };
   pc.onconnectionstatechange = () => {
     if (pc !== VC.pc) return;
-    if (pc.connectionState === "connected") { if (!VC.startAt) VC.startAt = Date.now(); VC.status = ""; }
-    if (pc.connectionState === "failed") { VC.status = "Couldn't connect. One of the networks may be blocking calls."; if (VC.initiator) vcOffer(true); }
-    if (pc.connectionState === "disconnected") VC.status = "Reconnecting…";
-    vcUi();
+    if (pc.connectionState === "connected") { if (!VC.startAt) VC.startAt = Date.now(); VC.status = ""; if (VC.screen) vcSay({ type: "state", sharing: true }); renderVideoCall(); }
+    if (pc.connectionState === "failed") { VC.status = "Couldn't connect. One of the networks may be blocking calls."; if (VC.initiator) vcOffer(true); renderVideoCall(); }
+    if (pc.connectionState === "disconnected") { VC.status = "Reconnecting…"; }
   };
 }
+const vcSay = (m) => (VC.other ? state.store.callSend(VC.code, { from: VC.me.id, to: VC.other.id, ...m }).catch(() => {}) : null);
 async function vcOffer(restart) {
   if (!VC.pc || !VC.other) return;
   const o = await VC.pc.createOffer({ iceRestart: !!restart }); await VC.pc.setLocalDescription(o);
-  await state.store.callSend(VC.code, { from: VC.me.id, to: VC.other.id, type: "offer", sdp: VC.pc.localDescription.sdp, name: VC.me.name });
+  await vcSay({ type: "offer", sdp: VC.pc.localDescription.sdp, name: VC.me.name });
 }
 async function vcOnMsg(m) {
   if (VC.view !== "call" || !VC.me || m.to !== VC.me.id) return;
-  if (!VC.pc || (VC.other && m.from !== VC.other.id)) { if (m.type === "offer") { VC.other = { id: m.from, name: m.name || "…" }; vcClosePeer(); vcMakePeer(); VC.initiator = false; } else return; }
+  if (m.type === "ask") { toast(`${vcFirst(m.name || VC.other?.name)} asks you to share your screen`, "var(--s-progress)"); VC.pick = true; renderVideoCall(); return; }
+  if (m.type === "state") { VC.theyShare = Boolean(m.sharing); if (VC.theyShare) VC.asked = false; renderVideoCall(); return; }
+  if (!VC.pc || (VC.other && m.from !== VC.other.id)) { if (m.type === "offer") { VC.other = { id: m.from, name: m.name || "…" }; vcClosePeer(); VC.initiator = false; vcMakePeer(); } else return; }
   if (m.type === "offer") {
     await VC.pc.setRemoteDescription({ type: "offer", sdp: m.sdp });
+    const a = VC.local.getAudioTracks()[0];
+    for (const t of VC.pc.getTransceivers()) {
+      const kind = t.receiver.track?.kind;
+      if (kind === "audio" && a) { await t.sender.replaceTrack(a); t.direction = "sendrecv"; t.sender.setStreams?.(VC.local); }
+      if (kind === "video") { t.direction = "sendrecv"; if (VC.screen) await t.sender.replaceTrack(VC.screen.getVideoTracks()[0]); }
+    }
     for (const c of VC.pending.splice(0)) await VC.pc.addIceCandidate(c).catch(() => {});
-    const a = await VC.pc.createAnswer(); await VC.pc.setLocalDescription(a);
-    await state.store.callSend(VC.code, { from: VC.me.id, to: m.from, type: "answer", sdp: VC.pc.localDescription.sdp, name: VC.me.name });
+    const ans = await VC.pc.createAnswer(); await VC.pc.setLocalDescription(ans);
+    await vcSay({ type: "answer", sdp: VC.pc.localDescription.sdp, name: VC.me.name });
   } else if (m.type === "answer") {
     if (VC.pc.signalingState === "have-local-offer") { await VC.pc.setRemoteDescription({ type: "answer", sdp: m.sdp }); for (const c of VC.pending.splice(0)) await VC.pc.addIceCandidate(c).catch(() => {}); }
   } else if (m.type === "ice") {
@@ -10959,126 +10975,57 @@ async function vcOnMsg(m) {
     if (VC.pc.remoteDescription) await VC.pc.addIceCandidate(c).catch(() => {}); else VC.pending.push(c);
   }
 }
+const vcVideoSender = () => VC.pc?.getTransceivers().find((t) => t.receiver.track?.kind === "video")?.sender;
+async function vcShare(kind) {
+  VC.pick = false;
+  try {
+    const s = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: kind, cursor: "always", frameRate: { ideal: 15, max: 30 } }, audio: false, selfBrowserSurface: "exclude", surfaceSwitching: "include", monitorTypeSurfaces: "include" });
+    VC.screen?.getTracks().forEach((t) => t.stop());
+    VC.screen = s; const tr = s.getVideoTracks()[0]; tr.contentHint = "detail";
+    tr.onended = () => { if (VC.screen === s) vcStopShare(); };
+    await vcVideoSender()?.replaceTrack(tr).catch(() => {});
+    if (VC.theyShare) VC.theyShare = false;
+    vcSay({ type: "state", sharing: true });
+  } catch { /* cancelled in the browser's picker */ }
+  renderVideoCall();
+}
+async function vcStopShare() {
+  VC.screen?.getTracks().forEach((t) => t.stop()); VC.screen = null;
+  await vcVideoSender()?.replaceTrack(null).catch(() => {});
+  vcSay({ type: "state", sharing: false }); renderVideoCall();
+}
 function vcTick() {
-  const el = $("#vc-time"); if (!VC.startAt) { if (el) el.textContent = "0:00"; return; }
-  const s = Math.floor((Date.now() - VC.startAt) / 1000); if (el) { el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; el.classList.toggle("is-long", s >= 600); }
+  const el = $("#vc-time"); if (!el) return; if (!VC.startAt) { el.textContent = "0:00"; return; }
+  const s = Math.floor((Date.now() - VC.startAt) / 1000); el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; el.classList.toggle("is-long", s >= 600);
   if (s >= 600 && !VC.warned) { VC.warned = true; toast("10 minutes. Time to wrap up?", "var(--s-progress)"); }
 }
-function vcClosePeer() { try { VC.pc?.close(); } catch {} VC.pc = null; VC.remote = null; VC.startAt = 0; const rv = $("#vc-remote"); if (rv) rv.srcObject = null; }
-function vcStopMedia() { vcFxStop(); VCFX.open = false; [VC.local, VC.screen].forEach((s) => s?.getTracks().forEach((t) => t.stop())); VC.local = null; VC.screen = null; }
+function vcClosePeer() { try { VC.pc?.close(); } catch {} VC.pc = null; VC.remote = null; VC.startAt = 0; }
+function vcStopMedia() { [VC.local, VC.screen].forEach((s) => s?.getTracks().forEach((t) => t.stop())); VC.local = null; VC.screen = null; }
 async function vcLeave() {
   if (VC.view !== "call") return;
   const code = VC.code, me = VC.me;
   clearInterval(VC.beat); clearInterval(VC.tick); VC.unRoom?.(); VC.unInbox?.(); removeEventListener("pagehide", vcLeaveQuiet);
-  vcClosePeer(); vcStopMedia(); VC.view = "lobby"; VC.other = null; VC.status = ""; VC.prefill = "";
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  vcClosePeer(); vcStopMedia(); Object.assign(VC, { view: "lobby", other: null, status: "", prefill: "", theyShare: false, pick: false });
   try { history.replaceState(null, "", location.pathname); } catch {}
   renderVideoCall();
   try { await state.store.callLeave(code, me.id); } catch (e) { console.warn("call cleanup", e); }
 }
-function vcLeaveQuiet() { if (VC.view === "call") { state.store.callLeave(VC.code, VC.me.id).catch(() => {}); } }
-async function vcToggleScreen() {
-  const sender = VC.pc?.getSenders().find((s) => s.track?.kind === "video");
-  if (VC.screen) { VC.screen.getTracks().forEach((t) => t.stop()); VC.screen = null; const cam = vcCamTrack(); if (sender && cam) await sender.replaceTrack(cam); renderVideoCall(); return; }
-  try {
-    VC.screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-    const tr = VC.screen.getVideoTracks()[0]; tr.onended = () => { if (VC.screen) vcToggleScreen(); };
-    if (sender) await sender.replaceTrack(tr);
-    renderVideoCall();
-  } catch { VC.screen = null; }
-}
+function vcLeaveQuiet() { if (VC.view === "call") state.store.callLeave(VC.code, VC.me.id).catch(() => {}); }
 
 document.addEventListener("submit", (e) => { if (e.target.matches?.("[data-vc-joinform]")) { e.preventDefault(); vcStart($("#vc-code")?.value, false); } });
 document.addEventListener("input", (e) => { if (e.target.id === "vc-code") { const p = e.target.selectionStart; e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ""); try { e.target.setSelectionRange(p, p); } catch {} } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && VC.pick && VC.view === "call") { VC.pick = false; renderVideoCall(); } });
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element) || !t.closest("#vc-root")) return;
   if (t.closest("[data-vc-start]")) { vcStart(vcNewCode(), true); return; }
-  if (t.closest("[data-vc-copy]")) { navigator.clipboard?.writeText(vcLink(VC.code)).then(() => toast("Link copied. Send it to the person you're calling.", "var(--s-done)"), () => toast(vcLink(VC.code))); return; }
+  if (t.closest("[data-vc-copy]")) { navigator.clipboard?.writeText(vcLink(VC.code)).then(() => toast("Link copied. Send it to the person you're helping.", "var(--s-done)"), () => toast(vcLink(VC.code))); return; }
   if (t.closest("[data-vc-leave]")) { vcLeave(); return; }
-  if (t.closest("[data-vc-mic]")) { VC.mic = !VC.mic; VC.local?.getAudioTracks().forEach((x) => { x.enabled = VC.mic; }); renderVideoCall(); return; }
-  if (t.closest("[data-vc-cam]")) { if (!VC.local?.getVideoTracks().length) return; VC.cam = !VC.cam; VC.local.getVideoTracks().forEach((x) => { x.enabled = VC.cam; }); if (VCFX.track) VCFX.track.enabled = VC.cam; renderVideoCall(); return; }
-  if (t.closest("[data-vc-screen]")) { vcToggleScreen(); return; }
+  if (t.closest("[data-vc-mic]")) { const a = VC.local?.getAudioTracks(); if (!a?.length) { toast("No microphone allowed in this browser.", "#E2632B"); return; } VC.mic = !VC.mic; a.forEach((x) => { x.enabled = VC.mic; }); renderVideoCall(); return; }
+  if (t.closest("[data-vc-pick]")) { VC.pick = true; renderVideoCall(); return; }
+  if (t.closest("[data-vc-pickx]") || t.classList.contains("vc-pick")) { VC.pick = false; renderVideoCall(); return; }
+  const sh = t.closest("[data-vc-share]"); if (sh) { vcShare(sh.dataset.vcShare); return; }
+  if (t.closest("[data-vc-stopshare]")) { vcStopShare(); return; }
+  if (t.closest("[data-vc-ask]")) { VC.asked = true; vcSay({ type: "ask", name: VC.me.name }); toast(`Asked ${vcFirst(VC.other?.name)} to share`, "var(--s-done)"); renderVideoCall(); return; }
+  if (t.closest("[data-vc-full]")) { const v = $("#vc-remote"); (v?.requestFullscreen ? v.requestFullscreen() : Promise.reject()).catch(() => {}); return; }
 });
-
-/* --- Background effects (blur / image). Runs only on this computer (MediaPipe, free, from jsDelivr). Nothing is uploaded. --- */
-const VC_MP = "https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/";
-const VC_BGS = [
-  ["none", "None"], ["blur", "Blur"], ["blur2", "More blur"],
-  ["navy", "Navy", "linear-gradient(135deg,#0A1E3F,#1F3B6E 60%,#2D6BFF)"],
-  ["light", "Light", "linear-gradient(135deg,#F7F9FC,#DCE6F5)"],
-  ["warm", "Warm", "linear-gradient(135deg,#F9E7D6,#F2B58A 55%,#E2632B)"]
-];
-const VCFX = { mode: (() => { try { return localStorage.getItem("hra_vc_bg") || "none"; } catch { return "none"; } })(), seg: null, loading: null, canvas: null, ctx: null, vid: null, track: null, timer: 0, busy: false, bg: null, open: false };
-function vcBgImage(mode) {
-  const c = document.createElement("canvas"); c.width = 640; c.height = 360; const x = c.getContext("2d");
-  if (mode === "custom") { try { const src = localStorage.getItem("hra_vc_bgimg"); if (src) { const im = new Image(); im.src = src; return im; } } catch {} }
-  const stops = { navy: ["#0A1E3F", "#1F3B6E", "#2D6BFF"], light: ["#F7F9FC", "#E9EFF7", "#DCE6F5"], warm: ["#F9E7D6", "#F2B58A", "#E2632B"] }[mode] || ["#333", "#333", "#333"];
-  const g = x.createLinearGradient(0, 0, 640, 360); g.addColorStop(0, stops[0]); g.addColorStop(0.6, stops[1]); g.addColorStop(1, stops[2]); x.fillStyle = g; x.fillRect(0, 0, 640, 360);
-  return c;
-}
-async function vcFxLoad() {
-  if (VCFX.seg) return VCFX.seg;
-  if (!VCFX.loading) VCFX.loading = (async () => {
-    if (!window.SelfieSegmentation) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = VC_MP + "selfie_segmentation.js"; s.crossOrigin = "anonymous"; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
-    const seg = new window.SelfieSegmentation({ locateFile: (f) => VC_MP + f });
-    seg.setOptions({ modelSelection: 1, selfieMode: false });
-    seg.onResults(vcFxDraw);
-    await seg.initialize();
-    VCFX.seg = seg; return seg;
-  })().catch((e) => { VCFX.loading = null; throw e; });
-  return VCFX.loading;
-}
-function vcFxDraw(r) {
-  const x = VCFX.ctx, c = VCFX.canvas; if (!x) return;
-  const w = c.width, h = c.height;
-  x.save(); x.clearRect(0, 0, w, h);
-  x.drawImage(r.segmentationMask, 0, 0, w, h);
-  x.globalCompositeOperation = "source-in"; x.drawImage(r.image, 0, 0, w, h);           // keep the person
-  x.globalCompositeOperation = "destination-over";                                        // then put the background behind
-  if (VCFX.mode === "blur" || VCFX.mode === "blur2") { x.filter = `blur(${VCFX.mode === "blur2" ? 18 : 8}px)`; x.drawImage(r.image, 0, 0, w, h); x.filter = "none"; }
-  else if (VCFX.bg) { const b = VCFX.bg, bw = b.naturalWidth || b.width, bh = b.naturalHeight || b.height, s = Math.max(w / bw, h / bh); x.drawImage(b, (w - bw * s) / 2, (h - bh * s) / 2, bw * s, bh * s); }
-  x.restore();
-}
-function vcVideoSender() { return VC.pc?.getSenders().find((s) => s.track?.kind === "video" || s.track === null); }
-const vcCamTrack = () => (VCFX.track && VCFX.mode !== "none" ? VCFX.track : VC.local?.getVideoTracks()[0]);
-async function vcFxSet(mode) {
-  VCFX.mode = mode; try { localStorage.setItem("hra_vc_bg", mode); } catch {}
-  const cam = VC.local?.getVideoTracks()[0];
-  if (mode === "none" || !cam) { vcFxStop(); if (cam && !VC.screen) await vcVideoSender()?.replaceTrack(cam).catch(() => {}); vcPreview(); vcFxMenu(); return; }
-  VCFX.bg = mode.startsWith("blur") ? null : vcBgImage(mode);
-  if (!VCFX.track) {
-    toast("Loading background…", "var(--s-progress)");
-    try { await vcFxLoad(); } catch (e) { console.error(e); toast("Backgrounds couldn't load on this computer.", "#E2632B"); VCFX.mode = "none"; vcFxMenu(); return; }
-    if (VC.view !== "call" || !VC.local) return;
-    const st = cam.getSettings(); VCFX.canvas = document.createElement("canvas"); VCFX.canvas.width = 640; VCFX.canvas.height = Math.round(640 * ((st.height || 360) / (st.width || 640)));
-    VCFX.ctx = VCFX.canvas.getContext("2d");
-    VCFX.vid = document.createElement("video"); VCFX.vid.muted = true; VCFX.vid.playsInline = true; VCFX.vid.srcObject = new MediaStream([cam]); await VCFX.vid.play().catch(() => {});
-    VCFX.track = VCFX.canvas.captureStream(24).getVideoTracks()[0];
-    const loop = async () => { if (!VCFX.track) return; if (!VCFX.busy && VCFX.vid.readyState >= 2) { VCFX.busy = true; try { await VCFX.seg.send({ image: VCFX.vid }); } catch {} VCFX.busy = false; } VCFX.timer = setTimeout(loop, 40); };
-    loop();
-  }
-  VCFX.track.enabled = VC.cam;
-  if (!VC.screen) await vcVideoSender()?.replaceTrack(VCFX.track).catch(() => {});
-  vcPreview(); vcFxMenu();
-}
-function vcFxStop() { clearTimeout(VCFX.timer); VCFX.track?.stop(); VCFX.track = null; if (VCFX.vid) VCFX.vid.srcObject = null; VCFX.vid = null; VCFX.ctx = null; VCFX.canvas = null; }
-function vcPreview() { const lv = $("#vc-local"); if (!lv) return; lv.srcObject = VC.screen || (VCFX.track && VCFX.mode !== "none" ? new MediaStream([VCFX.track]) : VC.local); lv.classList.toggle("is-screen", Boolean(VC.screen)); }
-function vcFxMenu() {
-  const m = $("#vc-fx"); if (!m) return; m.hidden = !VCFX.open;
-  const custom = (() => { try { return localStorage.getItem("hra_vc_bgimg"); } catch { return null; } })();
-  m.innerHTML = `${VC_BGS.map(([k, l, g]) => `<button type="button" class="vc-fx-t${VCFX.mode === k ? " is-on" : ""}" data-vc-bg="${k}" title="${l}" style="${g ? `background:${g}` : ""}">${k === "none" ? svgI('<circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/>', 18) : k.startsWith("blur") ? `<span class="vc-fx-blur${k === "blur2" ? " is-more" : ""}"></span>` : ""}<small>${l}</small></button>`).join("")}
-    ${custom ? `<button type="button" class="vc-fx-t${VCFX.mode === "custom" ? " is-on" : ""}" data-vc-bg="custom" style="background-image:url('${custom}');background-size:cover"><small>Yours</small></button>` : ""}
-    <label class="vc-fx-t vc-fx-up" title="Use your own picture">${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 18)}<small>Upload</small><input type="file" accept="image/*" data-vc-bgfile hidden /></label>`;
-}
-async function vcBgUpload(file) {
-  const url = URL.createObjectURL(file); const im = new Image(); im.src = url; await im.decode().catch(() => {});
-  const c = document.createElement("canvas"); const s = Math.min(1, 1280 / im.naturalWidth); c.width = Math.round(im.naturalWidth * s); c.height = Math.round(im.naturalHeight * s); c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-  try { localStorage.setItem("hra_vc_bgimg", c.toDataURL("image/jpeg", 0.82)); } catch { toast("That picture is too big. Try a smaller one.", "#E2632B"); return; }
-  vcFxSet("custom");
-}
-document.addEventListener("click", (e) => {
-  const t = e.target; if (!(t instanceof Element)) return;
-  if (t.closest("[data-vc-fx]")) { VCFX.open = !VCFX.open; vcFxMenu(); return; }
-  const b = t.closest("[data-vc-bg]"); if (b) { vcFxSet(b.dataset.vcBg); return; }
-  if (VCFX.open && !t.closest("#vc-fx")) { VCFX.open = false; vcFxMenu(); }
-});
-document.addEventListener("change", (e) => { if (e.target.matches?.("[data-vc-bgfile]") && e.target.files?.[0]) vcBgUpload(e.target.files[0]); });
