@@ -8902,61 +8902,39 @@ const sdCanSee = () => Boolean(state.user) && ((state.isSuper && !sjHidden("staf
 function sdSample() {
   const now = new Date(), D = 864e5;
   const at = (d, h = 9, m = 0) => { const x = new Date(now.getTime() - d * D); x.setHours(h, m, 0, 0); return x; };
+  // Kept small on purpose for demos, and matched to the Staffing Desk Plan (Dec 7, 2026): Northgate is the plan's "sample client"
   const co = [
     ["c1", "Northgate Controls", "Active customer", "Indianapolis, IN", { RS4TW: "Ryan", JS4TW: "John", RPO: "RPO team" }, [["Dana Whitfield", "Engineering Manager"], ["Marcus Lee", "Plant HR Lead"]]],
-    ["c2", "Ridgeline Utilities", "Active customer", "Tulsa, OK", { RS4TW: "Ryan", JS4TW: "John" }, [["Priya Natarajan", "Director of Operations"]]],
-    ["c3", "Bluewater Fabrication", "Prospect", "Mobile, AL", { JS4TW: "John" }, [["Cole Bradford", "Shop Superintendent"]]],
+    ["c2", "Ironwood Automation", "Active customer", "Greenville, SC", { RS4TW: "Ryan" }, [["Tom Reyes", "Engineering Director"]]],
+    ["c3", "Ridgeline Utilities", "Active customer", "Tulsa, OK", { RS4TW: "Ryan" }, [["Priya Natarajan", "Director of Operations"]]],
     ["c4", "Summit Packaging", "Active customer", "Columbus, OH", { RS4TW: "Ryan", JS4TW: "John" }, [["Erin Matthews", "HR Manager"]]],
-    ["c5", "Keystone Energy Services", "Prospect", "Pittsburgh, PA", { RS4TW: "Ryan" }, [["Victor Alvarez", "VP Field Services"]]],
-    ["c6", "Cedar Valley Foods", "New lead", "Cedar Rapids, IA", { RPO: "RPO team" }, [["Hannah Cole", "Talent Acquisition Lead"]]],
-    ["c7", "Ironwood Automation", "Active customer", "Greenville, SC", { RS4TW: "Ryan", JS4TW: "John" }, [["Tom Reyes", "Engineering Director"]]],
-    ["c8", "Lakeshore Medical Devices", "Prospect", "Grand Rapids, MI", { RS4TW: "Ryan" }, [["Alicia Grant", "Quality Director"]]],
-    ["c9", "Prairie Wind Logistics", "New lead", "Wichita, KS", {}, [["Sam Ortega", "Operations Manager"]]],
-    ["c10", "Harbor Point Construction", "Active customer", "Tampa, FL", { RS4TW: "Ryan", JS4TW: "John" }, [["Jill Kaplan", "Project Executive"]]]
+    ["c5", "Cedar Valley Foods", "New lead", "Cedar Rapids, IA", {}, [["Hannah Cole", "Talent Acquisition Lead"]]]
   ].map(([id, name, status, city, owners, contacts]) => ({ id, name, status, city, state: city.slice(-2), owners, contacts: contacts.map(([n, t]) => ({ name: n, title: t })) }));
   const opps = [
-    ["o1", "c1", "Plant expansion: controls team", "RS4TW", "Ryan", "Approved", 48000, 3, "Kickoff call", 2],
-    ["o2", "c1", "Recruiting capacity 2027", "RPO", "RPO team", "Proposal", 96000, 8, "Send revised proposal", 0],
-    ["o3", "c1", "Field technicians, Q1", "JS4TW", "John", "Approved", 62000, 5, "Confirm start dates", 1],
-    ["o4", "c2", "Lineworker crew", "JS4TW", "John", "Qualified", 55000, 11, "Rate sheet review", -2],
-    ["o5", "c2", "Project engineers", "RS4TW", "Ryan", "Approved", 36000, 14, "Weekly status", 3],
-    ["o6", "c3", "Welders and fitters", "JS4TW", "John", "Proposal", 41000, 6, "Follow up on terms", -1],
-    ["o7", "c4", "Maintenance contractors", "JS4TW", "John", "Qualified", 29000, 9, "Workers' comp check", 0],
-    ["o8", "c4", "Production supervisor", "RS4TW", "Ryan", "Approved", 21000, 20, "Offer follow-up", 4],
-    ["o9", "c5", "Field services leadership", "RS4TW", "Ryan", "Proposal", 52000, 12, "Follow up with VP", -4],
-    ["o10", "c6", "Seasonal hiring support", "RPO", "RPO team", "Engaged", 70000, 5, "Discovery call", 1],
-    ["o11", "c7", "Electrical technicians", "JS4TW", "John", "Approved", 33000, 4, "Submit 2 more", 0],
-    ["o12", "c7", "Mechanical design", "RS4TW", "Ryan", "Approved", 18500, 16, "2nd interview", 1],
-    ["o13", "c8", "Quality engineering", "RS4TW", "Ryan", "Qualified", 25000, 7, "Intake meeting", 2],
-    ["o14", "c9", "Warehouse leads", "JS4TW", "John", "Target", 0, 2, "Find decision maker", 3],
-    ["o15", "c10", "Superintendents", "RS4TW", "Ryan", "Approved", 30000, 27, "Client feedback", -3],
-    ["o16", "c10", "Safety coordinators", "JS4TW", "John", "Engaged", 15000, 18, "Site visit", 5],
-    ["o17", "c3", "Shop leadership", "RS4TW", "Ryan", "Target", 0, 1, "Intro email", 2],
-    ["o18", "c5", "Contract field techs", "JS4TW", "John", "Target", 0, 6, "LinkedIn outreach", -1],
-    ["o19", "c8", "Talent team support", "RPO", "RPO team", "Target", 0, 3, "Share case study", 6],
-    ["o20", "c9", "Dispatch supervisor", "RS4TW", "Ryan", "Engaged", 14000, 4, "Call back Friday", 3]
+    ["o1", "c1", "Controls team (JO-1001)", "RS4TW", "Ryan", "Approved", 24000, 6, "Client feedback", 0],
+    ["o2", "c1", "Field technicians (JO-1002)", "JS4TW", "John", "Approved", 62000, 4, "Submit 1 more", 1],
+    ["o3", "c1", "OPP-2001 Recruiting capacity 2027", "RPO", "RPO team", "Proposal", 96000, 8, "Send revised proposal", 0],
+    ["o4", "c2", "Mechanical design (JO-1003)", "RS4TW", "Ryan", "Approved", 18500, 12, "2nd interview", 1],
+    ["o5", "c2", "Electrical technicians", "JS4TW", "John", "Engaged", 33000, 5, "Intro call with Tom", 2],
+    ["o6", "c3", "Project engineer (JO-1004)", "RS4TW", "Ryan", "Approved", 36000, 19, "Restart the search", -2],
+    ["o7", "c3", "Lineworker crew", "JS4TW", "John", "Target", 0, 3, "Find decision maker", 3],
+    ["o8", "c4", "Maintenance contractors (JO-1005)", "JS4TW", "John", "Qualified", 29000, 9, "Workers' comp check", 0],
+    ["o9", "c5", "Seasonal hiring support", "RPO", "RPO team", "Target", 0, 2, "Assign an owner", 1]
   ].map(([id, co, title, part, owner, stage, value, days, next, due]) => ({ id, co, title, part, owner, stage, value, days, next, due }));
   const jobs = [
     ["JO-1001", "c1", "Controls Engineer", "Direct", "RS4TW", "Ryan", 6, 1, "Open", "IN", { fee: 24000 }, "Feedback due", "amber"],
     ["JO-1002", "c1", "Field Technician", "Contract", "JS4TW", "John", 4, 3, "Open", "IN", { pay: 32, bill: 48 }, "Submit 1 more", "blue"],
-    ["JO-1003", "c7", "Mechanical Designer", "Direct", "RS4TW", "Ryan", 12, 1, "Open", "SC", { fee: 18500 }, "2nd interview", "green"],
-    ["JO-1004", "c2", "Project Engineer", "Contract to hire", "RS4TW", "Ryan", 19, 1, "Open", "OK", { pay: 45, bill: 68 }, "Stalled", "red"],
+    ["JO-1003", "c2", "Mechanical Designer", "Direct", "RS4TW", "Ryan", 12, 1, "Open", "SC", { fee: 18500 }, "2nd interview", "green"],
+    ["JO-1004", "c3", "Project Engineer", "Contract to hire", "RS4TW", "Ryan", 19, 1, "Open", "OK", { pay: 45, bill: 68 }, "Stalled", "red"],
     ["JO-1005", "c4", "Maintenance Technician", "Contract", "JS4TW", "John", 9, 2, "Open", "OH", { pay: 28, bill: 42 }, "Coverage hold", "red"],
-    ["JO-1006", "c10", "Site Superintendent", "Direct", "RS4TW", "Ryan", 27, 1, "Open", "FL", { fee: 30000 }, "Client feedback", "amber"],
-    ["JO-1007", "c7", "Electrical Technician", "Contract", "JS4TW", "John", 2, 2, "Open", "SC", { pay: 30, bill: 46 }, "Source", "blue"],
-    ["JO-1008", "c2", "Lineworker", "Contract", "JS4TW", "John", 33, 4, "Open", "OK", { pay: 38, bill: 57 }, "Submit 2 more", "blue"],
-    ["JO-1009", "c8", "Quality Engineer", "Direct", "RS4TW", "Ryan", 15, 1, "Open", "MI", { fee: 25000 }, "Intake notes", "blue"],
-    ["JO-1010", "c10", "Safety Coordinator", "Contract to hire", "JS4TW", "John", 45, 1, "On hold", "FL", { pay: 33, bill: 50 }, "Client paused", "gray"],
-    ["JO-1011", "c1", "Recruiting capacity (RPO)", "RPO", "RPO", "RPO team", 60, 6, "Open", "IN", { fee: 8000 }, "Monthly review", "blue"],
-    ["JO-1012", "c3", "Welder", "Contract", "JS4TW", "John", 1, 4, "Open", "AL", { pay: 29, bill: 44 }, "No submittals yet", "amber"],
-    ["JO-1013", "c4", "Production Supervisor", "Direct", "RS4TW", "Ryan", 41, 1, "Filled", "OH", { fee: 21000 }, "Start confirmed", "green"]
+    ["JO-1006", "c4", "Production Supervisor", "Direct", "RS4TW", "Ryan", 41, 1, "Filled", "OH", { fee: 21000 }, "Start confirmed", "green"]
   ].map(([id, co, title, service, part, owner, days, openings, status, st, money, next, tone]) => ({ id, co, title, service, part, owner, days, openings, status, state: st, ...money, next, tone, bcc: `${id.toLowerCase().replace("-", "")}@hra.pipedrivemail.com` }));
-  const RD = { "JO-1002": "11101", "JO-1004": "11111", "JO-1005": "10111", "JO-1007": "11100", "JO-1008": "11111", "JO-1010": "11111", "JO-1012": "10000" };
+  const RD = { "JO-1002": "11110", "JO-1004": "11111", "JO-1005": "10111" };   // employer, insurance, payroll, funding, client terms
   jobs.forEach((j) => { if (RD[j.id]) j.ready = Object.fromEntries(SD_READY.map(([k], i) => [k, RD[j.id][i] === "1"])); });
   const R = ["Taylor Brooks", "Jordan Pike"];
   const subs = [
-    ["JO-1001", "Evan Mitchell", 4, 10, 14, "Interview", "Not required", "Email", 1],
-    ["JO-1001", "Rachel Kim", 5, 15, 2, "Submitted", "Not required", "Email", null],
+    ["JO-1001", "Evan Mitchell", 5, 10, 14, "Interview", "Not required", "Email", 1],
+    ["JO-1001", "Rachel Kim", 4, 15, 2, "Submitted", "Not required", "Email", null],
     ["JO-1001", "Luis Ortega", 3, 11, 30, "Rejected", "Not required", "Email", 1],
     ["JO-1002", "Darnell Hayes", 3, 9, 5, "Interview", "Signed", "Client portal", 1],
     ["JO-1002", "Kyle Brennan", 2, 13, 20, "Submitted", "Signed", "Client portal", null],
@@ -8966,47 +8944,27 @@ function sdSample() {
     ["JO-1003", "Hannah Price", 10, 10, 0, "Interview", "Not required", "Email", 2],
     ["JO-1003", "Owen Patel", 9, 9, 40, "Offer", "Not required", "Email", 1],
     ["JO-1003", "Grace Liu", 8, 14, 15, "Rejected", "Not required", "Email", 6],
-    ["JO-1003", "Sean Murphy", 7, 11, 0, "Submitted", "Not required", "Email", null],
+    ["JO-1003", "Sean Murphy", 7, 11, 0, "Submitted", "Not required", "Email", null, true],
     ["JO-1004", "Nadia Rahman", 14, 10, 30, "Submitted", "Signed", "VMS", null],
-    ["JO-1005", "Chris Walton", 6, 9, 15, "Interview", "Signed", "Email", 2],
-    ["JO-1005", "Jose Martinez", 5, 15, 30, "Submitted", "Signed", "Email", null],
-    ["JO-1006", "Paul Jensen", 20, 10, 0, "Submitted", "Not required", "Email", null],
-    ["JO-1007", "Andre Wallace", 1, 9, 50, "Submitted", "Signed", "Email", null],
-    ["JO-1008", "Wes Carter", 28, 10, 20, "Placed", "Signed", "VMS", 20],
-    ["JO-1008", "Dylan Ross", 27, 13, 0, "Placed", "Signed", "VMS", 20],
-    ["JO-1008", "Ethan Cole", 12, 9, 30, "Interview", "Signed", "VMS", 3],
-    ["JO-1008", "Ian Fletcher", 6, 11, 10, "Submitted", "Missing", "VMS", null],
-    ["JO-1009", "Megan Doyle", 8, 10, 45, "Interview", "Not required", "Email", 4],
-    ["JO-1009", "Victor Huang", 3, 14, 0, "Submitted", "Not required", "Email", null, true],
-    ["JO-1010", "Lena Novak", 30, 10, 0, "Rejected", "Signed", "Email", 25],
-    ["JO-1011", "Pipeline batch (6 candidates)", 5, 9, 0, "Submitted", "Not required", "Client portal", 2],
-    ["JO-1013", "Brian Foster", 35, 9, 30, "Placed", "Not required", "Email", 28],
-    ["JO-1013", "Kara Simmons", 36, 15, 0, "Rejected", "Not required", "Email", 30],
-    ["JO-1004", "Omar Haddad", 16, 9, 0, "Rejected", "Signed", "VMS", 12],
-    ["JO-1006", "Laura Benson", 22, 14, 30, "Interview", "Not required", "Email", 18]
-  ].map(([jo, name, d, h, m, status, rtr, method, fb, noConsent], i) => {
+    ["JO-1005", "Chris Walton", 6, 9, 15, "Submitted", "Signed", "Email", null, false, true],
+    ["JO-1006", "Brian Foster", 35, 9, 30, "Placed", "Not required", "Email", 28],
+    ["JO-1006", "Kara Simmons", 36, 15, 0, "Rejected", "Not required", "Email", 30]
+  ].map(([jo, name, d, h, m, status, rtr, method, fb, noConsent, noBcc], i) => {
     const job = jobs.find((j) => j.id === jo), company = co.find((c) => c.id === job.co);
     const sent = at(d, h, m), by = i % 4 === 3 && job.part !== "RPO" ? R[i % 2] : job.owner === "RPO team" ? "Kristin Cooney" : job.owner;
-    const consent = noConsent ? null : new Date(sent.getTime() - (2 + (i % 5) * 7) * 36e5);
+    const consent = noConsent ? null : name === "Evan Mitchell" ? (() => { const c = new Date(sent.getTime() - D); c.setHours(14, 30, 0, 0); return c; })() : new Date(sent.getTime() - (2 + (i % 5) * 7) * 36e5);   // plan page 3: yes Tuesday 2:30, submitted Wednesday 10:14
     return { id: "S" + (101 + i), jo, co: job.co, part: job.part, owner: job.owner, service: job.service, name, sent, by, to: company.contacts[0].name, method, status, rtr, consent,
       feedback: fb == null ? null : at(fb, 11, 0), conf: method === "Email" ? "Original email saved" : method === "VMS" ? `VMS ID ${48200 + i * 7}` : `Portal ref ${7310 + i * 3}`,
       file: `${name.split(" ")[0]}_${(name.split(" ")[1] || "batch")}_resume_as_sent.pdf`,
-      bcc: method === "Email" ? name !== "Paul Jensen" : null,   // Pipedrive Smart Bcc copy of the submittal email
+      bcc: method === "Email" ? !noBcc : null,   // Pipedrive Smart Bcc copy of the submittal email
       ivAt: status === "Interview" ? at(-((i % 4) + 1), 10 + (i % 3), 0) : null, offerAt: status === "Offer" ? at(2, 16, 0) : null };
   });
-  const placed = [
-    ["S118", 21, 69], ["S119", 21, 69], ["S126", -6, null]
-  ];
-  const starts = placed.map(([sid, d, len]) => {
-    const s = subs.find((x) => x.id === sid), job = jobs.find((j) => j.id === s.jo);
-    const start = at(d, 7, 0), end = len ? at(d - len, 17, 0) : null;
-    return { id: sid, name: s.name, jo: s.jo, co: s.co, part: s.part, owner: s.owner, service: job.service, start, end, title: job.title, gp: job.bill ? job.bill - job.pay : null, fee: job.fee || null };
-  });
-  // upcoming starts from offers
+  const starts = [];
+  const bf = subs.find((x) => x.name === "Brian Foster"); if (bf) { const job = jobs.find((j) => j.id === bf.jo); starts.push({ id: bf.id, name: bf.name, jo: bf.jo, co: bf.co, part: bf.part, owner: bf.owner, service: job.service, start: at(10, 8, 0), end: null, title: job.title, fee: job.fee, gp: null }); }
   const offer = subs.find((s) => s.status === "Offer");
-  if (offer) { const job = jobs.find((j) => j.id === offer.jo); starts.push({ id: offer.id, name: offer.name, jo: offer.jo, co: offer.co, part: offer.part, owner: offer.owner, service: job.service, start: at(-12, 8, 0), end: null, title: job.title, fee: job.fee, gp: null, pending: true }); }
+  if (offer) { const job = jobs.find((j) => j.id === offer.jo); starts.push({ id: offer.id, name: offer.name, jo: offer.jo, co: offer.co, part: offer.part, owner: offer.owner, service: job.service, start: at(-14, 8, 0), end: null, title: job.title, fee: job.fee, gp: null, pending: true }); }
   const iv = subs.find((s) => s.jo === "JO-1002" && s.status === "Interview");
-  if (iv) { const job = jobs.find((j) => j.id === iv.jo); starts.push({ id: iv.id + "b", name: "Field tech crew (2)", jo: iv.jo, co: iv.co, part: iv.part, owner: iv.owner, service: job.service, start: at(-19, 7, 0), end: at(-19 - 90, 17, 0), title: job.title, gp: job.bill - job.pay, fee: null, pending: true }); }
+  if (iv) { const job = jobs.find((j) => j.id === iv.jo); starts.push({ id: iv.id + "b", name: "Field tech crew (3)", jo: iv.jo, co: iv.co, part: iv.part, owner: iv.owner, service: job.service, start: at(-12, 7, 0), end: at(-12 - 90, 17, 0), title: job.title, gp: job.bill - job.pay, fee: null, pending: true }); }
   return { co, opps, jobs, subs, starts, updated: now };
 }
 
