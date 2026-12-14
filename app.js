@@ -713,7 +713,7 @@ function handleUser(u) {
   setTool(savedTool, true);
   hideBoot();
 
-  state.unsub = state.store.watch(qAdmin() ? "all" : "mine", state.user, onTickets);   // only super admins see everyone's requests
+  state.unsub = state.store.watch(isAdmin ? "all" : "mine", state.user, onTickets);   // admins see everyone's requests (view only); super admins work them
   renderViewAsBar();
 }
 
@@ -753,7 +753,7 @@ const flashIds = new Set();
    Rendering
    -------------------------------------------------------------------------- */
 const GROUPS = CFG.groups || {};
-// The Admin queue (everyone's requests) is for super admins only. Admins see their own requests, like everyone else.
+// Super admins work the Admin queue (take, complete, message). Admins get "Team requests": the same list, view only.
 const qAdmin = () => Boolean(state.isSuper);
 const canUseType = (t) => t && !t.hideInPicker && (!t.adminOnly || state.isAdmin);   // hideInPicker: created from its own page (e.g. Accounts)
 function typeLabel(key) {
@@ -885,7 +885,7 @@ const boardState = {};
 function boardPanelHTML(b) {
   return `<div class="panel" data-panel="${b.id}">
     <div class="hero hero-compact">
-      <h1 class="hero-title">${esc(b.id === "queue" ? "Admin queue" : b.label)}</h1>
+      <h1 class="hero-title">${esc(b.label)}</h1>
       <p class="hero-sub">${esc(b.blurb)}</p>
     </div>
     <div class="meters">
@@ -913,7 +913,7 @@ function boardPanelHTML(b) {
 function buildBoards() {
   $$("[data-board-tab]").forEach((el) => el.remove());
   $$(".panel[data-board]").forEach((el) => el.remove());
-  BOARDS = qAdmin() ? getBoards() : [];
+  BOARDS = qAdmin() ? getBoards() : state.isAdmin ? [{ id: "queue", label: "Team requests", short: "Team", blurb: "Everyone's requests and where they stand. View only.", readOnly: true, match: (t) => t.type !== "access_request" }] : [];
   const ind = $("#tabs .tab-indicator");
   for (const b of BOARDS) {
     boardState[b.id] = { filter: "active", search: "", archive: false };
@@ -963,7 +963,7 @@ function renderBoard(b) {
 }
 
 function renderQueue() {
-  if (!qAdmin()) return;
+  if (!state.isAdmin) return;
   BOARDS.forEach(renderBoard);
 }
 
