@@ -210,6 +210,10 @@ function createDemoStore() {
     // Hours bank (demo)
     async getHoursBank() { try { return JSON.parse(localStorage.getItem("hra_demo_hours") || "null") || {}; } catch { return {}; } },
     async saveHoursBank(part) { const cur = JSON.parse(localStorage.getItem("hra_demo_hours") || "{}"); localStorage.setItem("hra_demo_hours", JSON.stringify({ ...cur, ...part })); },
+    // Accounts (demo)
+    async listAccounts() { try { return Object.values(JSON.parse(localStorage.getItem("hra_demo_ac") || "{}")); } catch { return []; } },
+    async saveAccount(id, data) { const m = JSON.parse(localStorage.getItem("hra_demo_ac") || "{}"); m[id] = data; localStorage.setItem("hra_demo_ac", JSON.stringify(m)); },
+    async deleteAccount(id) { const m = JSON.parse(localStorage.getItem("hra_demo_ac") || "{}"); delete m[id]; localStorage.setItem("hra_demo_ac", JSON.stringify(m)); },
     // Pro forma (demo)
     async listProformas() { try { return Object.values(JSON.parse(localStorage.getItem("hra_demo_pf") || "{}")); } catch { return []; } },
     async saveProforma(id, data) { const m = JSON.parse(localStorage.getItem("hra_demo_pf") || "{}"); m[id] = data; localStorage.setItem("hra_demo_pf", JSON.stringify(m)); },
@@ -489,6 +493,10 @@ async function createFirebaseStore() {
       if (part.main) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "main"), part.main);
       if (part.manual) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "manual"), part.manual);
     },
+    // Accounts list (no passwords, ever): accounts_catalog/{id}
+    async listAccounts() { const q = await fsMod.getDocs(fsMod.collection(db, "accounts_catalog")); return q.docs.map((d) => ({ ...d.data(), id: d.id })); },
+    saveAccount(id, data) { return fsMod.setDoc(fsMod.doc(db, "accounts_catalog", id), data); },
+    deleteAccount(id) { return fsMod.deleteDoc(fsMod.doc(db, "accounts_catalog", id)); },
     // Pro forma: proformas/{id} + proforma_settings/main (labor data and rates)
     async listProformas() { const q = await fsMod.getDocs(fsMod.collection(db, "proformas")); return q.docs.map((d) => ({ ...d.data(), id: d.id })); },
     saveProforma(id, data) { return fsMod.setDoc(fsMod.doc(db, "proformas", id), data); },
@@ -730,6 +738,7 @@ function onTickets(list) {
   state.tickets = list;
   setTimeout(refreshBell, 0);
   if (currentTool === "super") setTimeout(renderSuper, 0);
+  if (currentTool === "accounts") setTimeout(renderAccounts, 0);
   state.loaded = true;
   if (first) {
     const m = location.hash.match(/^#r-([A-Za-z0-9]+)$/);
@@ -744,7 +753,7 @@ const flashIds = new Set();
    Rendering
    -------------------------------------------------------------------------- */
 const GROUPS = CFG.groups || {};
-const canUseType = (t) => t && (!t.adminOnly || state.isAdmin);
+const canUseType = (t) => t && !t.hideInPicker && (!t.adminOnly || state.isAdmin);   // hideInPicker: created from its own page (e.g. Accounts)
 function typeLabel(key) {
   const t = CFG.requestTypes[key];
   if (!t) return "Request";
@@ -2553,6 +2562,7 @@ function applyAccess() {
   const nar = $('#rail [data-tool="needs"]'); if (nar) nar.hidden = !state.isSuper || state.staffOnly || sjHidden("needs");
   const hbr = $('#rail [data-tool="hours"]'); if (hbr) hbr.hidden = !hbCanSee();
   const pfr = $('#rail [data-tool="proforma"]'); if (pfr) pfr.hidden = !pfCanSee();
+  const acr = $('#rail [data-tool="accounts"]'); if (acr) acr.hidden = !acCanSee();
   if (state.staffOnly) {   // staffing-only people: nothing else in the sidebar
     $$("#rail .rail-item").forEach((b) => { if (b.dataset.tool !== "staffing") b.hidden = true; });
     const more = $("[data-rail-more]"); if (more) more.hidden = true;
@@ -2576,13 +2586,14 @@ const SJ_ITEMS = [
   ["present", "Presentation", "The presentation, in Super admin and in the menu. Also hides it from admins."],
   ["newhire", "New hire training", "The new hire paths in Training. Hide = only you see them (for everyone, not just super admins)."],
   ["hoursbank", "Hours bank", "Hours sold, used and left per client. Locked in the database too."],
+  ["accounts", "Accounts", "The list of our accounts with Request access. No passwords stored. Everyone signed in sees it when shown."],
   ["proforma", "Pro forma", "Pricing, approvals, contracts and invoices. Locked in the database too. The rates stay yours only."],
   ["needs", "Needs assessment", "The Needs assessment page in the menu. Locked in the database too, not just hidden."],
   ["tools", "Tools", "The switches that choose who sees each tool. Locked in the database too."],
   ["people", "People", "The list of everyone with access."],
   ["archive", "Archived requests", "Erasing archived requests."]
 ];
-const SJ_DEFAULT = { superPage: false, staffing: true, newhire: true, hoursbank: true, proforma: true, present: true, needs: true, tools: false, people: false, archive: false };
+const SJ_DEFAULT = { superPage: false, staffing: true, newhire: true, hoursbank: true, proforma: true, accounts: true, present: true, needs: true, tools: false, people: false, archive: false };
 const SJ = { hide: { ...SJ_DEFAULT }, loaded: false, unsub: null };
 // True when this part should be hidden for the signed-in person. Until the setting loads, hide (safer).
 const sjHidden = (k) => !state.isOwner && (!SJ.loaded || Boolean(SJ.hide[k]));
@@ -2593,6 +2604,7 @@ function sjApply() {
   else if (currentTool === "needs" && sjHidden("needs")) setTool("requests");
   else if (currentTool === "hours" && !hbCanSee()) setTool("requests");
   else if (currentTool === "proforma" && !pfCanSee()) setTool("requests");
+  else if (currentTool === "accounts" && !acCanSee()) setTool("requests");
   if (!hbCanSee()) hbClose();
   else if (currentTool === "super") renderSuper();
   if (sjHidden("needs") && !$("#na")?.hidden) closeOverlay($("#na"));
@@ -2835,8 +2847,9 @@ function setTool(id, silent) {
   if (id === "needs" && (!state.isSuper || sjHidden("needs"))) id = "requests";
   if (id === "hours" && !hbCanSee()) id = "requests";
   if (id === "proforma" && !pfCanSee()) id = "requests";
+  if (id === "accounts" && !acCanSee()) id = "requests";
   if (state.staffOnly) id = "staffing";
-  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && id !== "proforma" && toolAccess(id) === "hidden") id = firstOpenTool();
+  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && id !== "proforma" && id !== "accounts" && toolAccess(id) === "hidden") id = firstOpenTool();
   const changed = id !== currentTool;
   currentTool = id;
   try { localStorage.setItem(TOOL_KEY, id); } catch {}
@@ -2863,6 +2876,7 @@ function setTool(id, silent) {
   if (id === "needs") naOpenPage();
   if (id === "hours") hbOpenPage();
   if (id === "proforma") pfOpenPage();
+  if (id === "accounts") acOpenPage();
   if (id !== "proforma" && PF.dirty) pfSaveNow();
   if (id === "meetings") mtLoad();
   if (id === "org") startOrg();
@@ -10584,3 +10598,191 @@ document.addEventListener("click", (e) => {
 function confirmDel(btn) { if (btn.dataset.armed) return true; btn.dataset.armed = "1"; btn.classList.add("is-armed"); btn.innerHTML = `${svgI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 15)}<span>Delete?</span>`; btn.title = "Click again to delete"; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.classList.remove("is-armed"); btn.title = "Delete"; btn.innerHTML = svgI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 16); } }, 3000); return false; }
 document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("#pf-root tr[data-pf-open]")) { e.preventDefault(); e.target.click(); } });
 if (location.hostname === "localhost") window.__pf = { PF, pfCalc, pfCur, pfChecks };
+
+/* =====================================================================================================
+   ACCOUNTS (password requests without passwords)
+   A list of every system we use. NO password is ever stored here, not even in Firebase.
+   "Request access" sends a request to the admin queue; Juan shares the password his own way (a secure
+   expiring link) and marks it Shared or Declined. Every request and answer is kept as history.
+   ===================================================================================================== */
+CFG.requestTypes.access_request = {
+  hideInPicker: true, label: "Account access", short: "Account access", blurb: "Ask for the password to one of our accounts.", icon: "user",
+  fields: [
+    { name: "account", label: "Account", type: "text", required: true },
+    { name: "reason", label: "What do you need it for?", type: "textarea", required: true },
+    { name: "duration", label: "How long", type: "text", required: false }
+  ],
+  standardInfo: [{ label: "How to answer", lines: [["Share", "Send the password with a secure expiring link (Bitwarden Send), never by email or chat"], ["Then", "Mark it Shared on the Accounts page so the history is kept"]] }],
+  title: (d) => `Access to ${d.account || "an account"}`
+};
+const acIni = (n) => initials(String(n || "").replace(/[^A-Za-z0-9 ]/g, " ").replace(/\s+/g, " ").trim());
+const AC = { list: [], loaded: false, loading: false, q: "", cat: "all", form: null, open: "" };
+const AC_CATS = ["Recruiting", "Sales & CRM", "Marketing", "Phone & video", "Finance & payroll", "Microsoft & IT", "Social media", "Other"];
+const AC_HOW = [["link", "Secure expiring link"], ["person", "In person / on a call"], ["other", "Other"]];
+const AC_ROTATE = [["", "No reminder"], ["30", "Every 30 days"], ["90", "Every 90 days"], ["180", "Every 6 months"], ["365", "Every year"]];
+const acCanSee = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || !sjHidden("accounts"));
+const acIsMgr = () => state.isOwner;   // only the Super J admin manages accounts and shares passwords (Kristin can be added as backup later)
+const acReqs = () => (state.tickets || []).filter((t) => t.type === "access_request");
+const acReqsFor = (id) => acReqs().filter((t) => t.fields?.accountId === id).sort((a, b) => acTs(b) - acTs(a));
+const acTs = (t) => { const h = (t.history || [])[0]; return new Date(h?.at || 0).getTime(); };
+const acDay = (iso) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "");
+const acAgoDays = (iso) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 864e5) : null);
+function acRotateDue(a) { if (!a.rotate) return null; const last = a.rotatedAt || a.createdAt; const due = new Date(new Date(last).getTime() + Number(a.rotate) * 864e5); return due; }
+const acNeedsChange = (a) => a.needsChange || (acRotateDue(a) && acRotateDue(a) < new Date());
+// a password typed by mistake into a text field is blocked before saving
+const acLooksSecret = (s) => /pass(word)?\s*[:=]|pwd\s*[:=]|\bpw\s*[:=]/i.test(String(s || ""));
+
+async function acOpenPage() {
+  if (!acCanSee()) return;
+  if (!AC.loaded && !AC.loading) {
+    AC.loading = true; renderAccounts();
+    try { AC.list = (await state.store.listAccounts()) || []; AC.loaded = true; }
+    catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the accounts.", "#E2632B"); }
+    AC.loading = false;
+  }
+  renderAccounts();
+}
+function renderAccounts() {
+  const root = $("#ac-root"); if (!root) return;
+  if (AC.loading) { root.innerHTML = `<div class="sd ac"><p class="sd-empty">Loading…</p></div>`; return; }
+  const mgr = acIsMgr(), me = state.user?.uid;
+  const reqs = acReqs(), pend = reqs.filter((t) => t.status !== "completed").sort((a, b) => acTs(a) - acTs(b));
+  const q = AC.q.trim().toLowerCase();
+  const list = AC.list.filter((a) => !q || `${a.name} ${a.purpose}`.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+  const mine = (a) => { const r = reqs.filter((t) => t.fields?.accountId === a.id && t.createdBy?.uid === me).sort((x, y) => acTs(y) - acTs(x))[0]; if (!r) return null; return r.status !== "completed" ? ["wait", "Requested"] : r.access?.result === "declined" ? ["no", "Declined"] : ["ok", "Shared"]; };
+  const card = (a) => { const m = mine(a); const n = (a.holders || []).length; return `<article class="ac-card"${mgr ? ` data-ac-open="${esc(a.id)}" tabindex="0"` : ""}>
+      <div class="ac-card-h"><span class="ac-av">${esc(acIni(a.name))}${mgr && acNeedsChange(a) ? `<i class="ac-dot" title="Change this password"></i>` : ""}</span><div><h3>${esc(a.name)}</h3>${a.purpose ? `<p>${esc(a.purpose)}</p>` : ""}</div></div>
+      <div class="ac-card-a">${mgr ? `<small class="ac-n">${n ? `${n} with access` : ""}</small>` : ""}<span class="ac-sp"></span>${m && m[0] !== "no" ? `<span class="ac-mine is-${m[0]}">${m[1]}</span>` : `<button type="button" class="ac-req" data-ac-req="${esc(a.id)}">Request</button>`}</div>
+    </article>`; };
+  root.innerHTML = `<div class="sd ac">
+    <header class="ac-head"><h1 class="hero-title">Accounts</h1><div class="ac-head-r"><label class="sd-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}<input id="ac-q" type="search" placeholder="Search" value="${esc(AC.q)}" autocomplete="off" /></label>${mgr ? `<button type="button" class="btn btn-primary" data-ac-add>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add</button>` : ""}</div></header>
+    ${mgr && pend.length ? `<section class="ac-pend">${pend.map((t) => `<div class="ac-pr"><span><b>${esc(t.createdBy?.name || "")}</b> · ${esc(t.fields?.account || "")}${t.fields?.reason ? `<small>${esc(t.fields.reason)}</small>` : ""}</span><button type="button" class="btn btn-ghost" data-ac-decline="${esc(t.id)}">Decline</button><button type="button" class="btn btn-primary" data-ac-share="${esc(t.id)}">Shared</button></div>`).join("")}</section>` : ""}
+    ${list.length ? `<section class="ac-grid">${list.map(card).join("")}</section>` : `<div class="ac-empty"><p>${AC.list.length ? "Nothing found." : "No accounts yet."}</p>${mgr && !AC.list.length ? `<button type="button" class="btn btn-ghost" data-ac-examples>Add examples</button>` : ""}</div>`}
+    ${mgr && AC.list.length ? `<p class="ac-foot"><button type="button" class="pf-link" data-ac-leaver>Someone left</button></p>` : ""}
+  </div>`;
+}
+
+/* --- pop-ups (request, add/edit, history, someone left) --- */
+function acLayer(html) {
+  let layer = $(".ac-layer"); const fresh = !layer;
+  if (fresh) { layer = document.createElement("div"); layer.className = "sd-layer ac-layer"; document.body.appendChild(layer); document.addEventListener("keydown", acEsc, true); }
+  layer.innerHTML = `<div class="hist-card sd-cardpop ac-pop" tabindex="-1" role="dialog" aria-modal="true">${html}</div>`;
+  if (fresh) requestAnimationFrame(() => layer.classList.add("is-open"));
+  setTimeout(() => (layer.querySelector("[data-ac-focus]") || layer.firstElementChild).focus({ preventScroll: true }), 30);
+}
+function acClose() { const l = $(".ac-layer"); if (!l) return; document.removeEventListener("keydown", acEsc, true); l.classList.remove("is-open"); setTimeout(() => l.remove(), reduceMotion ? 0 : 220); }
+function acEsc(e) { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); acClose(); } }
+const acTop = (title, sub, av) => `<div class="hcard-top"><div class="hcard-id"><span class="hcard-av">${esc(av || "")}</span><div><h3>${esc(title)}</h3><p>${sub}</p></div></div><div class="hcard-nav"><button type="button" class="hcard-btn" data-ac-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div></div>`;
+function acRequestForm(a) {
+  acLayer(`${acTop(a.name, "Request access", acIni(a.name))}
+    <div class="ac-form"><input class="pf-in" id="ac-reason" data-ac-focus placeholder="What do you need it for?" autocomplete="off" />
+    <div class="ac-act"><button type="button" class="btn btn-primary" data-ac-send="${esc(a.id)}"><span class="btn-text">Send</span><span class="spinner" aria-hidden="true"></span></button></div></div>`);
+}
+function acEditForm(a) {
+  a = a || { name: "", url: "", purpose: "", rotate: "" };
+  acLayer(`${acTop(a.id ? a.name : "Add account", "", a.id ? acIni(a.name) : "+")}
+    <div class="ac-form">
+      <input class="pf-in" id="acf-name" data-ac-focus value="${esc(a.name)}" placeholder="Name" />
+      <input class="pf-in" id="acf-url" value="${esc(a.url || "")}" placeholder="Website" />
+      <input class="pf-in" id="acf-purpose" value="${esc(a.purpose || "")}" placeholder="What it's for" />
+      <select class="pf-in" id="acf-rot">${AC_ROTATE.map(([k, l]) => `<option value="${k}"${String(a.rotate || "") === k ? " selected" : ""}>${k ? "Change password " + l.toLowerCase() : "No password reminder"}</option>`).join("")}</select>
+      <div class="ac-act">${a.id ? `<button type="button" class="btn btn-ghost pf-del" data-ac-del="${esc(a.id)}">Delete</button><span class="ac-sp"></span>` : ""}<button type="button" class="btn btn-primary" data-ac-save="${esc(a.id || "")}"><span class="btn-text">Save</span><span class="spinner" aria-hidden="true"></span></button></div></div>`);
+}
+function acHistory(a) {
+  const rs = acReqsFor(a.id);
+  acLayer(`<div class="hcard-top"><div class="hcard-id"><span class="hcard-av">${esc(acIni(a.name))}</span><div><h3>${esc(a.name)}</h3><p>${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">Open website</a>` : ""}</p></div></div><div class="hcard-nav"><button type="button" class="hcard-btn" data-ac-edit="${esc(a.id)}" aria-label="Edit" title="Edit">${svgI('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 15)}</button><button type="button" class="hcard-btn" data-ac-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div></div>
+    <div class="ac-hist">
+      ${acNeedsChange(a) ? `<div class="ac-rot"><b>Change this password</b><button type="button" class="btn btn-primary" data-ac-rotated="${esc(a.id)}">Done</button></div>` : ""}
+      <h4>Has access</h4>
+      ${(a.holders || []).length ? `<ul class="ac-hl">${a.holders.map((h, i) => `<li><b>${esc(h.name)}</b><small>${esc(acDay(h.since))}</small><button type="button" class="hbs-cx" data-ac-unhold="${esc(a.id)}:${i}" aria-label="Remove" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></li>`).join("")}</ul>` : `<p class="ac-none">Nobody</p>`}
+      <h4>History</h4>
+      ${rs.length ? `<ul class="ac-tl">${rs.map((t) => `<li><span>${esc(acDay(new Date(acTs(t)).toISOString()))}</span><b>${esc(t.createdBy?.name || "")}</b><em class="is-${t.status !== "completed" ? "wait" : t.access?.result === "declined" ? "no" : "ok"}">${t.status !== "completed" ? "Waiting" : t.access?.result === "declined" ? "Declined" : "Shared"}</em></li>`).join("")}</ul>` : `<p class="ac-none">No requests yet</p>`}
+      ${!acNeedsChange(a) ? `<p class="ac-foot"><button type="button" class="pf-link" data-ac-rotated="${esc(a.id)}">I changed the password</button></p>` : ""}
+    </div>`);
+}
+function acLeaverForm() {
+  const people = [...new Map(AC.list.flatMap((a) => (a.holders || []).map((h) => [h.email || h.name, h]))).values()].sort((a, b) => a.name.localeCompare(b.name));
+  acLayer(`${acTop("Someone left", "", "−")}
+    <div class="ac-form">${people.length ? `<select class="pf-in" id="ac-leaver" data-ac-focus><option value="">Who?</option>${people.map((h) => `<option value="${esc(h.email || h.name)}">${esc(h.name)}</option>`).join("")}</select>
+      <div id="ac-leaver-list"></div>
+      <div class="ac-act"><button type="button" class="btn btn-primary" data-ac-leaverok><span class="btn-text">Remove access</span><span class="spinner" aria-hidden="true"></span></button></div>` : `<p class="ac-none">Nobody has access yet.</p>`}</div>`);
+}
+/* --- saving --- */
+async function acSave(a) { a.updatedAt = new Date().toISOString(); await state.store.saveAccount(a.id, JSON.parse(JSON.stringify(a))); const i = AC.list.findIndex((x) => x.id === a.id); if (i >= 0) AC.list[i] = a; else AC.list.push(a); }
+function acHold(a, t, how) {
+  const who = { name: t.createdBy?.name || "", email: t.createdBy?.email || "", since: new Date().toISOString(), how };
+  a.holders = (a.holders || []).filter((h) => (h.email || h.name) !== (who.email || who.name)); a.holders.push(who);
+}
+async function acAnswer(id, result, btn) {
+  const t = acReqs().find((x) => x.id === id); if (!t) return; const a = AC.list.find((x) => x.id === t.fields?.accountId);
+  const how = $(`[data-ac-how="${CSS.escape(id)}"]`)?.value || "link";
+  btn.classList.add("is-loading"); btn.disabled = true;
+  const at = new Date().toISOString(), by = state.user?.name || "";
+  try {
+    await state.store.update(id, { status: "completed", assignee: { name: by, email: state.user?.email || "" }, access: { result, how: result === "shared" ? how : "", by, at } }, { status: "completed", at, by, note: result === "shared" ? "Password shared" : "Declined" });
+    if (result === "shared" && a) { acHold(a, t, how); await acSave(a); }
+    toast(result === "shared" ? "Shared" : "Declined", "var(--s-done)");
+    renderAll?.(); renderAccounts();
+  } catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast("That didn't save. Check your connection.", "#E2632B"); }
+}
+function acExamples() {
+  const now = new Date().toISOString();
+  return [
+    ["Indeed employer account", "https://employers.indeed.com", "Recruiting", "Posting jobs, sponsored ads and reviewing applicants", "Aaron", "90"],
+    ["Workable (admin)", "https://www.workable.com", "Recruiting", "Admin settings, integrations and API tokens", "Juan", "180"],
+    ["LinkedIn Recruiter", "https://www.linkedin.com/talent", "Recruiting", "Sourcing and InMail for hard-to-fill roles", "Aaron", ""],
+    ["Pipedrive", "https://app.pipedrive.com", "Sales & CRM", "Deals, companies and the sales pipeline", "Drew", "180"],
+    ["Zoom admin", "https://zoom.us", "Phone & video", "Phone queues, numbers and user licenses", "Juan", "90"],
+    ["Company Facebook page", "https://business.facebook.com", "Social media", "Posting jobs and company news", "Marketing", "180"]
+  ].map(([name, url, category, purpose, owner, rotate], i) => ({ id: "ac" + Date.now().toString(36) + i, name, url, category, purpose, owner, rotate, vault: "Juan's password vault", notes: "", holders: [], createdAt: now, createdBy: state.user?.name || "", sample: true }));
+}
+
+/* --- events --- */
+document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("#ac-root .ac-card[data-ac-open]")) { e.preventDefault(); e.target.click(); } if (e.key === "Enter" && e.target.id === "ac-reason") { e.preventDefault(); $("[data-ac-send]")?.click(); } });
+document.addEventListener("input", (e) => {
+  if (e.target.id === "ac-q") { const pos = e.target.selectionStart; AC.q = e.target.value; renderAccounts(); const i = $("#ac-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} } }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.id === "ac-leaver") { const key = e.target.value; const box = $("#ac-leaver-list"); if (!box) return; const list = AC.list.filter((a) => (a.holders || []).some((h) => (h.email || h.name) === key)); box.innerHTML = key ? `<p class="ac-none">${list.map((a) => esc(a.name)).join(", ")}. You'll be reminded to change ${list.length === 1 ? "that password" : "those passwords"}.</p>` : ""; }
+});
+document.addEventListener("click", async (e) => {
+  const t = e.target; if (!(t instanceof Element)) return;
+  if (t.classList.contains("ac-layer") || t.closest("[data-ac-close]")) { acClose(); return; }
+  if (!t.closest("#ac-root, .ac-layer")) return;
+  const byId = (id) => AC.list.find((a) => a.id === id);
+  const cat = t.closest("[data-ac-cat]"); if (cat) { AC.cat = cat.dataset.acCat; renderAccounts(); return; }
+  const rq = t.closest("[data-ac-req]"); if (rq) { const a = byId(rq.dataset.acReq); if (a) acRequestForm(a); return; }
+  const snd = t.closest("[data-ac-send]"); if (snd) {
+    const a = byId(snd.dataset.acSend), reason = ($("#ac-reason")?.value || "").trim(), duration = "";
+    if (!a) return; if (!reason) { toast("Say what you need it for", "#E2632B"); $("#ac-reason")?.focus(); return; }
+    if (acLooksSecret(reason)) { toast("Please don't type passwords here", "#E2632B"); return; }
+    snd.classList.add("is-loading"); snd.disabled = true; const at = new Date().toISOString();
+    try { await state.store.create({ type: "access_request", title: `Access to ${a.name}`.slice(0, 160), fields: { account: a.name, accountId: a.id, reason, duration }, status: "open", createdBy: { uid: state.user.uid, email: state.user.email, name: state.user.name }, assignee: null, attachments: [], history: [{ status: "open", at, by: state.user.name }] });
+      acClose(); toast("Request sent", "var(--s-done)"); renderAll?.(); setTimeout(renderAccounts, 300); }
+    catch (er) { console.error(er); snd.classList.remove("is-loading"); snd.disabled = false; toast("That didn't send. Check your connection.", "#E2632B"); }
+    return;
+  }
+  if (!acIsMgr()) return;
+  if (t.closest("[data-ac-add]")) { acEditForm(null); return; }
+  if (t.closest("[data-ac-examples]")) { const ex = acExamples(); try { for (const a of ex) await acSave(a); renderAccounts(); toast("6 example accounts added", "var(--s-done)"); } catch (er) { console.error(er); toast(er?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); } return; }
+  const ed = t.closest("[data-ac-edit]"); if (ed) { acEditForm(byId(ed.dataset.acEdit)); return; }
+  const op = t.closest("[data-ac-open]"); if (op) { acHistory(byId(op.dataset.acOpen)); return; }
+  if (t.closest("[data-ac-leaver]")) { acLeaverForm(); return; }
+  const sv = t.closest("[data-ac-save]"); if (sv) {
+    const v = (id) => ($("#" + id)?.value || "").trim();
+    const name = v("acf-name"); if (!name) { toast("Give the account a name", "#E2632B"); return; }
+    if (["acf-name", "acf-url", "acf-purpose"].some((id) => acLooksSecret(v(id)))) { toast("That looks like a password. Passwords are never saved here.", "#E2632B"); return; }
+    const old = sv.dataset.acSave ? byId(sv.dataset.acSave) : null;
+    const a = { ...(old || { id: "ac" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), holders: [], createdAt: new Date().toISOString(), createdBy: state.user?.name || "" }), name, url: v("acf-url"), purpose: v("acf-purpose"), rotate: v("acf-rot") };
+    sv.classList.add("is-loading"); sv.disabled = true;
+    try { await acSave(a); acClose(); renderAccounts(); toast(old ? "Saved" : `${name} added`, "var(--s-done)"); } catch (er) { console.error(er); sv.classList.remove("is-loading"); sv.disabled = false; toast(er?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); }
+    return;
+  }
+  const del = t.closest("[data-ac-del]"); if (del) { if (!del.dataset.armed) { del.dataset.armed = "1"; del.classList.add("is-armed"); del.textContent = "Click again to delete"; return; } try { await state.store.deleteAccount(del.dataset.acDel); AC.list = AC.list.filter((a) => a.id !== del.dataset.acDel); acClose(); renderAccounts(); toast("Account removed", "var(--s-done)"); } catch (er) { console.error(er); toast("Couldn't delete it.", "#E2632B"); } return; }
+  const sh = t.closest("[data-ac-share]"); if (sh) { acAnswer(sh.dataset.acShare, "shared", sh); return; }
+  const dc = t.closest("[data-ac-decline]"); if (dc) { acAnswer(dc.dataset.acDecline, "declined", dc); return; }
+  const rot = t.closest("[data-ac-rotated]"); if (rot) { const a = byId(rot.dataset.acRotated); a.rotatedAt = new Date().toISOString(); a.needsChange = false; const had = (a.holders || []).length; a.holders = []; try { await acSave(a); acHistory(a); renderAccounts(); toast("Marked changed", "var(--s-done)"); } catch (er) { console.error(er); toast("That didn't save.", "#E2632B"); } return; }
+  const uh = t.closest("[data-ac-unhold]"); if (uh) { const [id, i] = uh.dataset.acUnhold.split(":"); const a = byId(id); a.holders.splice(Number(i), 1); try { await acSave(a); acHistory(a); renderAccounts(); } catch (er) { console.error(er); toast("That didn't save.", "#E2632B"); } return; }
+  const lv = t.closest("[data-ac-leaverok]"); if (lv) { const key = $("#ac-leaver")?.value; if (!key) { toast("Choose who left", "#E2632B"); return; } lv.classList.add("is-loading"); lv.disabled = true; const hit = AC.list.filter((a) => (a.holders || []).some((h) => (h.email || h.name) === key));
+    try { for (const a of hit) { a.holders = a.holders.filter((h) => (h.email || h.name) !== key); a.needsChange = true; await acSave(a); } acClose(); renderAccounts(); toast("Access removed", "var(--s-done)"); } catch (er) { console.error(er); lv.classList.remove("is-loading"); lv.disabled = false; toast("That didn't save.", "#E2632B"); } return; }
+});
