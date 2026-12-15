@@ -2372,9 +2372,12 @@ function bind() {
     if (e.target.id === "ct-q") { CT.q = e.target.value; CT.open = null; renderContactList(); return; }
     if (e.target.id === "pl-search") {
       PL.search = e.target.value;
-      const pos = e.target.selectionStart;
-      renderSheet();
-      const inp = $("#pl-search"); inp.focus(); try { inp.setSelectionRange(pos, pos); } catch {}
+      clearTimeout(PL.searchT);   // wait until typing pauses, so big clients don't redraw on every key
+      PL.searchT = setTimeout(() => {
+        const cur = $("#pl-search"), pos = cur?.selectionStart, had = document.activeElement === cur;
+        renderSheet();
+        const inp = $("#pl-search"); if (had && inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch {} }
+      }, 180);
       return;
     }
     if (e.target.dataset?.boardSearch) {
@@ -3517,6 +3520,10 @@ function renderSheet() {
   const cf = Object.entries(PL.colFilters).filter(([, v]) => v && v.length);
   if (cf.length) shown = shown.filter((r) => cf.every(([k, vals]) => vals.includes(colfValue(r, k))));
   shown = shown.slice().sort((a, b) => (a.submitted || "").localeCompare(b.submitted || "") * (PL.newest ? -1 : 1));
+  // Big clients: draw the first rows only, then add more as you scroll (keeps opening a client fast).
+  const viewKey = [c.name, PL.am, [...PL.filter].join(), s, JSON.stringify(PL.colFilters), JSON.stringify(PL.range), PL.newest].join("|");
+  if (PL.viewKey !== viewKey) { PL.viewKey = viewKey; PL.limit = PL_PAGE; }
+  PL.shownRows = shown; PL.shownCols = null;
   const interviewed = rows.filter((r) => /^y/i.test(r.interview || "")).length;
   const loc = c.location || extra.location, hrs = c.hours || extra.hours;
   const cols = visibleCols();
@@ -3580,17 +3587,42 @@ function renderSheet() {
         : `<div class="pl-scroll-box"><div class="pl-table-wrap pl-scroll" data-pl-scroll><table class="pl-table${PL.animate ? " is-enter" : ""}" style="--tw:${Math.max(600, Math.round(cols.reduce((t, c) => t + c.w, 0) * 9))}px">
             <colgroup>${cols.map((col) => `<col style="width:${(col.w / totalW * 100).toFixed(2)}%">`).join("")}</colgroup>
             <thead><tr>${cols.map((col) => `<th class="col-${col.key}" scope="col" draggable="true" data-th-key="${col.key}" title="Drag to move this column"><span class="th-in"><span class="th-label">${esc(col.label)}</span><button type="button" class="colf-btn${PL.colFilters[col.key]?.length ? " is-on" : ""}" data-colf="${col.key}" aria-label="Filter ${esc(col.label)}" title="Filter">${PL.colFilters[col.key]?.length ? `<b>${PL.colFilters[col.key].length}</b>` : ""}<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg></button></span></th>`).join("")}</tr></thead>
-            <tbody>${shown.length ? shown.map((r, i) => `
-              <tr class="pl-row" data-status="${r.status}" style="--sw:#${PSTATUS[r.status]?.fill || "FFFFFF"};--bar:${PSTATUS[r.status]?.bar || "#A3B1C6"};--i:${Math.min(i, 18)}" title="${esc(PSTATUS[r.status]?.label || "")}">
-                ${cols.map((col, ci) => cellHTML(r, col, ci === 0)).join("")}
-              </tr>`).join("") : `<tr><td colspan="${cols.length}" class="pl-none">No candidates match. Clear the filters or search.</td></tr>`}
+            <tbody>${shown.length ? plRowsHtml(shown.slice(0, PL.limit), cols, 0) + plMoreRow(cols) : `<tr><td colspan="${cols.length}" class="pl-none">No candidates match. Clear the filters or search.</td></tr>`}
             </tbody></table></div><button type="button" class="pl-top" data-pl-top aria-label="Back to the top of the list" title="Back to top"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>`}
       </div></div>
     </div>
 
     ${sourcingHTML(c)}`;
   PL.animate = false;
+  PL.shownCols = cols;
+  plFillCheck();
 }
+const PL_PAGE = 200;
+function plRowsHtml(rows, cols, start) {
+  return rows.map((r, i) => `
+              <tr class="pl-row" data-status="${r.status}" style="--sw:#${PSTATUS[r.status]?.fill || "FFFFFF"};--bar:${PSTATUS[r.status]?.bar || "#A3B1C6"};--i:${Math.min(start + i, 18)}" title="${esc(PSTATUS[r.status]?.label || "")}">
+                ${cols.map((col, ci) => cellHTML(r, col, ci === 0)).join("")}
+              </tr>`).join("");
+}
+function plMoreRow(cols) {
+  const total = PL.shownRows?.length || 0; if (PL.limit >= total) return "";
+  return `<tr class="pl-more-row"><td colspan="${cols.length}"><button type="button" class="pl-more" data-pl-more>Showing ${PL.limit.toLocaleString()} of ${total.toLocaleString()} · Show more</button></td></tr>`;
+}
+/* Adds the next rows without redrawing the table. */
+function plShowMore() {
+  const tb = $("#pl-sheet .pl-table tbody"), rows = PL.shownRows, cols = PL.shownCols;
+  if (!tb || !rows || !cols || PL.limit >= rows.length) return;
+  const from = PL.limit; PL.limit = Math.min(rows.length, PL.limit + PL_PAGE);
+  tb.querySelector(".pl-more-row")?.remove();
+  tb.insertAdjacentHTML("beforeend", plRowsHtml(rows.slice(from, PL.limit), cols, 99) + plMoreRow(cols));
+}
+/* Loads more when you scroll near the bottom of the list. */
+function plFillCheck() {
+  const sc = $("#pl-sheet [data-pl-scroll]"); if (!sc) return;
+  if (sc.scrollTop + sc.clientHeight > sc.scrollHeight - 600) plShowMore();
+}
+document.addEventListener("scroll", (e) => { if (e.target?.matches?.("#pl-sheet [data-pl-scroll]")) plFillCheck(); }, true);
+document.addEventListener("click", (e) => { if (e.target instanceof Element && e.target.closest("[data-pl-more]")) plShowMore(); });
 
 // On narrower screens the 13 columns need compact dates: 11/30/25 instead of 11/30/2025.
 const compactDates = () => window.innerWidth < 1700;
