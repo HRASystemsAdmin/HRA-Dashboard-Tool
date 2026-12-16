@@ -228,7 +228,8 @@ function createDemoStore() {
     async getPfSettings() { try { return JSON.parse(localStorage.getItem("hra_demo_pf_set") || "null"); } catch { return null; } },
     async savePfSettings(d) { localStorage.setItem("hra_demo_pf_set", JSON.stringify(d)); },
     async listPipedrive() { return pdDemo(); },
-    async getStaffing() { try { return JSON.parse(localStorage.getItem("hra_demo_staffing") || "null") || { workable: null, pipedrive: null }; } catch { return { workable: null, pipedrive: null }; } },
+    async getStaffing() { let r; try { r = JSON.parse(localStorage.getItem("hra_demo_staffing") || "null") || { workable: null, pipedrive: null }; } catch { r = { workable: null, pipedrive: null }; } try { r.edits = JSON.parse(localStorage.getItem("hra_demo_staffing_edits") || "{}"); } catch { r.edits = {}; } return r; },
+    async saveStaffingEdit(id, data) { const cur = JSON.parse(localStorage.getItem("hra_demo_staffing_edits") || "{}"); cur[id] = data; localStorage.setItem("hra_demo_staffing_edits", JSON.stringify(cur)); },
     // Super J settings (demo)
     watchSuperJ(cb) {
       const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_superj")) || {}; } catch { return {}; } };
@@ -539,9 +540,11 @@ async function createFirebaseStore() {
     async getPfSettings() { const d = await fsMod.getDoc(fsMod.doc(db, "proforma_settings", "main")); return d.exists() ? d.data() : null; },
     savePfSettings(d) { return fsMod.setDoc(fsMod.doc(db, "proforma_settings", "main"), d); },
     async getStaffing() {   // read-only copies for the Staffing desk (staffing-sync for Workable, pipedrive-sync for Ryan's and John's deals)
-      const [w, p] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "staffing", "workable")), fsMod.getDoc(fsMod.doc(db, "staffing", "pipedrive"))]);
-      return { workable: w.exists() ? w.data() : null, pipedrive: p.exists() ? p.data() : null };
+      const [w, p, e] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "staffing", "workable")), fsMod.getDoc(fsMod.doc(db, "staffing", "pipedrive")), fsMod.getDocs(fsMod.collection(db, "staffing_edits")).catch(() => null)]);
+      const edits = {}; e?.forEach((d) => { edits[d.id] = d.data(); });
+      return { workable: w.exists() ? w.data() : null, pipedrive: p.exists() ? p.data() : null, edits };
     },
+    saveStaffingEdit(id, data) { return fsMod.setDoc(fsMod.doc(db, "staffing_edits", id), data); },   // consent, RTR and Pipedrive copy, recorded on the desk
     async listPipedrive() {   // read-only copy made by the Pipedrive sync (GitHub Action)
       const meta = await fsMod.getDoc(fsMod.doc(db, "pipedrive", "meta")); if (!meta.exists()) return { meta: null, deals: [] };
       const m = meta.data(); const parts = await Promise.all(Array.from({ length: m.parts || 0 }, (_, i) => fsMod.getDoc(fsMod.doc(db, "pipedrive", "part_" + i))));
@@ -9013,10 +9016,11 @@ function sdSample() {
 }
 
 /* ---------- Live data: Pipedrive (Ryan's and John's deals) + Workable (Staffing Services jobs and candidates). READ ONLY. ---------- */
-const SDL = { loaded: false, loading: null, w: null, p: null, err: "" };
+const SDL = { loaded: false, loading: null, w: null, p: null, err: "", edits: {} };
+const SD_TRACK_FROM = new Date("2026-12-16T00:00:00");   // submittals from this day on need consent / RTR / Pipedrive copy recorded on the desk
 const sdTrk = (s) => s.trk !== false;   // consent, RTR and Bcc aren't in Workable yet: live records skip those checks
 async function sdLoadLive() {
-  if (SDL.loaded) return; if (!SDL.loading) SDL.loading = state.store.getStaffing().then((r) => { SDL.w = r?.workable || null; SDL.p = r?.pipedrive || null; }).catch((e) => { console.warn(e); SDL.err = e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the live data."; }).finally(() => { SDL.loaded = true; });
+  if (SDL.loaded) return; if (!SDL.loading) SDL.loading = state.store.getStaffing().then((r) => { SDL.w = r?.workable || null; SDL.p = r?.pipedrive || null; SDL.edits = r?.edits || {}; }).catch((e) => { console.warn(e); SDL.err = e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the live data."; }).finally(() => { SDL.loaded = true; });
   await SDL.loading;
 }
 const sdHasLive = () => Boolean(SDL.w?.jobs?.length || SDL.p?.deals?.length);
@@ -9050,8 +9054,9 @@ function sdLive(w, p) {
       const reached = ["submitted", "interview", "offer", "placed"].includes(x.k) || (x.dq && x.sub);
       if (!reached) continue;
       const st = x.dq ? "Rejected" : { submitted: "Submitted", interview: "Interview", offer: "Offer", placed: "Placed" }[x.k] || "Submitted";
-      subs.push({ id: "w" + x.id, jo: id, co: c.id, part, owner: first(j.owner), service, name: x.n, sent: dt(x.sub || x.u || x.c), by: x.by || j.owner || "", to: c.contacts[0]?.name || c.name, method: "Workable", status: st,
-        rtr: "Not tracked", consent: null, trk: false, feedback: dt(x.iv || x.of || x.pl) || (x.dq ? dt(x.u) : null), conf: `Moved to ${x.st || "Submittal"} in Workable`, file: null, bcc: null,
+      const sent = dt(x.sub || x.u || x.c), ed = SDL.edits["w" + x.id] || null, trk = Boolean(ed) || (sent && sent >= SD_TRACK_FROM);
+      subs.push({ id: "w" + x.id, jo: id, co: c.id, part, owner: first(j.owner), service, name: x.n, sent, by: x.by || j.owner || "", to: c.contacts[0]?.name || c.name, method: "Workable", status: st,
+        rtr: trk ? ed?.rtr || "Missing" : "Not tracked", consent: ed?.consent ? new Date(ed.consent + "T12:00:00") : null, trk, ed, liveRec: true, feedback: dt(x.iv || x.of || x.pl) || (x.dq ? dt(x.u) : null), conf: `Moved to ${x.st || "Submittal"} in Workable`, file: null, bcc: trk ? Boolean(ed?.bcc) : null,
         ivAt: st === "Interview" ? dt(x.iv) : null, offerAt: st === "Offer" ? dt(x.of) : null, url: x.l, em: x.em, ph: x.ph, stage: x.st, note: x.note || null });
       if (x.k === "placed" && !x.dq) starts.push({ id: "w" + x.id, name: x.n, jo: id, co: c.id, part, owner: first(j.owner), service, start: dt(x.h || x.pl), end: null, title, fee: null, gp: null });
     }
@@ -9440,7 +9445,13 @@ function sdCardHtml(key) {
   }
   if (kind === "sub") {
     const s = d.subs.find((x) => x.id === id), j = sdJob(s.jo), c = sdCo(s.co);
-    const steps = !sdTrk(s) ? [
+    const steps = s.liveRec && sdTrk(s) ? [
+      [s.consent ? "done" : "miss", "Candidate consent", s.consent ? `${sdDay(s.consent)}${s.ed?.by ? ` · recorded by ${esc(s.ed.by)}` : ""}` : "Not recorded yet"],
+      [s.rtr === "Signed" ? "done" : s.rtr === "Not required" ? "skip" : "miss", "Right to Represent", s.rtr === "Missing" ? "Not recorded yet" : esc(s.rtr)],
+      ["done", `Moved to ${esc(s.stage || "Submittal")} in Workable`, `${sdWhen(s.sent)}${s.by ? ` · ${esc(s.by)}` : ""}`],
+      [s.bcc ? "done" : "miss", "Submittal email copied to the Pipedrive deal", s.bcc ? "Yes" : "Not recorded yet"],
+      ...(s.note ? [["done", "Latest comment", `${esc(s.note.b)} <span class="sd-muted">· ${esc(s.note.m || "")} ${sdDay(new Date(s.note.at))}</span>`]] : [])
+    ] : !sdTrk(s) ? [
       ["skip", "Candidate consent", "Not tracked in Workable yet"],
       ["done", `Moved to ${esc(s.stage || "Submittal")} in Workable`, `${sdWhen(s.sent)}${s.by ? ` · ${esc(s.by)}` : ""}`],
       ...(s.note ? [["done", "Latest comment", `${esc(s.note.b)} <span class="sd-muted">· ${esc(s.note.m || "")} ${sdDay(new Date(s.note.at))}</span>`]] : [])
@@ -9452,13 +9463,14 @@ function sdCardHtml(key) {
       ...(s.bcc === null ? [] : [[s.bcc ? "done" : "miss", "Copied to the Pipedrive deal (Bcc)", s.bcc ? `Logged on ${esc(s.jo)} in Pipedrive` : "Not copied. Forward the original to the job order's Bcc address."]]),
       [s.feedback ? "done" : s.status === "Submitted" ? "wait" : "done", "Client feedback", s.feedback ? sdWhen(s.feedback) : `Waiting · sent ${sdAgo(s.sent)}`]
     ];
-    if (!sdTrk(s)) { if (s.status === "Submitted") steps.push(["wait", "Client feedback", `Waiting · moved ${sdAgo(s.sent)}`]); else steps.push([s.status === "Rejected" ? "skip" : "done", s.status === "Rejected" ? "Not selected" : s.status, s.status === "Interview" && s.ivAt ? sdWhen(s.ivAt) : s.status === "Offer" && s.offerAt ? sdWhen(s.offerAt) : ""]); }
+    if (s.liveRec) { if (s.status === "Submitted") steps.push(["wait", "Client feedback", `Waiting · moved ${sdAgo(s.sent)}`]); else steps.push([s.status === "Rejected" ? "skip" : "done", s.status === "Rejected" ? "Not selected" : s.status, s.status === "Interview" && s.ivAt ? sdWhen(s.ivAt) : s.status === "Offer" && s.offerAt ? sdWhen(s.offerAt) : ""]); }
     else if (s.status !== "Submitted") steps.push([s.status === "Rejected" ? "skip" : "done", s.status === "Rejected" ? "Not selected" : s.status, ""]);
     return top(initials(s.name), s.name, `${esc(j.id)} · ${esc(j.title)} · ${esc(c.name)}`, `${sdChip(s.status, sdStTone[s.status])}${sdPartTag(s.part)}<span class="sd-lock">${svgI(SD_I.shield, 13)}Locked record</span>`)
       + `<ol class="sd-proof">${steps.map(([st, l, sub]) => `<li class="is-${st}"><span class="sd-pdot">${st === "done" ? svgI(SD_I.check, 12) : st === "miss" ? "!" : ""}</span><b>${esc(l)}</b>${sub ? `<small>${sub}</small>` : ""}</li>`).join("")}</ol>`
-      + (sdTrk(s) ? grid([["Resume as sent", `<span class="sd-file">${svgI(SD_I.file, 14)}${esc(s.file)}</span>`], ["Recipient", esc(s.to)], ["Method", esc(s.method)], ["Sent by", esc(s.by)]])
+      + (s.liveRec ? sdEditHtml(s) : "")
+      + (!s.liveRec && sdTrk(s) ? grid([["Resume as sent", `<span class="sd-file">${svgI(SD_I.file, 14)}${esc(s.file)}</span>`], ["Recipient", esc(s.to)], ["Method", esc(s.method)], ["Sent by", esc(s.by)]])
         : grid([["Email", s.em ? `<a href="mailto:${esc(s.em)}">${esc(s.em)}</a>` : ""], ["Phone", s.ph ? `<a href="tel:${esc(String(s.ph).replace(/[^0-9+]/g, ""))}">${esc(s.ph)}</a>` : ""], ["Stage in Workable", esc(s.stage || "")], ["Moved by", esc(s.by)]]))
-      + srcBtns(["Workable", "SharePoint"], { Workable: s.url });
+      + srcBtns(s.liveRec ? ["Workable"] : ["Workable", "SharePoint"], { Workable: s.url });
   }
   if (kind === "opp") {
     const o = d.opps.find((x) => x.id === id), c = sdCo(o.co);
@@ -9483,6 +9495,32 @@ function sdCardHtml(key) {
   }
   return "";
 }
+/* Recording the proof on the desk (Ryan prefers the dashboard to Workable). Saved in Firestore staffing_edits/<submittal id>. */
+const sdLocalDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function sdEditHtml(s) {
+  const e = s.ed || {}, today = sdLocalDay(new Date()), cDay = e.consent || "";
+  return `<div class="sd-edit" data-sd-edid="${esc(s.id)}"><h4>Record the proof</h4>
+    <div class="sd-edrow"><span>Candidate consent</span><span class="sd-edctl"><input type="date" class="pf-in is-sm" data-sd-ed="consent" value="${esc(cDay)}" max="${today}" aria-label="Consent date" />${cDay ? `<button type="button" class="pf-link" data-sd-edclear="consent">Clear</button>` : `<button type="button" class="btn btn-ghost btn-mini" data-sd-edtoday>Today</button>`}</span></div>
+    <div class="sd-edrow"><span>Right to Represent</span><span class="sd-seg">${["Signed", "Not required", "Sent, not signed"].map((v) => `<button type="button" class="${e.rtr === v ? "is-on" : ""}" data-sd-edrtr="${esc(v)}">${esc(v)}</button>`).join("")}</span></div>
+    <div class="sd-edrow"><span>Copied to the Pipedrive deal</span><label class="sd-sw"><input type="checkbox" data-sd-ed="bcc"${e.bcc ? " checked" : ""} /><i></i><b>${e.bcc ? "Yes" : "No"}</b></label></div>
+    ${e.at ? `<p class="sd-cap">Last updated ${esc(sdWhen(new Date(e.at)))}${e.by ? ` by ${esc(e.by)}` : ""}</p>` : `<p class="sd-cap">Saved on the dashboard. Workable stays the same.</p>`}</div>`;
+}
+async function sdEditSave(id, patch) {
+  const cur = { ...(SDL.edits[id] || {}) }; Object.assign(cur, patch); for (const k of Object.keys(cur)) if (cur[k] === undefined || cur[k] === "") delete cur[k];
+  cur.by = state.user?.name || ""; cur.at = new Date().toISOString();
+  try { await state.store.saveStaffingEdit(id, cur); SDL.edits[id] = cur; SD.data = null; renderStaffing(); sdOpen(SD.stack.at(-1), false); toast("Saved", "var(--s-done)"); }
+  catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element)) return; const box = t.closest("[data-sd-edid]"); if (!box) return; const id = box.dataset.sdEdid;
+  const r = t.closest("[data-sd-edrtr]"); if (r) { sdEditSave(id, { rtr: SDL.edits[id]?.rtr === r.dataset.sdEdrtr ? undefined : r.dataset.sdEdrtr }); return; }
+  if (t.closest("[data-sd-edtoday]")) { sdEditSave(id, { consent: sdLocalDay(new Date()) }); return; }
+  const c = t.closest("[data-sd-edclear]"); if (c) { sdEditSave(id, { [c.dataset.sdEdclear]: undefined }); return; }
+});
+document.addEventListener("change", (e) => {
+  const el = e.target; if (!(el instanceof Element)) return; const box = el.closest("[data-sd-edid]"); if (!box || !el.matches("[data-sd-ed]")) return;
+  const k = el.dataset.sdEd; sdEditSave(box.dataset.sdEdid, { [k]: k === "bcc" ? el.checked : el.value || undefined });
+});
 function sdOpen(key, push = true) {
   if (push) SD.stack.push(key);
   let layer = $(".sd-layer"); const fresh = !layer;

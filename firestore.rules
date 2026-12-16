@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-16c (Staffing desk live data (read only); HRA Scheduler live-file setup: Super J admin only; Pipedrive deals (read-only copy) for the Proposal Pro Forma; pro forma rates editable by super admins; Video call test; Admins: view-only Team requests; Admin queue actions for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
+// RULES VERSION: 2026-12-16d (Staffing desk proof recorded per submittal; Staffing desk live data (read only); HRA Scheduler live-file setup: Super J admin only; Pipedrive deals (read-only copy) for the Proposal Pro Forma; pro forma rates editable by super admins; Video call test; Admins: view-only Team requests; Admin queue actions for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -232,6 +232,10 @@ service cloud.firestore {
     match /staffing/{docId} {
       allow read: if isSuperJ() || (isSuperAdmin() && !sjHidden('staffing', true)) || (request.auth != null && request.auth.token.email in ['rszymanski@hunterrecruitment.net']);
       allow write: if false;
+    }
+    // Proof recorded on the Staffing desk per submittal (consent date, RTR, copied to Pipedrive). Same people as above.
+    match /staffing_edits/{subId} {
+      allow read, write: if isSuperJ() || (isSuperAdmin() && !sjHidden('staffing', true)) || (request.auth != null && request.auth.token.email in ['rszymanski@hunterrecruitment.net']);
     }
     // Pipedrive deals copied by the read-only GitHub Action (pipedrive-sync). Nobody writes from the dashboard.
     match /pipedrive/{docId} {

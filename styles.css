@@ -6059,3 +6059,19 @@ select.pf-in { padding-right: 26px; }
 .sd-table tr[data-sd-href] { cursor: pointer; }
 a.sd-srcbtn { text-decoration: none; }
 a.sd-src.is-link { text-decoration: none; color: #1F6FD1; border-color: #CFE3F7; } a.sd-src.is-link:hover { background: #F2F8FF; }
+/* Staffing desk · record the proof */
+.sd-edit { margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--sd-line, #E1E7EF); border-radius: 6px; background: #FAFCFE; display: grid; gap: 10px; }
+.sd-edit h4 { margin: 0; font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; color: #66768F; }
+.sd-edrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; color: #33465F; }
+.sd-edctl { display: inline-flex; align-items: center; gap: 8px; }
+.sd-edctl .pf-in { width: 150px; padding: 5px 8px; }
+.sd-seg { display: inline-flex; border: 1px solid var(--sd-line, #E1E7EF); border-radius: 5px; overflow: hidden; }
+.sd-seg button { border: 0; background: #fff; padding: 5px 10px; font: 600 12px var(--body); color: #66768F; cursor: pointer; transition: background .15s, color .15s; }
+.sd-seg button + button { border-left: 1px solid var(--sd-line, #E1E7EF); }
+.sd-seg button.is-on { background: #17734F; color: #fff; }
+.sd-sw { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.sd-sw input { position: absolute; opacity: 0; pointer-events: none; }
+.sd-sw i { width: 32px; height: 18px; border-radius: 9px; background: #D5DDE8; position: relative; transition: background .2s; }
+.sd-sw i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.sd-sw input:checked + i { background: #17734F; } .sd-sw input:checked + i::after { transform: translateX(14px); }
+.sd-sw b { font-size: 12.5px; color: #33465F; }
