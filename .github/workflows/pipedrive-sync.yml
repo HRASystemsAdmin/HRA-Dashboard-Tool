@@ -1,0 +1,50 @@
+# Copies Pipedrive deals into Firestore for the Proposal Pro Forma autofill. READ ONLY: it never changes Pipedrive.
+#
+# TESTING MODE: this workflow only runs when you click "Run workflow" (Actions → Pipedrive sync).
+# Nothing runs automatically. When we're happy with usage, turn on the schedule by removing the "#"
+# in front of the two schedule lines below (every 30 minutes, 6am–6pm Mountain, Monday to Friday; times are UTC).
+name: Pipedrive sync
+
+on:
+  # schedule:
+  #   - cron: "*/30 13-23 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "sync = read Pipedrive and save · inspect = only list which fields were found · preview = read everything, save nothing"
+        type: choice
+        options: [sync, inspect, preview]
+        default: sync
+      max_requests:
+        description: "Safety cap per run"
+        type: string
+        default: "300"
+
+concurrency:
+  group: pipedrive-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install
+        run: npm install --prefix pipedrive-sync --no-audit --no-fund --omit=dev --prefer-offline
+      - name: Run (read only)
+        env:
+          PIPEDRIVE_API_TOKEN: ${{ secrets.PIPEDRIVE_API_TOKEN }}
+          PIPEDRIVE_DOMAIN: ${{ secrets.PIPEDRIVE_DOMAIN }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PIPEDRIVE_MAX_REQUESTS: ${{ github.event.inputs.max_requests || '300' }}
+        run: >
+          node pipedrive-sync/sync.mjs
+          ${{ github.event.inputs.mode == 'inspect' && '--inspect' || '' }}
+          ${{ github.event.inputs.mode == 'preview' && '--dry-run' || '' }}
