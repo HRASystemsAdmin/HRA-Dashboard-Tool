@@ -9023,7 +9023,7 @@ async function sdLoadLive() {
   if (SDL.loaded) return; if (!SDL.loading) SDL.loading = state.store.getStaffing().then((r) => { SDL.w = r?.workable || null; SDL.p = r?.pipedrive || null; SDL.edits = r?.edits || {}; }).catch((e) => { console.warn(e); SDL.err = e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the live data."; }).finally(() => { SDL.loaded = true; });
   await SDL.loading;
 }
-const sdHasLive = () => Boolean(SDL.w?.jobs?.length || SDL.p?.deals?.length);
+const sdHasLive = () => Boolean(SDL.w?.jobs?.length || SDL.p?.deals?.length || SDL.p?.orgs?.length);
 function sdLive(w, p) {
   const D = 864e5, now = Date.now(), dt = (x) => (x ? new Date(x) : null), daysSince = (x) => (x ? Math.max(0, Math.floor((now - new Date(x).getTime()) / D)) : 0);
   const first = (n) => String(n || "").trim().split(/\s+/)[0] || "";
@@ -9032,8 +9032,17 @@ function sdLive(w, p) {
   const findCo = (name) => { const a = new Set(pdWords(name)); if (!a.size) return null; let best = null, bs = 0; for (const c of co) { const b = new Set(pdWords(c.name)); const both = [...a].filter((x) => b.has(x)).length; const sc = both / Math.max(a.size, b.size, 1); if (sc > bs) { bs = sc; best = c; } } return bs >= 0.6 ? best : null; };
   const getCo = (name) => { name = String(name || "").trim() || "Unknown client"; let c = findCo(name); if (!c) { c = { id: "c" + (co.length + 1), name, status: "New lead", city: "", state: "", owners: {}, contacts: [] }; co.push(c); } return c; };
   const stageOf = (d) => { if (d.status === "won") return "Approved"; const s = String(d.stage || "").toLowerCase(); return /contract|proposal|negotiat|pricing/.test(s) ? "Proposal" : /qualif/.test(s) ? "Qualified" : /meeting|discovery|intro|demo|engag|call/.test(s) ? "Engaged" : "Target"; };
+  const pdBase = p?.domain ? `https://${p.domain}.pipedrive.com` : "";
+  for (const o of p?.orgs || []) {   // Ryan's and John's Pipedrive companies, even with no deal yet
+    const c = getCo(o.name), who = o.sales || o.owner || "";
+    if (who) c.owners[partOf(who)] = c.owners[partOf(who)] || first(who);
+    if (c.status === "New lead") c.status = "Prospect";
+    if (!c.city && o.city) { c.city = o.city; c.state = o.state || ""; }
+    c.pdId = o.id; if (pdBase && o.id) c.pdUrl = `${pdBase}/organization/${o.id}`;
+  }
   const opps = (p?.deals || []).map((d) => {
-    const owner = d.f?.sales || d.owner || "", part = partOf(owner), c = getCo(d.f?.company || d.org || d.t);
+    const owner = d.f?.sales || d.owner || "", part = partOf(owner), c = getCo(d.org || d.f?.company || d.t);
+    if (!c.pdUrl && pdBase && d.orgId) c.pdUrl = `${pdBase}/organization/${d.orgId}`;
     c.owners[part] = first(owner); c.status = d.status === "won" ? "Active customer" : c.status === "Active customer" ? c.status : "Prospect";
     if (d.person && !c.contacts.some((x) => x.name === d.person)) c.contacts.push({ name: d.person, title: [d.email, d.phone].filter(Boolean).join(" · ") });
     return { id: "d" + d.id, co: c.id, title: d.t, part, owner: first(owner), stage: stageOf(d), pdStage: d.stage || (d.status === "won" ? "Won" : ""), value: Number(d.value) || 0, days: daysSince(d.upd), next: d.stage || "", due: null, url: p?.domain ? `https://${p.domain}.pipedrive.com/deal/${d.id}` : "" };
@@ -9446,7 +9455,7 @@ function sdCardHtml(key) {
       + (sdIsContract(j) && j.ready ? `<div class="sd-ready${sdReadyOk(j) ? " is-ok" : ""}"><h4>Ready for contractor starts? <span>${sdReadyN(j)} of ${SD_READY.length}</span></h4><ul>${SD_READY.map(([k, l]) => `<li class="${j.ready[k] ? "is-on" : ""}">${svgI(j.ready[k] ? SD_I.check : '<path d="M12 7v6M12 16.5v.01"/>', 13)}${l}</li>`).join("")}</ul><p>${sdReadyOk(j) ? "All approved. Contractors can start." : "No contractor starts until all five are approved. Direct placement can go ahead on approved terms."}</p></div>` : "")
       + (!j.bcc ? "" : `<div class="sd-bcc"><span>${svgI(SD_I.send, 14)}<b>Pipedrive Bcc for this job order</b><small>Bcc this address on every submittal email so it lands on the right deal. Pipedrive notes can be edited, so the original also stays in SharePoint.</small></span><code>${esc(j.bcc)}</code><button type="button" class="sd-link" data-sd-copy="${esc(j.bcc)}">Copy</button></div>`)
       + `<div class="sd-subgroups"><h4>Submissions on this job <span>${subs.length}</span></h4>${groups.map(([st, l]) => `<div class="sd-sg${l.length ? "" : " is-empty"}"><span class="sd-sg-h">${sdChip(st, sdStTone[st])}<small>${l.length}</small></span>${l.map((s) => `<button type="button" class="sd-sg-row" data-sd-open="sub:${s.id}"><b>${esc(s.name)}</b><span class="sd-muted">${sdWhen(s.sent)} · ${esc(s.by)}</span>${sdTrk(s) && (!s.consent || s.rtr === "Missing") ? `<span class="sd-dotwarn" title="Consent or RTR gap"></span>` : ""}</button>`).join("")}</div>`).join("")}</div>`
-      + srcBtns(["Pipedrive", "Workable"], { Workable: j.url, Pipedrive: d.opps.find((o) => o.co === j.co && o.url)?.url });
+      + srcBtns(["Pipedrive", "Workable"], { Workable: j.url, Pipedrive: d.opps.find((o) => o.co === j.co && o.url)?.url || c.pdUrl });
   }
   if (kind === "sub") {
     const s = d.subs.find((x) => x.id === id), j = sdJob(s.jo), c = sdCo(s.co);
@@ -9488,10 +9497,10 @@ function sdCardHtml(key) {
     const c = sdCo(id), opps = d.opps.filter((o) => o.co === id), jobs = d.jobs.filter((j) => j.co === id);
     return top(initials(c.name), c.name, `${esc(c.city)} · one company record for every service`, `${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}`)
       + `<div class="sd-owners">${["RPO", "RS4TW", "JS4TW"].map((p) => `<div class="${c.owners[p] ? "" : "is-off"}">${sdPartTag(p)}<b>${esc(c.owners[p] || "No owner")}</b><small>${((n) => `${n} deal${n === 1 ? "" : "s"}`)(opps.filter((o) => o.part === p).length)} · ${((n) => `${n} job order${n === 1 ? "" : "s"}`)(jobs.filter((j) => j.part === p).length)}</small></div>`).join("")}</div>`
-      + `<div class="sd-mini"><h4>Contacts</h4>${c.contacts.map((p) => `<p><b>${esc(p.name)}</b> <span class="sd-muted">${esc(p.title)}</span></p>`).join("")}</div>`
+      + `<div class="sd-mini"><h4>Contacts</h4>${c.contacts.map((p) => `<p><b>${esc(p.name)}</b> <span class="sd-muted">${esc(p.title)}</span></p>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
       + `<div class="sd-mini"><h4>Job orders</h4>${jobs.map((j) => `<button type="button" class="sd-sg-row" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><span class="sd-muted">${esc(j.owner)} · ${j.status} · ${j.days}d</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
       + `<div class="sd-mini"><h4>Deals</h4>${opps.map((o) => `<button type="button" class="sd-sg-row" data-sd-open="opp:${o.id}"><b>${esc(o.title)}</b><span class="sd-muted">${esc(o.owner)} · ${o.stage}${o.value ? " · " + sdMoney(o.value) : ""}</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
-      + srcBtns(["Pipedrive"], { Pipedrive: opps.find((o) => o.url)?.url });
+      + srcBtns(["Pipedrive"], { Pipedrive: c.pdUrl || opps.find((o) => o.url)?.url });
   }
   if (kind === "att") {
     const att = sdAttention(sdView());

@@ -142,7 +142,7 @@ try {
 
   const deals = [...await getAll("/deals", { status: "open" }), ...await getAll("/deals", { status: "won" })];
   let orgs = new Map();
-  if (fromOrg.length) orgs = new Map((await getAll("/organizations")).map((o) => [Number(o.id), o]));
+  orgs = new Map((await getAll("/organizations")).map((o) => [Number(o.id), o]));   // always read: the Staffing desk needs Ryan's and John's companies, even with no deal
 
   const rows = deals.map((d) => {
     const orgId = Number(d.org_id?.value || d.org_id || 0) || 0;
@@ -169,6 +169,28 @@ try {
   for (let i = 0; i < rows.length; i += PART_SIZE) parts.push(rows.slice(i, i + PART_SIZE));
   console.log(`\nDeals read: ${rows.length} (${deals.filter((d) => d.status === "open").length} open, ${deals.filter((d) => d.status === "won").length} won) in ${parts.length} part(s).`);
 
+  // Staffing desk: only Ryan's and John's clients, so they never see the RPO deals.
+  // A company counts when its owner (or Assigned Sales Rep) is Ryan or John, even with no deal yet.
+  // A deal counts when its owner, its Assigned Sales Rep, or its company's owner is Ryan or John.
+  const staff = (process.env.STAFFING_SALES || "Ryan Szymanski,John Shea").split(",").map((n) => n.trim().toLowerCase().split(/\s+/)).filter((w) => w[0]);
+  const isStaff = (name) => {   // loose: "Ryan Szymanski", "Ryan S.", "Szymanski", "ryan" all count
+    const w = String(name || "").toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter(Boolean);
+    if (!w.length) return false;
+    return staff.some((s) => { const last = s[s.length - 1]; return (s.length > 1 && w.includes(last)) || (w[0] === s[0] && (w.length === 1 || (s.length > 1 && last.startsWith(w[1])))); });
+  };
+  const ownerName = (o) => o?.owner_id?.name || o?.owner_name || users.get(Number(o?.owner_id?.value ?? o?.owner_id)) || "";
+  const salesOf = (o) => (onOrg.sales ? readValue(onOrg.sales, o[onOrg.sales.key], users) : "");
+  const staffOrgs = [...orgs.values()].filter((o) => isStaff(ownerName(o)) || isStaff(salesOf(o))).map((o) => ({
+    id: Number(o.id), name: o.name || "", owner: ownerName(o), sales: salesOf(o),
+    city: o.address_locality || "", state: o.address_admin_area_level_1 || "", addr: o.address || o.address_formatted_address || "",
+    upd: String(o.update_time || o.add_time || "").slice(0, 10)
+  })).sort((a, b) => a.name.localeCompare(b.name));
+  const staffOrgIds = new Set(staffOrgs.map((o) => o.id));
+  const staffRows = rows.filter((r) => isStaff(r.f?.sales) || isStaff(r.owner) || staffOrgIds.has(r.orgId));
+  const sawSales = {}; for (const o of orgs.values()) { const n = ownerName(o) || "(no owner)"; sawSales[n] = (sawSales[n] || 0) + 1; }
+  console.log(`Company owners seen in Pipedrive: ${Object.entries(sawSales).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n, c]) => `${n} (${c})`).join(", ")}`);
+  console.log(`Staffing desk companies: ${staffOrgs.length}${staffOrgs.length ? " (" + staffOrgs.map((o) => o.name).join(", ") + ")" : ""}`);
+  for (const o of staffOrgs) { const ds = staffRows.filter((r) => r.orgId === o.id); console.log(`  ${o.name}: owner "${o.owner || "none"}", sales rep "${o.sales || "none"}", deals: ${ds.length ? ds.map((r) => r.status).join(", ") : "none"}`); }
   if (DRY) {
     console.log("Preview only: nothing was saved.");
   } else {
@@ -185,12 +207,9 @@ try {
       written++;
     }
     for (const k of Object.keys(oldHashes)) if (!hashes[k]) await db.collection("pipedrive").doc(k).delete();   // fewer parts than last time
-    // Staffing desk: only Ryan's and John's deals (by sales person, or deal owner), so they never see the RPO deals.
-    const staffNames = (process.env.STAFFING_SALES || "Ryan Szymanski,John Shea").split(",").map(norm).filter(Boolean);
-    const staffRows = rows.filter((r) => staffNames.includes(norm(r.f?.sales)) || staffNames.includes(norm(r.owner)));
-    const sHash = crypto.createHash("sha1").update(JSON.stringify(staffRows)).digest("hex");
-    if (old.staffHash !== sHash) { await db.collection("staffing").doc("pipedrive").set({ deals: staffRows, domain: DOMAIN, savedAt: new Date().toISOString() }); console.log(`Staffing desk: ${staffRows.length} deals for Ryan and John (saved).`); }
-    else console.log(`Staffing desk: ${staffRows.length} deals for Ryan and John (unchanged).`);
+    const sHash = crypto.createHash("sha1").update(JSON.stringify([staffRows, staffOrgs])).digest("hex");
+    if (old.staffHash !== sHash) { await db.collection("staffing").doc("pipedrive").set({ deals: staffRows, orgs: staffOrgs, domain: DOMAIN, savedAt: new Date().toISOString() }); console.log(`Staffing desk: ${staffOrgs.length} companies, ${staffRows.length} deals for Ryan and John (saved).`); }
+    else console.log(`Staffing desk: ${staffOrgs.length} companies, ${staffRows.length} deals for Ryan and John (unchanged).`);
     await metaRef.set({ staffHash: sHash, domain: DOMAIN, count: rows.length, parts: parts.length, hashes, lastRun: new Date().toISOString(), missing, requestedBy: process.env.GITHUB_EVENT_NAME === "workflow_dispatch" ? "manual run" : "schedule" });
     console.log(`Saved: ${written} part(s) changed, ${same} unchanged (skipped, no writes).`);
   }
