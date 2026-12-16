@@ -1,0 +1,41 @@
+# Staffing desk: copies the "Staffing Services" jobs and candidates from Workable into Firestore. READ ONLY.
+#
+# TESTING MODE: runs only when you click "Run workflow" (Actions → Staffing desk sync). Nothing runs automatically.
+# When we're happy with usage, remove the "#" in front of the two schedule lines (every 30 minutes, 6am–6pm Mountain, Mon–Fri; UTC times).
+name: Staffing desk sync
+
+on:
+  # schedule:
+  #   - cron: "*/30 13-23 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "sync = read Workable and save · preview = read and count, save nothing"
+        type: choice
+        options: [sync, preview]
+        default: sync
+
+concurrency:
+  group: staffing-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install
+        run: npm install --prefix staffing-sync --no-audit --no-fund --omit=dev --prefer-offline
+      - name: Run (read only)
+        env:
+          WORKABLE_SUBDOMAIN: ${{ secrets.WORKABLE_SUBDOMAIN }}
+          WORKABLE_TOKEN: ${{ secrets.WORKABLE_TOKEN }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node staffing-sync/sync.mjs ${{ github.event.inputs.mode == 'preview' && '--dry-run' || '' }}
