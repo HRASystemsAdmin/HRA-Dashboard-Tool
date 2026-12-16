@@ -16,7 +16,7 @@
 
    Environment (GitHub repository secrets):
      PIPEDRIVE_API_TOKEN        the personal API token (Aaron's account)
-     PIPEDRIVE_DOMAIN           the company name in the Pipedrive address, e.g. "hunterrecruitment"
+     PIPEDRIVE_DOMAIN           optional: the company name in the Pipedrive address (read from the account if missing)
      FIREBASE_SERVICE_ACCOUNT   the service-account JSON from Firebase (already set for Workable)
 
    Modes:
@@ -30,14 +30,14 @@ import crypto from "node:crypto";
 const INSPECT = process.argv.includes("--inspect");
 const DRY = process.argv.includes("--dry-run");
 const TOKEN = (process.env.PIPEDRIVE_API_TOKEN || "").trim();
-const DOMAIN = (process.env.PIPEDRIVE_DOMAIN || "").trim().replace(/^https?:\/\//, "").replace(/\.pipedrive\.com.*$/, "").replace(/\/.*$/, "");
+let DOMAIN = (process.env.PIPEDRIVE_DOMAIN || "").trim().replace(/^https?:\/\//, "").replace(/\.pipedrive\.com.*$/, "").replace(/\/.*$/, "");
 const MAX_CALLS = Number(process.env.PIPEDRIVE_MAX_REQUESTS || 300) || 300;
-const BASE = (process.env.PIPEDRIVE_API_BASE || `https://${DOMAIN}.pipedrive.com/api/v1`).replace(/\/$/, "");   // override only for local testing
+// Without PIPEDRIVE_DOMAIN, the general Pipedrive address is used and the company address is read from the token's account.
+const BASE = (process.env.PIPEDRIVE_API_BASE || (DOMAIN ? `https://${DOMAIN}.pipedrive.com/api/v1` : "https://api.pipedrive.com/v1")).replace(/\/$/, "");   // override only for local testing
 const PART_SIZE = 800;
 
 function fail(msg) { console.error("✖ " + msg); process.exit(1); }
 if (!TOKEN) fail("Add the PIPEDRIVE_API_TOKEN secret.");
-if (!DOMAIN && !process.env.PIPEDRIVE_API_BASE) fail("Add the PIPEDRIVE_DOMAIN secret (the first part of your Pipedrive address).");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
@@ -53,7 +53,7 @@ async function get(path, params = {}) {
     const res = await fetch(url, { method: "GET", headers: { Accept: "application/json" } });
     if (res.status === 429) { slowDowns++; await sleep(2000 * (attempt + 1)); continue; }
     if (res.status === 401) fail("Pipedrive said the token is not valid (401). Check PIPEDRIVE_API_TOKEN.");
-    if (res.status === 404 && path === "/users/me") fail("Pipedrive address not found. Check PIPEDRIVE_DOMAIN.");
+    if (res.status === 404 && path === "/users/me") fail("Pipedrive address not found. Check PIPEDRIVE_DOMAIN (or delete that secret).");
     if (!res.ok) throw new Error(`Pipedrive ${path} answered ${res.status}`);
     const body = await res.json();
     await sleep(350);   // about 3 requests a second, far under Pipedrive's limits
@@ -121,7 +121,9 @@ async function firestore() {
 /* ---------- run ---------- */
 const t0 = Date.now();
 try {
-  await get("/users/me");   // checks the token and the address
+  const me = await get("/users/me");   // checks the token; also tells us the company address
+  if (!DOMAIN) DOMAIN = String(me.data?.company_domain || "").trim();
+  if (!DOMAIN) console.log("Note: couldn't read the company address, so deal links will be missing. Add the PIPEDRIVE_DOMAIN secret to fix that.");
   const [dealDefs, orgDefs, usersRaw, stages, pipes] = await Promise.all([getAll("/dealFields"), getAll("/organizationFields"), getAll("/users"), getAll("/stages"), getAll("/pipelines")]);
   const users = new Map(usersRaw.map((u) => [Number(u.id), u.name]));
   const stageName = new Map(stages.map((s) => [Number(s.id), s.name]));
@@ -183,7 +185,13 @@ try {
       written++;
     }
     for (const k of Object.keys(oldHashes)) if (!hashes[k]) await db.collection("pipedrive").doc(k).delete();   // fewer parts than last time
-    await metaRef.set({ domain: DOMAIN, count: rows.length, parts: parts.length, hashes, lastRun: new Date().toISOString(), missing, requestedBy: process.env.GITHUB_EVENT_NAME === "workflow_dispatch" ? "manual run" : "schedule" });
+    // Staffing desk: only Ryan's and John's deals (by sales person, or deal owner), so they never see the RPO deals.
+    const staffNames = (process.env.STAFFING_SALES || "Ryan Szymanski,John Shea").split(",").map(norm).filter(Boolean);
+    const staffRows = rows.filter((r) => staffNames.includes(norm(r.f?.sales)) || staffNames.includes(norm(r.owner)));
+    const sHash = crypto.createHash("sha1").update(JSON.stringify(staffRows)).digest("hex");
+    if (old.staffHash !== sHash) { await db.collection("staffing").doc("pipedrive").set({ deals: staffRows, domain: DOMAIN, savedAt: new Date().toISOString() }); console.log(`Staffing desk: ${staffRows.length} deals for Ryan and John (saved).`); }
+    else console.log(`Staffing desk: ${staffRows.length} deals for Ryan and John (unchanged).`);
+    await metaRef.set({ staffHash: sHash, domain: DOMAIN, count: rows.length, parts: parts.length, hashes, lastRun: new Date().toISOString(), missing, requestedBy: process.env.GITHUB_EVENT_NAME === "workflow_dispatch" ? "manual run" : "schedule" });
     console.log(`Saved: ${written} part(s) changed, ${same} unchanged (skipped, no writes).`);
   }
   console.log(`\n──────── Safety report ────────\nPipedrive requests used: ${calls} (cap ${MAX_CALLS})\nSlow-down answers from Pipedrive: ${slowDowns}\nTime taken: ${Math.round((Date.now() - t0) / 1000)} s\nChanges made in Pipedrive: none (this sync only reads)\n${missing.length ? `Fields not found: ${missing.map((k) => WANT[k][0]).join(", ")}\n` : ""}───────────────────────────────`);

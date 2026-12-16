@@ -1,0 +1,10 @@
+{
+  "name": "hra-staffing-sync",
+  "private": true,
+  "type": "module",
+  "description": "Copies the Staffing Services jobs and candidates from Workable (read-only) into Firestore for the Staffing desk.",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "firebase-admin": "12.7.0"
+  }
+}

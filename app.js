@@ -228,6 +228,7 @@ function createDemoStore() {
     async getPfSettings() { try { return JSON.parse(localStorage.getItem("hra_demo_pf_set") || "null"); } catch { return null; } },
     async savePfSettings(d) { localStorage.setItem("hra_demo_pf_set", JSON.stringify(d)); },
     async listPipedrive() { return pdDemo(); },
+    async getStaffing() { try { return JSON.parse(localStorage.getItem("hra_demo_staffing") || "null") || { workable: null, pipedrive: null }; } catch { return { workable: null, pipedrive: null }; } },
     // Super J settings (demo)
     watchSuperJ(cb) {
       const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_superj")) || {}; } catch { return {}; } };
@@ -537,6 +538,10 @@ async function createFirebaseStore() {
     deleteProforma(id) { return fsMod.deleteDoc(fsMod.doc(db, "proformas", id)); },
     async getPfSettings() { const d = await fsMod.getDoc(fsMod.doc(db, "proforma_settings", "main")); return d.exists() ? d.data() : null; },
     savePfSettings(d) { return fsMod.setDoc(fsMod.doc(db, "proforma_settings", "main"), d); },
+    async getStaffing() {   // read-only copies for the Staffing desk (staffing-sync for Workable, pipedrive-sync for Ryan's and John's deals)
+      const [w, p] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "staffing", "workable")), fsMod.getDoc(fsMod.doc(db, "staffing", "pipedrive"))]);
+      return { workable: w.exists() ? w.data() : null, pipedrive: p.exists() ? p.data() : null };
+    },
     async listPipedrive() {   // read-only copy made by the Pipedrive sync (GitHub Action)
       const meta = await fsMod.getDoc(fsMod.doc(db, "pipedrive", "meta")); if (!meta.exists()) return { meta: null, deals: [] };
       const m = meta.data(); const parts = await Promise.all(Array.from({ length: m.parts || 0 }, (_, i) => fsMod.getDoc(fsMod.doc(db, "pipedrive", "part_" + i))));
@@ -9007,6 +9012,53 @@ function sdSample() {
   return { co, opps, jobs, subs, starts, updated: now };
 }
 
+/* ---------- Live data: Pipedrive (Ryan's and John's deals) + Workable (Staffing Services jobs and candidates). READ ONLY. ---------- */
+const SDL = { loaded: false, loading: null, w: null, p: null, err: "" };
+const sdTrk = (s) => s.trk !== false;   // consent, RTR and Bcc aren't in Workable yet: live records skip those checks
+async function sdLoadLive() {
+  if (SDL.loaded) return; if (!SDL.loading) SDL.loading = state.store.getStaffing().then((r) => { SDL.w = r?.workable || null; SDL.p = r?.pipedrive || null; }).catch((e) => { console.warn(e); SDL.err = e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the live data."; }).finally(() => { SDL.loaded = true; });
+  await SDL.loading;
+}
+const sdHasLive = () => Boolean(SDL.w?.jobs?.length || SDL.p?.deals?.length);
+function sdLive(w, p) {
+  const D = 864e5, now = Date.now(), dt = (x) => (x ? new Date(x) : null), daysSince = (x) => (x ? Math.max(0, Math.floor((now - new Date(x).getTime()) / D)) : 0);
+  const first = (n) => String(n || "").trim().split(/\s+/)[0] || "";
+  const partOf = (n) => (/john|shea/i.test(n || "") ? "JS4TW" : "RS4TW");
+  const co = [];
+  const findCo = (name) => { const a = new Set(pdWords(name)); if (!a.size) return null; let best = null, bs = 0; for (const c of co) { const b = new Set(pdWords(c.name)); const both = [...a].filter((x) => b.has(x)).length; const sc = both / Math.max(a.size, b.size, 1); if (sc > bs) { bs = sc; best = c; } } return bs >= 0.6 ? best : null; };
+  const getCo = (name) => { name = String(name || "").trim() || "Unknown client"; let c = findCo(name); if (!c) { c = { id: "c" + (co.length + 1), name, status: "New lead", city: "", state: "", owners: {}, contacts: [] }; co.push(c); } return c; };
+  const stageOf = (d) => { if (d.status === "won") return "Approved"; const s = String(d.stage || "").toLowerCase(); return /contract|proposal|negotiat|pricing/.test(s) ? "Proposal" : /qualif/.test(s) ? "Qualified" : /meeting|discovery|intro|demo|engag|call/.test(s) ? "Engaged" : "Target"; };
+  const opps = (p?.deals || []).map((d) => {
+    const owner = d.f?.sales || d.owner || "", part = partOf(owner), c = getCo(d.f?.company || d.org || d.t);
+    c.owners[part] = first(owner); c.status = d.status === "won" ? "Active customer" : c.status === "Active customer" ? c.status : "Prospect";
+    if (d.person && !c.contacts.some((x) => x.name === d.person)) c.contacts.push({ name: d.person, title: [d.email, d.phone].filter(Boolean).join(" · ") });
+    return { id: "d" + d.id, co: c.id, title: d.t, part, owner: first(owner), stage: stageOf(d), pdStage: d.stage || (d.status === "won" ? "Won" : ""), value: Number(d.value) || 0, days: daysSince(d.upd), next: d.stage || "", due: null, url: p?.domain ? `https://${p.domain}.pipedrive.com/deal/${d.id}` : "" };
+  });
+  const jobs = [], subs = [], starts = [], allc = [];
+  for (const j of w?.jobs || []) {
+    const parts = String(j.title || "").split(/\s[-–|]\s/); const client = parts.length > 1 ? parts.pop().trim() : ""; const title = parts.join(" - ").trim() || j.title;
+    const c = getCo(client || "Unassigned client"); const part = partOf(j.owner); if (j.owner) c.owners[part] = c.owners[part] || first(j.owner);
+    c.status = "Active customer"; if (!c.city && j.loc) { c.city = j.loc; c.state = (j.region || "").toUpperCase(); }
+    const id = j.code || j.sc; const cands = j.cands || [];
+    const placed = cands.filter((x) => x.k === "placed" && !x.dq);
+    const status = j.state === "published" ? "Open" : j.state === "draft" ? "Draft" : placed.length ? "Filled" : "Closed";
+    const service = /contract|temp/i.test(j.type || "") ? "Contract" : "Direct";
+    const nSub = cands.filter((x) => ["submitted", "interview", "offer", "placed"].includes(x.k) || x.sub).length;
+    jobs.push({ id, sc: j.sc, co: c.id, title, service, part, owner: first(j.owner) || "Unassigned", days: daysSince(j.created), openings: 1, status, state: (j.region || "").toUpperCase(), next: status !== "Open" ? status : nSub ? `${nSub} submitted` : "Find candidates", tone: status !== "Open" ? "gray" : nSub ? "blue" : "amber", url: j.url, live: true, pipeline: cands.length });
+    for (const x of cands) {
+      allc.push({ id: x.id, name: x.n, em: x.em, ph: x.ph, jo: id, stage: x.st, k: x.k, dq: x.dq, u: dt(x.u || x.c), l: x.l, owner: first(j.owner) });
+      const reached = ["submitted", "interview", "offer", "placed"].includes(x.k) || (x.dq && x.sub);
+      if (!reached) continue;
+      const st = x.dq ? "Rejected" : { submitted: "Submitted", interview: "Interview", offer: "Offer", placed: "Placed" }[x.k] || "Submitted";
+      subs.push({ id: "w" + x.id, jo: id, co: c.id, part, owner: first(j.owner), service, name: x.n, sent: dt(x.sub || x.u || x.c), by: x.by || j.owner || "", to: c.contacts[0]?.name || c.name, method: "Workable", status: st,
+        rtr: "Not tracked", consent: null, trk: false, feedback: dt(x.iv || x.of || x.pl) || (x.dq ? dt(x.u) : null), conf: `Moved to ${x.st || "Submittal"} in Workable`, file: null, bcc: null,
+        ivAt: st === "Interview" ? dt(x.iv) : null, offerAt: st === "Offer" ? dt(x.of) : null, url: x.l, em: x.em, ph: x.ph, stage: x.st, note: x.note || null });
+      if (x.k === "placed" && !x.dq) starts.push({ id: "w" + x.id, name: x.n, jo: id, co: c.id, part, owner: first(j.owner), service, start: dt(x.h || x.pl), end: null, title, fee: null, gp: null });
+    }
+  }
+  return { co, opps, jobs, subs, starts, allc, updated: new Date(w?.savedAt || p?.savedAt || Date.now()), live: true, syncedW: w?.savedAt || "", syncedP: p?.savedAt || "" };
+}
+
 /* ---------- filters ---------- */
 const sdCo = (id) => SD.data.co.find((c) => c.id === id) || { name: "Unknown", contacts: [], owners: {} };
 const sdJob = (id) => SD.data.jobs.find((j) => j.id === id);
@@ -9053,7 +9105,8 @@ const SD_I = {
 /* ---------- render ---------- */
 function renderStaffing() {
   const root = $("#sd-root"); if (!root || !sdCanSee()) return;
-  if (!SD.data) SD.data = sdSample();
+  if (!SDL.loaded) { if (!SD.data) root.innerHTML = `<div class="sd"><p class="sd-empty">Loading the Staffing desk…</p></div>`; sdLoadLive().then(() => { SD.data = null; renderStaffing(); }); if (!SD.data) return; }
+  if (!SD.data) SD.data = SD.src !== "sample" && sdHasLive() ? sdLive(SDL.w, SDL.p) : sdSample();
   const v = sdView();
   const owners = [...new Set(SD.data.jobs.map((j) => j.owner))];
   const head = `
@@ -9062,9 +9115,8 @@ function renderStaffing() {
         <h1 class="hero-title">Staffing desk</h1>
         <p class="hero-sub">Pipeline, job orders, submittals and starts in one place.</p>
       </div>
-      <div class="sd-sample" title="These are made-up records to show the layout. Pipedrive and Workable connect later.">
-        <span class="sd-pulse"></span>Sample data <small>Pipedrive + Workable connect later</small>
-      </div>
+      ${SD.data.live ? `<div class="sd-sample is-live" title="Read only. Pipedrive: Ryan's and John's deals. Workable: Staffing Services jobs and candidates."><span class="sd-pulse"></span>Live <small>Pipedrive ${esc(SD.data.syncedP ? hbAgo(SD.data.syncedP) : "not synced")} · Workable ${esc(SD.data.syncedW ? hbAgo(SD.data.syncedW) : "not synced")}</small>${state.isOwner ? `<button type="button" class="pf-link" data-sd-src="sample">Show sample</button>` : ""}</div>`
+        : `<div class="sd-sample" title="These are made-up records to show the layout."><span class="sd-pulse"></span>Sample data <small>${sdHasLive() ? "Live data is ready" : SDL.err ? esc(SDL.err) : "Run the Staffing desk sync and Pipedrive sync to see live data"}</small>${sdHasLive() ? `<button type="button" class="pf-link" data-sd-src="live">Show live</button>` : ""}</div>`}
     </header>
     <div class="sd-bar">
       <div class="sd-parts" role="group" aria-label="Partnership">
@@ -9098,7 +9150,7 @@ function sdCountUp(root) {
 
 function sdAttention(v) {
   const items = [];
-  for (const s of v.subs) if (!s.consent) items.push({ tone: "red", text: `Consent not documented: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
+  for (const s of v.subs) if (!s.consent && sdTrk(s)) items.push({ tone: "red", text: `Consent not documented: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
   for (const s of v.subs) if (s.rtr === "Missing" || s.rtr === "Sent, not signed") items.push({ tone: s.rtr === "Missing" ? "red" : "amber", text: `RTR ${s.rtr === "Missing" ? "missing" : "not signed yet"}: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
   for (const j of v.jobs) if (j.status === "Open" && sdIsContract(j) && !sdReadyOk(j)) items.push({ tone: "red", text: `${j.id} not ready for contractor starts: ${sdReadyN(j)} of ${SD_READY.length} approved`, open: `job:${j.id}` });
   for (const s of v.subs) if (s.bcc === false) items.push({ tone: "amber", text: `Submittal email not copied to Pipedrive: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
@@ -9121,7 +9173,7 @@ function sdOverview(v) {
   const ps = v.subs.filter((s) => sdInPeriod(s.sent));
   const ix = (st) => ps.filter((s) => s.status !== "Rejected" ? SD_SUBST.indexOf(s.status) >= SD_SUBST.indexOf(st) : false).length;
   const open = v.jobs.filter((j) => j.status === "Open");
-  const due = v.opps.filter((o) => o.due <= 0).length + v.subs.filter((s) => s.status === "Submitted" && (Date.now() - s.sent) / 864e5 >= 3).length;
+  const due = v.opps.filter((o) => o.due != null && o.due <= 0).length + v.subs.filter((s) => s.status === "Submitted" && (Date.now() - s.sent) / 864e5 >= 3).length;
   const ivs = v.subs.filter((s) => s.status === "Interview").length;
   const up = v.starts.filter((s) => { const d = (s.start - Date.now()) / 864e5; return d >= -1 && d <= 30; }).length;
   const kpis = [
@@ -9171,7 +9223,7 @@ function sdJobTable(list, compact) {
       <td><span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span></td><td>${n}</td>
       ${compact ? "" : `<td class="sd-nowrap">${sdMoneyLine(j)}</td>`}
       <td>${sdChip(j.next, j.tone)}</td>
-      <td class="sd-nowrap"><span class="sd-src" title="Opens the record once Pipedrive is connected">Pipedrive</span><span class="sd-src" title="Opens the job once Workable is connected">Workable</span></td>
+      <td class="sd-nowrap">${((pu) => pu ? `<a class="sd-src is-link" href="${esc(pu)}" target="_blank" rel="noopener" data-sd-ext>Pipedrive</a>` : `<span class="sd-src" title="${SD.data.live ? "No Pipedrive deal for this client yet" : "Opens the record once Pipedrive is connected"}">Pipedrive</span>`)(SD.data.opps.find((o) => o.co === j.co && o.url)?.url)}${j.url ? `<a class="sd-src is-link" href="${esc(j.url)}" target="_blank" rel="noopener" data-sd-ext>Workable</a>` : `<span class="sd-src" title="Opens the job once Workable is connected">Workable</span>`}</td>
     </tr>`; }).join("")}</tbody></table></div>`;
 }
 
@@ -9184,7 +9236,7 @@ function sdPipeline(v) {
     <div class="sd-col-list">${c.list.map((o) => `<button type="button" class="sd-deal" data-sd-open="opp:${o.id}">
       <span class="sd-deal-top">${sdPartTag(o.part)}${o.value ? `<b>${sdMoney(o.value)}</b>` : ""}</span>
       <strong>${esc(sdCo(o.co).name)}</strong><span class="sd-deal-t">${esc(o.title)}</span>
-      <span class="sd-deal-f"><span class="sd-muted">${esc(o.owner)} · ${o.days}d in stage</span><span class="sd-due tone-${o.due < 0 ? "red" : o.due === 0 ? "amber" : "gray"}">${o.due < 0 ? `${-o.due}d overdue` : o.due === 0 ? "Today" : `In ${o.due}d`}</span></span>
+      <span class="sd-deal-f"><span class="sd-muted">${esc(o.owner)} · ${o.days}d in stage</span>${o.due == null ? `<span class="sd-due tone-gray">${esc(o.pdStage || "")}</span>` : `<span class="sd-due tone-${o.due < 0 ? "red" : o.due === 0 ? "amber" : "gray"}">${o.due < 0 ? `${-o.due}d overdue` : o.due === 0 ? "Today" : `In ${o.due}d`}</span>`}</span>
     </button>`).join("") || `<p class="sd-empty">Nothing here</p>`}</div></section>`).join("")}</div>`;
 }
 
@@ -9218,7 +9270,7 @@ function sdJobs(v) {
 function sdSubs(v) {
   const F = {
     all: ["All", () => true], waiting: ["Awaiting feedback", (s) => s.status === "Submitted" && !s.feedback && (Date.now() - s.sent) / 864e5 >= 3],
-    interview: ["Interviewing", (s) => s.status === "Interview" || s.status === "Offer"], gaps: ["Consent / RTR gaps", (s) => !s.consent || s.rtr === "Missing" || s.rtr === "Sent, not signed"]
+    interview: ["Interviewing", (s) => s.status === "Interview" || s.status === "Offer"], gaps: ["Consent / RTR gaps", (s) => sdTrk(s) && (!s.consent || s.rtr === "Missing" || s.rtr === "Sent, not signed")]
   };
   const q = SD.q.trim().toLowerCase();
   const base = v.subs.filter((s) => SD.subF !== "all" || sdInPeriod(s.sent));
@@ -9231,7 +9283,7 @@ function sdSubs(v) {
     <tbody>${list.map((s) => `<tr data-sd-open="sub:${s.id}" tabindex="0">
       <td><b>${esc(s.name)}</b></td><td><span class="sd-mono">${s.jo}</span> <span class="sd-muted">${esc(sdCo(s.co).name)}</span></td>
       <td class="sd-nowrap">${sdWhen(s.sent)}</td><td>${esc(s.by)} <span class="sd-muted">→ ${esc(s.to)}</span></td><td>${esc(s.method)}</td>
-      <td>${s.consent ? `<span class="sd-ok">${svgI(SD_I.check, 14)}${sdDay(s.consent)}</span>` : sdChip("Missing", "red")}</td>
+      <td>${!sdTrk(s) ? `<span class="sd-muted">Not tracked</span>` : s.consent ? `<span class="sd-ok">${svgI(SD_I.check, 14)}${sdDay(s.consent)}</span>` : sdChip("Missing", "red")}</td>
       <td>${sdChip(s.rtr, sdRtrTone[s.rtr])}</td><td>${sdChip(s.status, sdStTone[s.status])}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sd-empty">No submittals match these filters.</p>`}</section>`;
 }
 
@@ -9265,22 +9317,32 @@ function sdStarts(v) {
 
 /* ---------- Candidates: searchable, owned, easy to move later (plan page 1) ---------- */
 function sdCandList(v) {
+  if (SD.data.allc) {   // live: every candidate on the staffing jobs (Workable), with their submittals when they have one
+    const okJobs = new Set(v.jobs.map((j) => j.id)), subById = new Map(v.subs.map((s) => [s.id, s])), m = new Map();
+    const label = (a) => (a.dq ? "Rejected" : { submitted: "Submitted", interview: "Interview", offer: "Offer", placed: "Placed" }[a.k] || "");
+    for (const a of SD.data.allc) {
+      if (!okJobs.has(a.jo)) continue; const k = (a.em || a.name || a.id).toLowerCase();
+      const c = m.get(k) || { name: a.name, owner: a.owner, subs: [], last: null, lastA: null, em: a.em, ph: a.ph }; const sb = subById.get("w" + a.id); if (sb) c.subs.push(sb);
+      if (!c.lastA || (a.u || 0) > (c.lastA.u || 0)) c.lastA = a; m.set(k, c);
+    }
+    return [...m.values()].map((c) => { const s = c.subs.sort((x, y) => y.sent - x.sent)[0]; c.last = s || { id: "", jo: c.lastA.jo, status: label(c.lastA), stage: c.lastA.stage, sent: c.lastA.u, url: c.lastA.l }; return c; });
+  }
   const m = new Map();
   for (const s of v.subs) { if (/batch/i.test(s.name)) continue; const c = m.get(s.name) || { name: s.name, owner: s.by, subs: [], last: null }; c.subs.push(s); if (!c.last || s.sent > c.last.sent) { c.last = s; c.owner = s.by; } m.set(s.name, c); }
   return [...m.values()];
 }
 function sdCands(v) {
   const q = SD.q.trim().toLowerCase();
-  const list = sdCandList(v).filter((c) => !q || `${c.name} ${c.owner} ${c.subs.map((s) => s.jo + " " + sdJob(s.jo).title + " " + sdCo(s.co).name).join(" ")}`.toLowerCase().includes(q)).sort((a, b) => b.last.sent - a.last.sent);
+  const list = sdCandList(v).filter((c) => !q || `${c.name} ${c.owner} ${c.em || ""} ${(c.subs.length ? c.subs : [c.last]).map((s) => s.jo + " " + (sdJob(s.jo)?.title || "")).join(" ")}`.toLowerCase().includes(q)).sort((a, b) => (b.last.sent || 0) - (a.last.sent || 0));
   return `<div class="sd-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search candidates, skills, clients…" value="${esc(SD.q)}" autocomplete="off" /></label><span class="sd-muted">${list.length} candidate${list.length === 1 ? "" : "s"}</span><button type="button" class="btn btn-ghost" data-sd-csv>${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 15)}Export CSV</button></div>
   <p class="sd-note">Candidates live in Workable, owned by the person who submitted them. No spreadsheets, and the CSV makes them easy to move later.</p>
   <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Candidate</th><th>Owner</th><th>Submitted to</th><th>Latest</th><th>Consent</th><th>Last activity</th></tr></thead><tbody>
-    ${list.map((c) => `<tr data-sd-open="sub:${c.last.id}" tabindex="0"><td><b>${esc(c.name)}</b><small class="sd-sub">${esc(sdJob(c.last.jo).title)}</small></td><td>${esc(c.owner)}</td><td>${c.subs.map((s) => `<span class="sd-mono">${s.jo}</span>`).join(" ")}</td><td>${sdChip(c.last.status, sdStTone[c.last.status])}</td><td>${c.subs.every((s) => s.consent) ? `<span class="sd-ok">${svgI(SD_I.check, 14)}On file</span>` : sdChip("Missing", "red")}</td><td class="sd-nowrap">${sdAgo(c.last.sent)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sd-empty">No candidates match.</p>`}</section>`;
+    ${list.map((c) => `<tr ${c.last.id ? `data-sd-open="sub:${c.last.id}"` : c.last.url ? `data-sd-href="${esc(c.last.url)}"` : ""} tabindex="0"><td><b>${esc(c.name)}</b><small class="sd-sub">${esc(sdJob(c.last.jo)?.title || "")}${c.em ? ` · ${esc(c.em)}` : ""}</small></td><td>${esc(c.owner)}</td><td>${(c.subs.length ? c.subs : [c.last]).map((s) => `<span class="sd-mono">${s.jo}</span>`).join(" ")}</td><td>${c.last.status ? sdChip(c.last.status, sdStTone[c.last.status]) : sdChip(c.last.stage || "In pipeline", "gray")}</td><td>${SD.data.live ? `<span class="sd-muted">Not tracked</span>` : c.subs.every((s) => s.consent) ? `<span class="sd-ok">${svgI(SD_I.check, 14)}On file</span>` : sdChip("Missing", "red")}</td><td class="sd-nowrap">${sdAgo(c.last.sent)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sd-empty">No candidates match.</p>`}</section>`;
 }
 function sdCsv() {
-  const rows = [["Candidate", "Owner", "Job orders", "Latest status", "Consent on file", "Last submitted"], ...sdCandList(sdView()).map((c) => [c.name, c.owner, c.subs.map((s) => s.jo).join(" "), c.last.status, c.subs.every((s) => s.consent) ? "Yes" : "No", sdDay(c.last.sent)])];
+  const rows = [["Candidate", "Owner", "Job orders", "Latest status", "Consent on file", "Last activity", "Email", "Phone"], ...sdCandList(sdView()).map((c) => [c.name, c.owner, (c.subs.length ? c.subs : [c.last]).map((s) => s.jo).join(" "), c.last.status || c.last.stage || "", SD.data.live ? "Not tracked" : c.subs.every((s) => s.consent) ? "Yes" : "No", sdDay(c.last.sent), c.em || "", c.ph || ""])];
   const csv = rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "staffing-desk-candidates-SAMPLE.csv"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = SD.data.live ? `staffing-desk-candidates-${new Date().toISOString().slice(0, 10)}.csv` : "staffing-desk-candidates-SAMPLE.csv"; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
 }
 
 /* ---------- Interviews & offers ---------- */
@@ -9299,12 +9361,12 @@ function sdIvs(v) {
 function sdDocList(v) {
   const docs = [];
   for (const s of v.subs) {
-    docs.push({ type: "Resume as sent", name: s.file, link: `${s.jo} · ${s.name}`, date: s.sent, where: "SharePoint", ok: true, open: `sub:${s.id}` });
+    if (s.file) docs.push({ type: "Resume as sent", name: s.file, link: `${s.jo} · ${s.name}`, date: s.sent, where: "SharePoint", ok: true, open: `sub:${s.id}` });
     if (s.method === "Email") docs.push({ type: "Submittal email", name: `Submittal: ${s.name} → ${s.to}`, link: s.jo, date: s.sent, where: s.bcc ? "Outlook + Pipedrive" : "Outlook only", ok: s.bcc !== false, open: `sub:${s.id}` });
     if (s.consent) docs.push({ type: "Candidate consent", name: `“Yes, you may present me for ${s.jo}”`, link: `${s.jo} · ${s.name}`, date: s.consent, where: "Outlook", ok: true, open: `sub:${s.id}` });
-    if (s.rtr !== "Not required") docs.push({ type: "RTR", name: `RTR · ${s.name} · ${s.jo}`, link: `${s.jo} · ${s.name}`, date: s.consent || s.sent, where: "DocuSign", ok: s.rtr === "Signed", status: s.rtr, open: `sub:${s.id}` });
+    if (sdTrk(s) && s.rtr !== "Not required") docs.push({ type: "RTR", name: `RTR · ${s.name} · ${s.jo}`, link: `${s.jo} · ${s.name}`, date: s.consent || s.sent, where: "DocuSign", ok: s.rtr === "Signed", status: s.rtr, open: `sub:${s.id}` });
   }
-  for (const c of SD.data.co) if (c.status === "Active customer" && (SD.client === "all" || SD.client === c.id)) docs.push({ type: "Client agreement", name: `${c.name} · signed terms`, link: c.name, date: null, where: "SharePoint", ok: true, open: `co:${c.id}` });
+  if (!SD.data.live) for (const c of SD.data.co) if (c.status === "Active customer" && (SD.client === "all" || SD.client === c.id)) docs.push({ type: "Client agreement", name: `${c.name} · signed terms`, link: c.name, date: null, where: "SharePoint", ok: true, open: `co:${c.id}` });
   return docs;
 }
 function sdDocs(v) {
@@ -9326,14 +9388,15 @@ function sdReports(v) {
   const orphan = d.jobs.filter((j) => !d.co.some((c) => c.id === j.co));
   // prove it: consent + original submittal on file
   const proofOk = v.subs.filter((s) => s.consent && s.file && (s.rtr === "Signed" || s.rtr === "Not required"));
+  const untracked = v.subs.length && v.subs.every((s) => !sdTrk(s));
   const proofPct = v.subs.length ? proofOk.length / v.subs.length : 1;
   // reconcile it: no duplicate candidates on the same job, no duplicate companies, counts match the sources
   const dupSub = []; const seen = new Set(); for (const s of d.subs) { const k = s.jo + "|" + s.name.toLowerCase(); if (seen.has(k)) dupSub.push(s); seen.add(k); }
   const dupCo = d.co.filter((c, i) => d.co.findIndex((x) => x.name.toLowerCase().replace(/\W/g, "") === c.name.toLowerCase().replace(/\W/g, "")) !== i);
   const checks = [
     ["Find it", noOwner.length + orphan.length === 0, noOwner.length ? `${noOwner.length} compan${noOwner.length === 1 ? "y has" : "ies have"} no owner yet (${noOwner.map((c) => c.name).join(", ")})` : "Every client has an owner and every job order sits under its company", "Both owners pull up a client, its job orders and next steps in a minute."],
-    ["Prove it", proofPct === 1, `${proofOk.length} of ${v.subs.length} submittals have consent, the resume as sent and the RTR when needed (${Math.round(proofPct * 100)}%)`, "Consent and the original submittal are there for the right people."],
-    ["Reconcile it", dupSub.length + dupCo.length === 0, `${dupSub.length} duplicate submittal${dupSub.length === 1 ? "" : "s"} · ${dupCo.length} duplicate compan${dupCo.length === 1 ? "y" : "ies"} · ${d.opps.length} deals and ${d.jobs.length} job orders, same as Pipedrive and Workable`, "No duplicates, and the reports match the source systems."]
+    untracked ? ["Prove it", false, `Consent, RTR and the resume as sent aren't tracked in Workable yet (${v.subs.length} submittals)`, "Consent and the original submittal are there for the right people."] : ["Prove it", proofPct === 1, `${proofOk.length} of ${v.subs.length} submittals have consent, the resume as sent and the RTR when needed (${Math.round(proofPct * 100)}%)`, "Consent and the original submittal are there for the right people."],
+    ["Reconcile it", dupSub.length + dupCo.length === 0, `${dupSub.length} duplicate submittal${dupSub.length === 1 ? "" : "s"} · ${dupCo.length} duplicate compan${dupCo.length === 1 ? "y" : "ies"} · ${d.opps.length} deals and ${d.jobs.length} job orders${d.live ? " read from" : ", same as"} Pipedrive and Workable`, "No duplicates, and the reports match the source systems."]
   ];
   // activity by person
   const people = [...new Set(v.subs.map((s) => s.by))];
@@ -9361,22 +9424,27 @@ function sdCardHtml(key) {
   const grid = (rows) => `<dl class="hcard-grid">${rows.map(([l, val]) => `<div><dt>${esc(l)}</dt><dd>${val || `<span class="muted">—</span>`}</dd></div>`).join("")}</dl>`;
   const top = (av, title, sub, tags) => `<div class="hcard-top"><div class="hcard-id"><span class="hcard-av sd-av-${kind}">${esc(av)}</span><div><h3 id="sd-card-title">${esc(title)}</h3><p>${sub}</p></div></div>
     <div class="hcard-nav">${SD.stack.length > 1 ? `<button type="button" class="hcard-btn" data-sd-back aria-label="Back" title="Back">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button>` : ""}<button type="button" class="hcard-btn" data-sd-close aria-label="Close" title="Close (Esc)">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div></div>${tags ? `<div class="hcard-tags">${tags}</div>` : ""}`;
-  const srcBtns = (a) => `<div class="sd-srcs">${a.map((s) => `<button type="button" class="sd-srcbtn" disabled title="Available once ${s} is connected">${svgI(SD_I.ext, 14)}Open in ${s}</button>`).join("")}</div>`;
+  const srcBtns = (a, urls = {}) => `<div class="sd-srcs">${a.map((s) => urls[s] ? `<a class="sd-srcbtn" href="${esc(urls[s])}" target="_blank" rel="noopener">${svgI(SD_I.ext, 14)}Open in ${s}</a>` : `<button type="button" class="sd-srcbtn" disabled title="${d.live ? `No ${s} link for this record` : `Available once ${s} is connected`}">${svgI(SD_I.ext, 14)}Open in ${s}</button>`).join("")}</div>`;
+  const contact = (c) => (c.contacts[0] ? esc([c.contacts[0].name, c.contacts[0].title].filter(Boolean).join(" · ")) : "");
   if (kind === "job") {
     const j = sdJob(id), c = sdCo(j.co), subs = d.subs.filter((s) => s.jo === id);
     const groups = [...SD_SUBST, "Rejected"].map((st) => [st, subs.filter((s) => s.status === st)]);
     const blocked = j.service !== "Direct" && j.service !== "RPO" && SD_BLOCKED.includes(j.state);
     return top(j.id.replace("JO-", ""), `${j.id} · ${j.title}`, `${esc(c.name)} · ${esc(c.city)}`, `${sdPartTag(j.part)}${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}${sdChip(j.service, "gray")}${blocked ? sdChip("Workers' comp hold", "red") : ""}`)
-      + grid([["Owner", esc(j.owner)], ["Openings", String(j.openings)], ["Days open", `<span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span>`], ["Estimate", j.fee ? `${sdMoney(j.fee)} fee` : `Pay $${j.pay} · bill $${j.bill} · <b>$${j.bill - j.pay}/hr GP</b>`], ["Hiring contact", esc(c.contacts[0]?.name + " · " + c.contacts[0]?.title)], ["Next step", sdChip(j.next, j.tone)]])
+      + grid([["Owner", esc(j.owner)], ["Openings", String(j.openings)], ["Days open", `<span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span>`], ["Estimate", j.fee ? `${sdMoney(j.fee)} fee` : j.bill ? `Pay $${j.pay} · bill $${j.bill} · <b>$${j.bill - j.pay}/hr GP</b>` : ""], ["Hiring contact", contact(c)], ["Next step", sdChip(j.next, j.tone)], ...(j.live ? [["In Workable", `${j.pipeline} candidate${j.pipeline === 1 ? "" : "s"}`]] : [])])
       + (blocked ? `<p class="sd-warn">${svgI(SD_I.warn, 16)}Contract work in ${j.state} needs state-fund workers' comp. No contractor starts until it's in place.</p>` : "")
       + (sdIsContract(j) && j.ready ? `<div class="sd-ready${sdReadyOk(j) ? " is-ok" : ""}"><h4>Ready for contractor starts? <span>${sdReadyN(j)} of ${SD_READY.length}</span></h4><ul>${SD_READY.map(([k, l]) => `<li class="${j.ready[k] ? "is-on" : ""}">${svgI(j.ready[k] ? SD_I.check : '<path d="M12 7v6M12 16.5v.01"/>', 13)}${l}</li>`).join("")}</ul><p>${sdReadyOk(j) ? "All approved. Contractors can start." : "No contractor starts until all five are approved. Direct placement can go ahead on approved terms."}</p></div>` : "")
-      + `<div class="sd-bcc"><span>${svgI(SD_I.send, 14)}<b>Pipedrive Bcc for this job order</b><small>Bcc this address on every submittal email so it lands on the right deal. Pipedrive notes can be edited, so the original also stays in SharePoint.</small></span><code>${esc(j.bcc)}</code><button type="button" class="sd-link" data-sd-copy="${esc(j.bcc)}">Copy</button></div>`
-      + `<div class="sd-subgroups"><h4>Submissions on this job <span>${subs.length}</span></h4>${groups.map(([st, l]) => `<div class="sd-sg${l.length ? "" : " is-empty"}"><span class="sd-sg-h">${sdChip(st, sdStTone[st])}<small>${l.length}</small></span>${l.map((s) => `<button type="button" class="sd-sg-row" data-sd-open="sub:${s.id}"><b>${esc(s.name)}</b><span class="sd-muted">${sdWhen(s.sent)} · ${esc(s.by)}</span>${!s.consent || s.rtr === "Missing" ? `<span class="sd-dotwarn" title="Consent or RTR gap"></span>` : ""}</button>`).join("")}</div>`).join("")}</div>`
-      + srcBtns(["Pipedrive", "Workable"]);
+      + (!j.bcc ? "" : `<div class="sd-bcc"><span>${svgI(SD_I.send, 14)}<b>Pipedrive Bcc for this job order</b><small>Bcc this address on every submittal email so it lands on the right deal. Pipedrive notes can be edited, so the original also stays in SharePoint.</small></span><code>${esc(j.bcc)}</code><button type="button" class="sd-link" data-sd-copy="${esc(j.bcc)}">Copy</button></div>`)
+      + `<div class="sd-subgroups"><h4>Submissions on this job <span>${subs.length}</span></h4>${groups.map(([st, l]) => `<div class="sd-sg${l.length ? "" : " is-empty"}"><span class="sd-sg-h">${sdChip(st, sdStTone[st])}<small>${l.length}</small></span>${l.map((s) => `<button type="button" class="sd-sg-row" data-sd-open="sub:${s.id}"><b>${esc(s.name)}</b><span class="sd-muted">${sdWhen(s.sent)} · ${esc(s.by)}</span>${sdTrk(s) && (!s.consent || s.rtr === "Missing") ? `<span class="sd-dotwarn" title="Consent or RTR gap"></span>` : ""}</button>`).join("")}</div>`).join("")}</div>`
+      + srcBtns(["Pipedrive", "Workable"], { Workable: j.url, Pipedrive: d.opps.find((o) => o.co === j.co && o.url)?.url });
   }
   if (kind === "sub") {
     const s = d.subs.find((x) => x.id === id), j = sdJob(s.jo), c = sdCo(s.co);
-    const steps = [
+    const steps = !sdTrk(s) ? [
+      ["skip", "Candidate consent", "Not tracked in Workable yet"],
+      ["done", `Moved to ${esc(s.stage || "Submittal")} in Workable`, `${sdWhen(s.sent)}${s.by ? ` · ${esc(s.by)}` : ""}`],
+      ...(s.note ? [["done", "Latest comment", `${esc(s.note.b)} <span class="sd-muted">· ${esc(s.note.m || "")} ${sdDay(new Date(s.note.at))}</span>`]] : [])
+    ] : [
       [s.consent ? "done" : "miss", "Candidate consent", s.consent ? sdWhen(s.consent) : "Not documented"],
       [s.rtr === "Signed" ? "done" : s.rtr === "Not required" ? "skip" : "miss", "Right to Represent", s.rtr === "Signed" ? "Signed in DocuSign" : s.rtr === "Not required" ? "Not required for this client" : s.rtr],
       ["done", `Submitted by ${s.method.toLowerCase()}`, `${sdWhen(s.sent)} · ${esc(s.by)} → ${esc(s.to)}`],
@@ -9384,18 +9452,20 @@ function sdCardHtml(key) {
       ...(s.bcc === null ? [] : [[s.bcc ? "done" : "miss", "Copied to the Pipedrive deal (Bcc)", s.bcc ? `Logged on ${esc(s.jo)} in Pipedrive` : "Not copied. Forward the original to the job order's Bcc address."]]),
       [s.feedback ? "done" : s.status === "Submitted" ? "wait" : "done", "Client feedback", s.feedback ? sdWhen(s.feedback) : `Waiting · sent ${sdAgo(s.sent)}`]
     ];
-    if (s.status !== "Submitted") steps.push([s.status === "Rejected" ? "skip" : "done", s.status === "Rejected" ? "Not selected" : s.status, ""]);
+    if (!sdTrk(s)) { if (s.status === "Submitted") steps.push(["wait", "Client feedback", `Waiting · moved ${sdAgo(s.sent)}`]); else steps.push([s.status === "Rejected" ? "skip" : "done", s.status === "Rejected" ? "Not selected" : s.status, s.status === "Interview" && s.ivAt ? sdWhen(s.ivAt) : s.status === "Offer" && s.offerAt ? sdWhen(s.offerAt) : ""]); }
+    else if (s.status !== "Submitted") steps.push([s.status === "Rejected" ? "skip" : "done", s.status === "Rejected" ? "Not selected" : s.status, ""]);
     return top(initials(s.name), s.name, `${esc(j.id)} · ${esc(j.title)} · ${esc(c.name)}`, `${sdChip(s.status, sdStTone[s.status])}${sdPartTag(s.part)}<span class="sd-lock">${svgI(SD_I.shield, 13)}Locked record</span>`)
       + `<ol class="sd-proof">${steps.map(([st, l, sub]) => `<li class="is-${st}"><span class="sd-pdot">${st === "done" ? svgI(SD_I.check, 12) : st === "miss" ? "!" : ""}</span><b>${esc(l)}</b>${sub ? `<small>${sub}</small>` : ""}</li>`).join("")}</ol>`
-      + grid([["Resume as sent", `<span class="sd-file">${svgI(SD_I.file, 14)}${esc(s.file)}</span>`], ["Recipient", esc(s.to)], ["Method", esc(s.method)], ["Sent by", esc(s.by)]])
-      + srcBtns(["Workable", "SharePoint"]);
+      + (sdTrk(s) ? grid([["Resume as sent", `<span class="sd-file">${svgI(SD_I.file, 14)}${esc(s.file)}</span>`], ["Recipient", esc(s.to)], ["Method", esc(s.method)], ["Sent by", esc(s.by)]])
+        : grid([["Email", s.em ? `<a href="mailto:${esc(s.em)}">${esc(s.em)}</a>` : ""], ["Phone", s.ph ? `<a href="tel:${esc(String(s.ph).replace(/[^0-9+]/g, ""))}">${esc(s.ph)}</a>` : ""], ["Stage in Workable", esc(s.stage || "")], ["Moved by", esc(s.by)]]))
+      + srcBtns(["Workable", "SharePoint"], { Workable: s.url });
   }
   if (kind === "opp") {
     const o = d.opps.find((x) => x.id === id), c = sdCo(o.co);
     return top(initials(c.name), o.title, esc(c.name), `${sdPartTag(o.part)}${sdChip(o.stage, "blue")}`)
-      + grid([["Owner", esc(o.owner)], ["Est. value", o.value ? sdMoney(o.value) : "Not set"], ["Days in stage", String(o.days)], ["Next step", `${esc(o.next)} · <span class="sd-due tone-${o.due < 0 ? "red" : o.due === 0 ? "amber" : "gray"}">${o.due < 0 ? `${-o.due}d overdue` : o.due === 0 ? "today" : `in ${o.due}d`}</span>`], ["Contact", esc(c.contacts[0]?.name + " · " + c.contacts[0]?.title)], ["Company status", esc(c.status)]])
+      + grid([["Owner", esc(o.owner)], ["Est. value", o.value ? sdMoney(o.value) : "Not set"], ["Days in stage", String(o.days)], o.due == null ? ["Pipedrive stage", esc(o.pdStage || "")] : ["Next step", `${esc(o.next)} · <span class="sd-due tone-${o.due < 0 ? "red" : o.due === 0 ? "amber" : "gray"}">${o.due < 0 ? `${-o.due}d overdue` : o.due === 0 ? "today" : `in ${o.due}d`}</span>`], ["Contact", contact(c)], ["Company status", esc(c.status)]])
       + `<div class="sd-stagebar">${SD_STAGES.map((st, i) => `<span class="${SD_STAGES.indexOf(o.stage) >= i ? "is-on" : ""}">${st}</span>`).join("")}</div>`
-      + `<p class="sd-cap"><button type="button" class="sd-link" data-sd-open="co:${c.id}">See everything at ${esc(c.name)}</button></p>` + srcBtns(["Pipedrive"]);
+      + `<p class="sd-cap"><button type="button" class="sd-link" data-sd-open="co:${c.id}">See everything at ${esc(c.name)}</button></p>` + srcBtns(["Pipedrive"], { Pipedrive: o.url });
   }
   if (kind === "co") {
     const c = sdCo(id), opps = d.opps.filter((o) => o.co === id), jobs = d.jobs.filter((j) => j.co === id);
@@ -9404,7 +9474,7 @@ function sdCardHtml(key) {
       + `<div class="sd-mini"><h4>Contacts</h4>${c.contacts.map((p) => `<p><b>${esc(p.name)}</b> <span class="sd-muted">${esc(p.title)}</span></p>`).join("")}</div>`
       + `<div class="sd-mini"><h4>Job orders</h4>${jobs.map((j) => `<button type="button" class="sd-sg-row" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><span class="sd-muted">${esc(j.owner)} · ${j.status} · ${j.days}d</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
       + `<div class="sd-mini"><h4>Deals</h4>${opps.map((o) => `<button type="button" class="sd-sg-row" data-sd-open="opp:${o.id}"><b>${esc(o.title)}</b><span class="sd-muted">${esc(o.owner)} · ${o.stage}${o.value ? " · " + sdMoney(o.value) : ""}</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
-      + srcBtns(["Pipedrive"]);
+      + srcBtns(["Pipedrive"], { Pipedrive: opps.find((o) => o.url)?.url });
   }
   if (kind === "att") {
     const att = sdAttention(sdView());
@@ -9438,7 +9508,10 @@ document.addEventListener("click", (e) => {
   const t = e.target;
   if (t.classList?.contains("sd-layer")) { sdClose(); return; }
   if (!t.closest?.("#sd-root, .sd-layer")) return;
+  if (t.closest("[data-sd-ext]")) return;   // a real link: let the browser open it
   const op = t.closest("[data-sd-open]"); if (op) { sdOpen(op.dataset.sdOpen); return; }
+  const hr = t.closest("[data-sd-href]"); if (hr) { window.open(hr.dataset.sdHref, "_blank", "noopener"); return; }   // live candidates not submitted yet: open in Workable
+  const src = t.closest("[data-sd-src]"); if (src) { SD.src = src.dataset.sdSrc; SD.data = null; SD.client = "all"; SD.owner = "all"; SD.rec = "all"; SD.animate = true; renderStaffing(); return; }
   const go = t.closest("[data-sd-go]"); if (go) { sdGo(go.dataset.sdGo); return; }
   if (t.closest("[data-sd-close]")) { sdClose(); return; }
   if (t.closest("[data-sd-back]")) { SD.stack.pop(); sdOpen(SD.stack[SD.stack.length - 1], false); return; }
@@ -9590,6 +9663,7 @@ function renderHours() {
   const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1><p class="hero-sub">Hours sold, used and left for every client, from the Schedule Maker.</p></div>
     ${D && !HB.imp ? `<div class="hb-headr"><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
   if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
+  if (HB.liveSetup && !state.isOwner) HB.liveSetup = false;   // the setup (IDs and link) is for the Super J admin only
   if (HB.liveSetup) { root.innerHTML = `<div class="sd hb">${head}${hbLiveSetupHtml()}</div>`; return; }
   if (HB.imp || !D) { root.innerHTML = `<div class="sd hb">${head}${hbImportHtml()}</div>`; return; }
   const rows = D.clients.map((cl) => ({ cl, v: hbView(cl) }));
@@ -9612,7 +9686,7 @@ function hbImportHtml() {
   const matched = s ? s.clients.filter((c) => c.ops).length : 0;
   return `<section class="sd-card hb-import">
     <h3>${HB.data ? "Update from spreadsheets" : "Bring in the Schedule Maker"}</h3>
-    <div class="hb-livecta"><span>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<b>Read it straight from Jaqueline's live Excel</b> · one click, read only</span><span class="hb-livecta-b">${HB.live?.clientId ? `<button type="button" class="pf-link" data-hb-livesetup>Settings</button>` : ""}<button type="button" class="btn btn-primary" data-hb-sync><span class="btn-text">Sync from the live file</span><span class="spinner" aria-hidden="true"></span></button></span></div>
+    <div class="hb-livecta"><span>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<b>Read it straight from Jaqueline's live Excel</b> · one click, read only</span><span class="hb-livecta-b">${HB.live?.clientId && state.isOwner ? `<button type="button" class="pf-link" data-hb-livesetup>Settings</button>` : ""}<button type="button" class="btn btn-primary" data-hb-sync><span class="btn-text">Sync from the live file</span><span class="spinner" aria-hidden="true"></span></button></span></div>
     <p class="sd-cap">Or pick the files from your computer. Only the numbers are saved, privately in the dashboard's database (never on GitHub).</p>
     <div class="hb-drops">${slot("sched", "Schedule Maker", "The .xlsm with the “Pro Forma Hours” tab", true)}${slot("ops", "Operations Updates", "Adds start dates, how each client is billed and notes", false)}</div>
     ${s ? `<div class="hb-prev"><div><b>${s.clients.length}</b><span>clients</span></div><div><b>${s.clients.filter((c) => c.active).length}</b><span>active</span></div><div><b>${esc(s.weekLabel)}</b><span>current week</span></div><div><b>${im.ops?.ok ? matched : "—"}</b><span>matched with Operations</span></div></div>` : ""}
@@ -9662,7 +9736,7 @@ function hbMsError(e) {
 }
 async function hbLiveSync(btn) {
   const cfg = HB.live || {};
-  if (!cfg.clientId || !cfg.tenantId || !cfg.link) { HB.liveSetup = true; renderHours(); return; }
+  if (!cfg.clientId || !cfg.tenantId || !cfg.link) { if (state.isOwner) { HB.liveSetup = true; renderHours(); } else toast("The live file isn't connected yet. Juan will set it up.", "#E2632B"); return; }
   btn?.classList.add("is-loading"); if (btn) btn.disabled = true;
   try {
     const token = await hbMsToken(cfg);
@@ -9700,6 +9774,7 @@ function hbLiveSetupHtml() {
   </section>`;
 }
 async function hbLiveSave(btn) {
+  if (!state.isOwner) return;
   const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const live = { clientId: $("#hb-l-client").value.trim(), tenantId: $("#hb-l-tenant").value.trim(), link: $("#hb-l-link").value.trim() };
   if (!guid.test(live.clientId) || !guid.test(live.tenantId)) { toast("Paste both IDs. Each looks like 00000000-0000-0000-0000-000000000000.", "#E2632B"); return; }
@@ -9710,8 +9785,8 @@ async function hbLiveSave(btn) {
 }
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element) || !t.closest("#hb-root")) return;
-  const sy = t.closest("[data-hb-sync]"); if (sy) { if (e.altKey) { HB.liveSetup = true; renderHours(); return; } hbLiveSync(sy); return; }   // Alt+click opens the setup again
-  if (t.closest("[data-hb-livesetup]")) { HB.liveSetup = true; HB.imp = null; renderHours(); return; }
+  const sy = t.closest("[data-hb-sync]"); if (sy) { if (e.altKey && state.isOwner) { HB.liveSetup = true; renderHours(); return; } hbLiveSync(sy); return; }   // Alt+click (Super J admin) opens the setup again
+  if (t.closest("[data-hb-livesetup]") && state.isOwner) { HB.liveSetup = true; HB.imp = null; renderHours(); return; }
   if (t.closest("[data-hb-livecancel]")) { HB.liveSetup = false; renderHours(); return; }
   const ls = t.closest("[data-hb-livesave]"); if (ls) { hbLiveSave(ls); return; }
   const cp = t.closest("[data-hb-copy]"); if (cp) { navigator.clipboard?.writeText(cp.dataset.hbCopy).then(() => toast("Copied", "var(--s-done)")).catch(() => {}); return; }

@@ -176,6 +176,9 @@ function clientForJob(job) {
   if (ACFG?.client) return ACFG.client;   // a separate Workable account = one client
   // Departments to leave out of the Client Pipeline entirely (for example HRA's own internal hiring).
   if ((CFG.ignoreDepartments || []).some((d) => lower(d) === lower(deptOf(job)))) return null;
+  // The Staffing desk has its own sync (staffing-sync): Staffing Services jobs (Ryan's, John's) never show as AM clients.
+  const staffDept = lower(CFG.staffingDepartment || "Staffing Services");
+  if ([...(Array.isArray(job.department_hierarchy) ? job.department_hierarchy.map((d) => d.name) : []), deptOf(job)].some((n) => lower(n) === staffDept)) return null;
   const overrides = CFG.clients || {};
   for (const [name, c] of Object.entries(overrides)) {
     if (c.shortcodes?.includes(job.shortcode)) return name;

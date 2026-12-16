@@ -6052,3 +6052,10 @@ select.pf-in { padding-right: 26px; }
 .hb-copy { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .hb-copy code { background: #F4F7FB; border: 1px solid #E1E7EF; padding: 2px 6px; border-radius: 4px; font-size: 12px; overflow-wrap: anywhere; }
 .hb-syncbtn .spinner { display: none; } .hb-syncbtn.is-loading .spinner { display: inline-block; } .hb-syncbtn.is-loading .btn-text { opacity: .7; }
+/* Staffing desk · live data */
+.sd-sample.is-live { color: #127A4E; border-color: #A8DCC0; background: #F1FAF5; }
+.sd-sample.is-live .sd-pulse { background: #17A06A; box-shadow: 0 0 0 0 rgba(23,160,106,.5); }
+.sd-sample .pf-link { margin-left: 6px; font-size: 12px; }
+.sd-table tr[data-sd-href] { cursor: pointer; }
+a.sd-srcbtn { text-decoration: none; }
+a.sd-src.is-link { text-decoration: none; color: #1F6FD1; border-color: #CFE3F7; } a.sd-src.is-link:hover { background: #F2F8FF; }
