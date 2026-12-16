@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-14d (Video call test; Admins: view-only Team requests; Admin queue actions for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
+// RULES VERSION: 2026-12-16a (Pipedrive deals (read-only copy) for the Proposal Pro Forma; pro forma rates editable by super admins; Video call test; Admins: view-only Team requests; Admin queue actions for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -223,7 +223,12 @@ service cloud.firestore {
     }
     match /proforma_settings/{docId} {
       allow read: if isSuperJ() || (isSuperAdmin() && !sjHidden('proforma', true));
-      allow write: if isSuperJ();
+      allow write: if isSuperJ() || (isSuperAdmin() && !sjHidden('proforma', true));   // rates, overhead and profit targets: super admins only
+    }
+    // Pipedrive deals copied by the read-only GitHub Action (pipedrive-sync). Nobody writes from the dashboard.
+    match /pipedrive/{docId} {
+      allow read: if isSuperJ() || (isSuperAdmin() && !sjHidden('proforma', true));
+      allow write: if false;
     }
 
     match /needs/{docId} {

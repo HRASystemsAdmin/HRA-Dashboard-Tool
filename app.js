@@ -227,6 +227,7 @@ function createDemoStore() {
     async deleteProforma(id) { const m = JSON.parse(localStorage.getItem("hra_demo_pf") || "{}"); delete m[id]; localStorage.setItem("hra_demo_pf", JSON.stringify(m)); },
     async getPfSettings() { try { return JSON.parse(localStorage.getItem("hra_demo_pf_set") || "null"); } catch { return null; } },
     async savePfSettings(d) { localStorage.setItem("hra_demo_pf_set", JSON.stringify(d)); },
+    async listPipedrive() { return pdDemo(); },
     // Super J settings (demo)
     watchSuperJ(cb) {
       const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_superj")) || {}; } catch { return {}; } };
@@ -535,6 +536,11 @@ async function createFirebaseStore() {
     deleteProforma(id) { return fsMod.deleteDoc(fsMod.doc(db, "proformas", id)); },
     async getPfSettings() { const d = await fsMod.getDoc(fsMod.doc(db, "proforma_settings", "main")); return d.exists() ? d.data() : null; },
     savePfSettings(d) { return fsMod.setDoc(fsMod.doc(db, "proforma_settings", "main"), d); },
+    async listPipedrive() {   // read-only copy made by the Pipedrive sync (GitHub Action)
+      const meta = await fsMod.getDoc(fsMod.doc(db, "pipedrive", "meta")); if (!meta.exists()) return { meta: null, deals: [] };
+      const m = meta.data(); const parts = await Promise.all(Array.from({ length: m.parts || 0 }, (_, i) => fsMod.getDoc(fsMod.doc(db, "pipedrive", "part_" + i))));
+      return { meta: m, deals: parts.flatMap((d) => (d.exists() ? d.data().deals || [] : [])) };
+    },
     watchSuperJ(cb) {
       return fsMod.onSnapshot(fsMod.doc(db, "settings", "superj"), (s) => cb(s.exists() ? s.data() : {}), (e) => { console.warn("Super J settings unavailable", e); cb({}); });
     },
@@ -2627,7 +2633,7 @@ const SJ_ITEMS = [
   ["hoursbank", "Hours bank", "Hours sold, used and left per client. Locked in the database too."],
   ["videocall", "Help call", "Free 1-on-1 voice calls with screen sharing. Test."],
   ["accounts", "Accounts", "The list of our accounts with Request access. No passwords stored. Everyone signed in sees it when shown."],
-  ["proforma", "Pro forma", "Pricing, approvals, contracts and invoices. Locked in the database too. The rates stay yours only."],
+  ["proforma", "Proposal Pro Forma", "Pricing, approvals, contracts and invoices. Locked in the database too. The rates stay yours only."],
   ["needs", "Needs assessment", "The Needs assessment page in the menu. Locked in the database too, not just hidden."],
   ["tools", "Tools", "The switches that choose who sees each tool. Locked in the database too."],
   ["people", "People", "The list of everyone with access."],
@@ -9702,7 +9708,7 @@ document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key ==
    Plans a week per client from the real team and hours left. Saved only in this browser (never written to the
    Schedule Maker). PTO is read-only: example PTO for now; later approved PTO from QuickBooks / the PEO.
    As hours are typed, each person's PTO and remaining capacity show right on their box. */
-const HBS = { week: "", plan: null, pto: null, addFor: "", addClient: false, newClient: false, openC: new Set(), asg: null };
+const HBS = { week: "", plan: null, pto: null, addFor: "", addClient: false, newClient: false, openC: new Set(), openP: new Set(), asg: null, hl: "", view: (() => { try { return localStorage.getItem("hra_hb_view") === "people" ? "people" : "clients"; } catch { return "clients"; } })() };
 const HBS_KEY = "hra_hb_sched_v2";
 const HBS_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const hbsAdd = (iso, days) => { const d = new Date(iso + "T12:00"); d.setDate(d.getDate() + days); return hbIso(d); };
@@ -9816,6 +9822,33 @@ function hbsPeopleHtml(wk) {
 }
 const hbsInit = (who) => String(who || "").replace(/["“”]/g, "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 function hbsChipsHtml(r) { const on = r.ppl.filter((p) => p.h > 0); return on.length ? `<span class="hbs-chips">${on.slice(0, 5).map((p, i) => `<span class="hbs-chip${p.over ? " is-bad" : p.cap.pto ? " is-pto" : ""}" style="background:${HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(p.who)}: ${hbH(p.h)} h">${esc(hbsInit(p.who))}</span>`).join("")}${on.length > 5 ? `<span class="hbs-chip is-more">+${on.length - 5}</span>` : ""}</span><span class="hbs-chipt">${on.length} ${on.length === 1 ? "person" : "people"}${r.clash.length ? ` · <em>${r.clash.length} doesn't fit</em>` : ""}</span>` : `<span class="hbs-chipt is-none">No one assigned yet</span>`; }
+/* --- Team panel (right side of the Clients view): everyone's week at a glance while scheduling --- */
+function hbsTeamHtml(wk) {
+  const cap = [...hbsCapacity(wk).values()].sort((a, b) => (Number(b.sched > b.can) - Number(a.sched > a.can)) || a.who.localeCompare(b.who));
+  const over = cap.filter((c) => c.sched > c.can).length, free = cap.reduce((a, c) => a + Math.max(0, c.free), 0);
+  return `<div class="hbs-team-h"><b>Team this week</b><small>${over ? `<em class="is-bad">${over} over</em> · ` : ""}${hbH(free)} h free</small></div>
+    <div class="hbs-team-l">${cap.map((c) => { const pct = c.can ? Math.min(100, (c.sched / c.can) * 100) : 100; const bad = c.sched > c.can; return `<button type="button" class="hbs-tm${bad ? " is-bad" : ""}${HBS.hl === c.who ? " is-hl" : ""}" data-hbs-hl="${esc(c.who)}" title="${esc(c.who)}: ${hbH(c.sched)} of ${hbH(c.can)} h planned${c.pto ? ` · off ${hbsDaysTxt(c.days)}` : ""}. Click to show their clients.">
+      <span class="hbs-tm-n"><b>${esc(c.who)}</b>${c.pto ? `<small class="is-pto">Off ${esc(hbsDaysTxt(c.days))}</small>` : ""}</span>
+      <span class="hbs-tm-bar"><i style="width:${pct}%"></i>${c.pto ? `<s style="width:${Math.min(100, (c.pto / 40) * 100)}%"></s>` : ""}</span>
+      <span class="hbs-tm-v"><b>${hbH(c.sched)}</b>/${hbH(c.can)}</span></button>`; }).join("")}</div>
+    <p class="hbs-team-f">${HBS.hl ? `Showing ${esc(hbsFirst(HBS.hl))}'s clients · <button type="button" class="pf-link" data-hbs-hl="">Show all</button>` : "Hours planned of what they can work (40 h minus PTO). Click someone to see their clients."}</p>`;
+}
+/* --- Recruiters view: one row per person; the bar is their 40 h week split by client --- */
+function hbsPeopleView(wk) {
+  const cap = [...hbsCapacity(wk).values()].sort((a, b) => (Number(b.sched > b.can) - Number(a.sched > a.can)) || a.who.localeCompare(b.who));
+  const plan = hbsWeekPlan(wk), clients = hbsActive();
+  const row = (c) => { const open = HBS.openP.has(c.who); const bad = c.sched > c.can; const by = c.by.filter((x) => x.h > 0).sort((a, b) => b.h - a.h);
+    return `<div class="hbs-cr hbs-pr${bad ? " is-bad" : c.pto ? " is-pto" : " is-ok"}${open ? " is-exp" : ""}" data-hbs-person="${esc(c.who)}">
+      <div class="hbs-pn"><button type="button" class="hbs-cname" data-hbs-ptog="${esc(c.who)}" aria-expanded="${open}">${svgI('<path d="M9 6l6 6-6 6"/>', 14)}<span>${esc(c.who)}</span></button><small class="hbs-csub">${c.pto ? `Off ${esc(hbsDaysTxt(c.days))} · ${esc(c.days[0].type)}` : `${by.length} client${by.length === 1 ? "" : "s"}`}</small></div>
+      <div class="hbs-cls"><div class="hbs-bar40" data-hbs-pbar="${esc(c.who)}">${by.map((x, i) => `<i style="width:${Math.min(100, (x.h / 40) * 100)}%;background:${HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(hbsClientName(x.ck))}: ${hbH(x.h)} h"></i>`).join("")}${c.pto ? `<b class="is-pto" style="width:${(c.pto / 40) * 100}%" title="PTO ${hbH(c.pto)} h"></b>` : ""}</div>
+        <span class="hbs-chipt">${by.slice(0, 3).map((x) => `${esc(hbsClientName(x.ck))} ${hbH(x.h)}`).join(" · ")}${by.length > 3 ? ` · +${by.length - 3}` : ""}</span>
+        ${open ? `<div class="hbs-list hbs-explist">${by.length ? by.map((x) => `<div class="hbs-li hbs-li-p"><span class="hbs-li-n">${esc(hbsClientName(x.ck))}</span><input type="number" min="0" max="60" step="0.5" value="${esc(String(x.h))}" data-hbs-h="${esc(x.ck)}|${esc(c.who)}" aria-label="${esc(c.who)} hours on ${esc(hbsClientName(x.ck))}" /><button type="button" class="hbs-cx" data-hbs-rm="${esc(x.ck)}|${esc(c.who)}" aria-label="Remove" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>`).join("") : `<p class="hbs-asg-empty">No clients this week.</p>`}
+          <select class="hbs-addsel" data-hbs-padd="${esc(c.who)}"><option value="">+ Add a client…</option>${clients.filter((cl) => !(plan[cl.key] && c.who in plan[cl.key])).map((cl) => `<option value="${esc(cl.key)}">${esc(cl.name)}</option>`).join("")}</select></div>` : ""}</div>
+      <div class="hbs-tot hbs-r"><b data-hbs-ptot="${esc(c.who)}">${hbH(c.sched)}</b><small>of ${hbH(c.can)} h</small></div>
+      <div class="hbs-stc"><span class="hbs-st ${bad ? "is-bad" : c.free <= 2 ? "is-low" : "is-ok"}" data-hbs-pst="${esc(c.who)}">${bad ? `Over by ${hbH(c.sched - c.can)} h` : `${hbH(Math.max(0, c.free))} h free`}</span></div>
+    </div>`; };
+  return `<div class="sd-card hbs-people hbs-clients"><div class="hbs-th hbs-cth"><span>Recruiter</span><span>This week · by client</span><span class="hbs-r">Planned</span><span>Status</span></div><div id="hbs-rows">${cap.map(row).join("")}</div></div>`;
+}
 function hbsHtml() {
   hbsLoad();
   const wk = HBS.week, rows = hbsClientRows(wk), people = hbsPeople();
@@ -9825,7 +9858,7 @@ function hbsHtml() {
   const fmax = Math.max(8, ...fc.map((x) => x.h));
   const need = rows.filter((r) => r.st === "bad" || r.st === "warn").length;
   const sum = `${esc(fmtWk(wk))} · ${need ? `<em class="is-bad">${need} need attention</em>` : `<em class="is-ok">all fit</em>`}`;
-  const row = (r) => { const open = HBS.openC.has(r.ck); return `<div class="hbs-cr is-${r.st}${open ? " is-exp" : ""}" data-hbs-client="${esc(r.ck)}">
+  const row = (r) => { const open = HBS.openC.has(r.ck); const hl = HBS.hl && r.ppl.some((p) => p.who === HBS.hl && p.h > 0); return `<div class="hbs-cr is-${r.st}${open ? " is-exp" : ""}${hl ? " is-hl" : ""}" data-hbs-client="${esc(r.ck)}">
       <div class="hbs-pn"><button type="button" class="hbs-cname" data-hbs-tog="${esc(r.ck)}" aria-expanded="${open}">${svgI('<path d="M9 6l6 6-6 6"/>', 14)}<span>${r.cl ? "" : `<em class="hbs-newtag">New</em>`}${esc(r.name)}</span></button><small class="hbs-csub">${r.cl ? `${hbH(r.before)} h left before this week` : "Not in the sheet yet"}</small></div>
       <div class="hbs-cls">${hbsClientBar(r)}<button type="button" class="hbs-chipsrow" data-hbs-tog="${esc(r.ck)}">${hbsChipsHtml(r)}</button>
         ${open ? `<div class="hbs-list hbs-explist">${r.ppl.length ? r.ppl.map((p) => `<div class="hbs-li hbs-li-p"><button type="button" class="hbs-li-n hbs-li-btn" data-hbs-asg="${esc(r.ck)}|${esc(p.who)}" title="Edit ${esc(p.who)}">${esc(p.who)}<span data-hbs-ptag="${esc(r.ck)}|${esc(p.who)}">${hbsPersonTag(p)}</span></button><input type="number" min="0" max="60" step="0.5" value="${esc(String(p.h))}" data-hbs-h="${esc(r.ck)}|${esc(p.who)}" aria-label="${esc(p.who)} hours on ${esc(r.name)}" /><button type="button" class="hbs-cx" data-hbs-rm="${esc(r.ck)}|${esc(p.who)}" aria-label="Remove ${esc(p.who)}" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>`).join("") : `<p class="hbs-asg-empty">No one on this client this week.</p>`}
@@ -9836,18 +9869,20 @@ function hbsHtml() {
   return `<section class="hb-sec hbs${HB.open.sched ? " is-open" : ""}" id="hb-sched">
     <button type="button" class="hb-sec-h" data-hb-sec="sched" aria-expanded="${HB.open.sched ? "true" : "false"}"><span><b>Scheduler <span class="hbs-demo">Demo</span></b><small>${sum}</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 18)}</button>
     <div class="hb-sec-b"><div class="hb-sec-in">
-    <div class="hbs-head"><p class="sd-cap">Each client's hours left this week. Click a client to see who's on it, or Assign to add someone. PTO is already counted. <span class="hbs-srcinl">Example PTO · will come from QuickBooks</span></p>
+    <div class="hbs-head"><div class="hbs-viewsw" role="tablist" aria-label="View"><button type="button" role="tab" class="${HBS.view === "clients" ? "is-on" : ""}" data-hbs-view="clients" aria-selected="${HBS.view === "clients"}">Clients</button><button type="button" role="tab" class="${HBS.view === "people" ? "is-on" : ""}" data-hbs-view="people" aria-selected="${HBS.view === "people"}">Recruiters</button></div>
+      <p class="sd-cap">${HBS.view === "clients" ? "Each client's hours left this week. Click a client to see who's on it, or Assign to add someone." : "Each person's week, split by client. Click a name to change their hours."} PTO is already counted. <span class="hbs-srcinl">Example PTO · will come from QuickBooks</span></p>
       <div class="hbs-week"><button type="button" class="hcard-btn" data-hbs-wk="-7" aria-label="Previous week">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button><span><small>Week of</small><b>${esc(fmtWk(wk))}</b></span><button type="button" class="hcard-btn" data-hbs-wk="7" aria-label="Next week">${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</button></div></div>
     <div class="hbs-strip" aria-label="PTO in the next 8 weeks">${fc.map((x) => `<button type="button" class="${x.w === wk ? "is-cur" : ""}${x.h ? " has-pto" : ""}" data-hbs-goto="${esc(x.w)}" title="${esc(fmtWk(x.w))}: ${hbH(x.h)} h PTO"><small>${esc(shortDay(x.w))}</small><span><i style="width:${x.h ? Math.max(8, (x.h / fmax) * 100) : 0}%"></i></span><b>${x.h ? `${hbH(x.h)} h PTO` : "No PTO"}</b></button>`).join("")}</div>
     <div id="hbs-banner">${hbsBannerHtml(rows)}</div>
+    ${HBS.view === "people" ? `${hbsPeopleView(wk)}<div class="sd-card hbs-over" id="hbs-over">${hbsPeopleHtml(wk)}</div>` : `<div class="hbs-split${HBS.hl ? " has-hl" : ""}"><div class="hbs-splitm">
     <div class="sd-card hbs-people hbs-clients">
       <div class="hbs-th hbs-cth"><span>Client</span><span>Hours left · who's on it</span><span class="hbs-r">Left after</span><span>Status</span></div>
       <div id="hbs-rows">${rows.map(row).join("")}</div>
       <div class="hbs-addp">${HBS.newClient ? `<span class="hbs-newc"><input type="text" maxlength="60" placeholder="New client name" data-hbs-newname /><button type="button" class="btn btn-primary" data-hbs-newok>Add</button></span>`
         : HBS.addClient ? `<select class="hbs-addsel" data-hbs-addclient><option value="">Add a client…</option><option value="__new">+ New client (not in the sheet yet)</option></select>`
         : `<button type="button" class="hbs-addc" data-hbs-addc>+ Add a new client</button>`}</div>
-    </div>
-    <div class="sd-card hbs-over" id="hbs-over">${hbsPeopleHtml(wk)}</div>
+    </div></div>
+    <aside class="sd-card hbs-team" id="hbs-team">${hbsTeamHtml(wk)}</aside></div>`}
     </div></div>
   </section>`;
 }
@@ -9928,11 +9963,18 @@ function hbsLive() {
     const sm = row.querySelector("[data-hbs-csm]"); if (sm) sm.textContent = r.cl ? `left · ${hbH(r.planned)} planned` : "h planned";
     const s = row.querySelector("[data-hbs-cst]"); if (s) s.innerHTML = hbsCStatusHtml(r);
     const bar = row.querySelector("[data-hbs-cbar]"); if (bar) bar.outerHTML = hbsClientBar(r);
-    row.className = `hbs-cr is-${r.st}${HBS.openC.has(r.ck) ? " is-exp" : ""}`; const cr = row.querySelector(".hbs-chipsrow"); if (cr) cr.innerHTML = hbsChipsHtml(r);
+    row.className = `hbs-cr is-${r.st}${HBS.openC.has(r.ck) ? " is-exp" : ""}${HBS.hl && r.ppl.some((p) => p.who === HBS.hl && p.h > 0) ? " is-hl" : ""}`; const cr = row.querySelector(".hbs-chipsrow"); if (cr) cr.innerHTML = hbsChipsHtml(r);
     for (const p of r.ppl) { const tg = row.querySelector(`[data-hbs-ptag="${CSS.escape(r.ck + "|" + p.who)}"]`); if (tg) tg.innerHTML = hbsPersonTag(p); }
   }
   const bn = $("#hbs-banner"); if (bn) bn.innerHTML = hbsBannerHtml(rows);
   const ov = $("#hbs-over"); if (ov) ov.innerHTML = hbsPeopleHtml(HBS.week);
+  const tm = $("#hbs-team"); if (tm) tm.innerHTML = hbsTeamHtml(HBS.week);
+  if (HBS.view === "people") for (const c of hbsCapacity(HBS.week).values()) {   // recruiters view: totals, status and bar
+    const bad = c.sched > c.can, tot = $(`[data-hbs-ptot="${CSS.escape(c.who)}"]`); if (tot) tot.textContent = hbH(c.sched);
+    const st = $(`[data-hbs-pst="${CSS.escape(c.who)}"]`); if (st) { st.className = `hbs-st ${bad ? "is-bad" : c.free <= 2 ? "is-low" : "is-ok"}`; st.textContent = bad ? `Over by ${hbH(c.sched - c.can)} h` : `${hbH(Math.max(0, c.free))} h free`; }
+    const bar = $(`[data-hbs-pbar="${CSS.escape(c.who)}"]`); if (bar) bar.innerHTML = c.by.filter((x) => x.h > 0).sort((a, b) => b.h - a.h).map((x, i) => `<i style="width:${Math.min(100, (x.h / 40) * 100)}%;background:${HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(hbsClientName(x.ck))}: ${hbH(x.h)} h"></i>`).join("") + (c.pto ? `<b class="is-pto" style="width:${(c.pto / 40) * 100}%"></b>` : "");
+    const pr = $(`[data-hbs-person="${CSS.escape(c.who)}"]`); if (pr) { pr.classList.toggle("is-bad", bad); pr.classList.toggle("is-ok", !bad && !c.pto); }
+  }
   const need = rows.filter((r) => r.st === "bad" || r.st === "warn").length; const sm = $("#hb-sched .hb-sec-h small em"); if (sm) { sm.className = need ? "is-bad" : "is-ok"; sm.textContent = need ? `${need} need attention` : "all fit"; }
 }
 document.addEventListener("input", (e) => {
@@ -9952,11 +9994,15 @@ function hbsAddNewClient(name) {
 document.addEventListener("change", (e) => {
   const el = e.target; if (!(el instanceof Element)) return;
   if (el.matches("#hb-sched [data-hbs-addwho]") && el.value) { hbsAddHours(el.dataset.hbsAddwho, el.value); return; }
+  if (el.matches("#hb-sched [data-hbs-padd]") && el.value) { hbsAddHours(el.value, el.dataset.hbsPadd); return; }
   if (el.matches("#hb-sched [data-hbs-addclient]") && el.value === "__new") { HBS.addClient = false; HBS.newClient = true; hbsRerender(); setTimeout(() => $("[data-hbs-newname]")?.focus(), 30); }
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches?.("#hb-sched [data-hbs-newname]")) { e.preventDefault(); $("[data-hbs-newok]")?.click(); } });
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element) || !t.closest("#hb-sched")) return;
+  const vw = t.closest("[data-hbs-view]"); if (vw) { HBS.view = vw.dataset.hbsView; HBS.hl = ""; try { localStorage.setItem("hra_hb_view", HBS.view); } catch {} hbsRerender(); return; }
+  const hl = t.closest("[data-hbs-hl]"); if (hl) { const w = hl.dataset.hbsHl; HBS.hl = HBS.hl === w ? "" : w; hbsRerender(); return; }
+  const ptg = t.closest("[data-hbs-ptog]"); if (ptg) { const w = ptg.dataset.hbsPtog; HBS.openP.has(w) ? HBS.openP.delete(w) : HBS.openP.add(w); hbsRerender(); return; }
   const tg = t.closest("[data-hbs-tog]"); if (tg) { const ck = tg.dataset.hbsTog; HBS.openC.has(ck) ? HBS.openC.delete(ck) : HBS.openC.add(ck); hbsRerender(); return; }
   const as = t.closest("[data-hbs-asg]"); if (as) { const [ck, who] = as.dataset.hbsAsg.split("|"); hbsAssignOpen(ck, who || ""); return; }
   const af = t.closest("[data-hbs-addfor]"); if (af) { HBS.addFor = af.dataset.hbsAddfor; hbsRerender(); setTimeout(() => $(`[data-hbs-addwho="${CSS.escape(HBS.addFor)}"]`)?.focus(), 30); return; }
@@ -9982,7 +10028,7 @@ const PF_DD = {
   ceo: ["Aaron Wynn"],
   business: ["Home Services", "Manufacturing", "Professional Services", "Commercial Trades", "Other"],
   service: ["Retainer", "Project", "Fractional", "Contingency"],
-  offerings: ["Special Notes", "JazzHR", "Sourcing Only", "Initial Screening", "Recruiting Only (Full-Cycle Recruitment)", "Pipeline Management", "Jeanie AI", "Assessments", "Career Page Update: Recruitment Marketing", "Geofencing Campaigns: Recruitment Marketing", "Social Media Targeting: Recruitment Marketing", "Sponsored Job Ads: Recruitment Marketing", "Career Fairs: Recruitment Marketing", "Phone Lists"],
+  offerings: ["JazzHR", "Sourcing Only", "Initial Screening", "Recruiting Only (Full-Cycle Recruitment)", "Pipeline Management", "Jeanie AI", "Assessments", "Career Page Update: Recruitment Marketing", "Geofencing Campaigns: Recruitment Marketing", "Social Media Targeting: Recruitment Marketing", "Sponsored Job Ads: Recruitment Marketing", "Career Fairs: Recruitment Marketing", "Phone Lists"],
   rebate: [0.1, 0.095, 0.09, 0.085, 0.08, 0.075, 0.07, 0.065, 0.06, 0.055, 0.05, 0.045, 0.04, 0.035, 0.03, 0.025, 0.02],
   returnType: ["Email Notification", "Addendum", "Contract"]
 };
@@ -10002,14 +10048,19 @@ const PF_STEPS = [
   ["signed", "Signed by client", "DocuSign back"],
   ["active", "Invoiced & scheduled", "Payment set up · hours added to the scheduler"]
 ];
-const PF_ST = { draft: ["Draft", "gray"], submitted: ["Waiting on director", "amber"], director: ["Waiting on CEO", "amber"], ceo: ["Approved · send contract", "blue"], contract: ["Contract out", "blue"], signed: ["Signed · invoice & schedule", "blue"], active: ["Active", "green"], ended: ["Ended", "gray"] };
+const PF_ST = { draft: ["Draft", "gray"], submitted: ["Waiting on approval", "amber"], director: ["Waiting on approval", "amber"], ceo: ["Approved · send contract", "blue"], contract: ["Contract out", "blue"], signed: ["Signed · invoice & schedule", "blue"], active: ["Active", "green"], ended: ["Ended", "gray"] };
 const PF_APPROVERS = (CFG.proformaApprovers || ["aaronwynn@hunterrecruitment.net"]).map((e) => String(e).toLowerCase());
 const pfIsApprover = () => state.isOwner || PF_APPROVERS.includes(String(state.user?.email || "").toLowerCase());   // Super J admin can approve while we test
 const pfNeedsApproval = (p) => ["submitted", "director"].includes(pfStatus(p));
 function pfApprove(p) { const by = state.user?.name || ""; const at = new Date().toISOString(); p.flow = p.flow || {}; if (!p.flow.director) { p.flow.director = { by, at }; p.f.director = by; } p.flow.ceo = { by, at }; p.f.ceo = by; delete p.back; }
 function pfSendBack(p, note) { p.back = { by: state.user?.name || "", at: new Date().toISOString(), note }; p.flow = {}; }
-const PF_CLOSED = ["months", "mail", "links"];   // start folded for a clean page
-const PF_TARGET = { gp: 0.5, ni: 0.155, php: 0.55 };
+const PF_CLOSED = ["months", "links"];   // start folded for a clean page
+// Profit targets live in the Rates page (super admins only); these are the defaults.
+const PF_TARGET = { get gp() { return pfN(PF.set?.rates?.gpTarget) || 0.5; }, get ni() { return pfN(PF.set?.rates?.niTarget) || 0.155; }, php: 0.55 };
+const PF_MAXHRS = 65;      // the most hours a month the whole team can be assigned (Kristin)
+const PF_MINMONTHS = 3;    // minimum months can't go below 3
+const pfHrs = (x) => { const n = Number(pfN(x).toFixed(4)); return n.toLocaleString("en-US", { maximumFractionDigits: 4 }); };   // hours, not rounded
+const pfMonIn = (n) => (n === "" || n === null || n === undefined ? "" : "$" + pfN(n).toLocaleString("en-US", { maximumFractionDigits: 2 }));
 
 /* --- math (cell names from the template in comments) --- */
 const pfN = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -10026,7 +10077,8 @@ function pfCalc(p, S) {
   const hourly = pfR(pfN(v.hourQty) * pfN(v.hourRate));         // H15
   const once = pfR(pfN(v.onceQty) * pfN(v.onceRate));           // H16
   const revenue = fee + place + hourly + once;                  // H17
-  const salaryTotal = pfN(v.salary) * pfRoles(p);              // K13 = salary × roles (roles = sum of the position counts)
+  const posSal = pfPos(p).filter((x) => x.title || pfN(x.salary)).reduce((a, x) => a + (pfN(x.count) || 1) * pfN(x.salary), 0);
+  const salaryTotal = posSal || pfN(v.salary) * pfRoles(p);    // K13 = each position's salary × how many (older pro formas: average salary × roles)
   const pctCost = salaryTotal ? revenue / salaryTotal : null;   // K14
   const lab = PF_LAB.map(([k, label, ld, mult]) => { const hrs = pfN(L[k]); const fte = hrs / 173.2; const rate = pfLaborMonth(LD[ld]); return { k, label: (S.labels || {})[k] || label, hrs, fte, rate, total: pfR(fte * months * rate) * (mult || 1) }; });   // E = D/173.2 · H = ROUND(E*F*rate,2)
   const labHrs = lab.reduce((a, r) => a + r.hrs, 0);
@@ -10056,18 +10108,20 @@ function pfCalc(p, S) {
   const niPct = revenue ? pfR(ni / revenue, 3) : null;          // H20
   const phpHrs = pfN(L.php1) + pfN(L.php2) + pfN(L.php3);
   const phpShare = labHrs ? phpHrs / labHrs : 0;
-  return { months, hpw, hpm, feeMonth, fee, place, hourly, once, revenue, salaryTotal, pctCost, lab, labHrs, unassigned, hoursSold, labor, tech, techTotal, indM, sourcing, cos, gp, gpPct, ohPct, oh, rbPct, rebate, expenses, ni, niPct, phpShare };
+  return { months, hpw, hpm, feeMonth, fee, place, hourly, once, revenue, salaryTotal, pctCost, lab, labHrs, unassigned, hoursSold, labor, tech, techTotal, indM, sourcing, cos, gp, gpPct, ohPct, oh, rbPct, rebate, expenses, ni, niPct, phpShare, overMax: hpm > PF_MAXHRS + 0.0001 };
 }
 function pfChecks(p, c) {
   const f = p.f || {};
   const miss = [["client", "Client name"], ["business", "Type of business"], ["service", "Type of service"], ["start", "Start date"], ["minMonths", "Minimum months"], ["sales", "Sales person"]].filter(([k]) => !String(f[k] ?? "").trim()).map((x) => x[1]);
+  if (String(f.minMonths ?? "").trim() && pfN(f.minMonths) < PF_MINMONTHS) miss.push(`Minimum months (${PF_MINMONTHS} or more)`);
   if (!pfN(p.rev?.rate)) miss.push("Rate per hour");
   if (!c.months) miss.push("Months");
   if (!c.hpw) miss.push("Hours per week");
   if (!(p.services || []).some((s) => s.name)) miss.push("At least one service");
   const out = [
     { k: "req", ok: !miss.length, t: miss.length ? `Missing: ${miss.join(", ")}` : "All required (green) fields are filled", hard: true },
-    { k: "hours", ok: Math.abs(c.unassigned) < 0.05, t: Math.abs(c.unassigned) < 0.05 ? "Every hour is assigned to a role" : `${hbH(c.unassigned)} hours a month ${c.unassigned > 0 ? "not assigned to a role yet" : "assigned over what was sold"}` },
+    { k: "hours", ok: Math.abs(c.unassigned) < 0.005, t: Math.abs(c.unassigned) < 0.005 ? "Every hour is assigned to a role" : `${pfHrs(Math.abs(c.unassigned))} hours a month ${c.unassigned > 0 ? "not assigned to a role yet" : "assigned over what was sold"}` },
+    { k: "max", ok: !c.overMax, t: `${pfHrs(c.hpm)} hours a month is over the ${PF_MAXHRS}-hour team maximum` },
     { k: "gp", ok: c.gpPct !== null && c.gpPct >= PF_TARGET.gp, t: `Gross profit ${pfPct(c.gpPct)} · Aaron: needs 50–55%` },
     { k: "ni", ok: c.niPct !== null && c.niPct >= PF_TARGET.ni, t: `Net income ${pfPct(c.niPct)} · Aaron: 15.5% minimum to approve` },
     { k: "php", ok: c.phpShare <= PF_TARGET.php, t: `PHP recruiters do ${pfPct(c.phpShare, 0)} of the hours · Aaron: no more than 50–55%` }
@@ -10090,13 +10144,19 @@ function pfNew() {
   return { id: "pf" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), f: { client: "", business: "", service: "", start: "", minMonths: "", sales: "", director: "", ceo: "" },
     rev: { rate: "", months: "", placeQty: 0, placeRate: 0, hourQty: 0, hourRate: 0, onceQty: 0, onceRate: 0, salary: "", roles: "" }, positions: [{ title: "", count: "" }], hpw: "",
     labor: { ...Object.fromEntries(PF_LAB.map(([k]) => [k, 0])), am: "" }, tech: { jeanieCalls: 100, jeanieMonths: null, geoMonths: 0, jazzMonths: 0, assessUsage: 0, assessMonths: null, phoneUsage: 0, phoneMonths: null, indeedDays: 0, indeedMonths: null },
-    oh: null, rebate: R.rebate ?? 0.06, services: [{ name: "", amount: "", status: "todo" }], ret: { on: false, type: "", last: "", extra: "", text: "" }, flow: {}, inv: {}, links: { client: "", exec: "", pipedrive: "" }, notes: "",
+    oh: null, rebate: R.rebate ?? 0.06, services: [{ name: "", amount: "", status: "todo" }], specialNotes: "", ret: { on: false, type: "", last: "", extra: "", text: "" }, flow: {}, inv: {}, links: { client: "", pipedrive: "" }, notes: "",
     createdAt: new Date().toISOString(), createdBy: state.user?.name || "" };
 }
-const pfNewV = () => { const p = pfNew(); p.versions = [{ id: "v1", label: "Version 1", data: pfVSnap(p) }]; p.vi = 0; return p; };
+const pfNewV = () => { const p = pfNew(); p.group = p.id; return p; };
+/* Versions are separate pro formas that share a group: "Client – 3 months", "Client – 6 months". Each one is approved on its own. */
+const pfGroup = (p) => p.group || p.id;
+const pfSiblings = (p) => PF.list.filter((x) => pfGroup(x) === pfGroup(p)).sort((a, b) => pfN(a.f?.minMonths) - pfN(b.f?.minMonths) || String(a.createdAt).localeCompare(String(b.createdAt)));
+const pfMonthsLabel = (p) => (pfN(p.f?.minMonths) ? `${pfN(p.f.minMonths)} months` : "");
+const pfFileName = (p) => pfName(p).replace(/[–—]/g, "-").replace(/[^\x20-\x7E]/g, "").replace(/[\\/:*?"<>|]/g, "").trim();   // plain characters so every browser keeps the name
+const pfName = (p) => [String(p.f?.client || "").trim() || "Untitled", pfMonthsLabel(p)].filter(Boolean).join(" – ");
 const pfCur = () => PF.list.find((x) => x.id === PF.id);
 // Positions: [{ title, count }]. Older/imported text like "4 - Plumbing techs" becomes { count: 4, title: "Plumbing techs" }.
-function pfPosParse(x) { if (x && typeof x === "object") return { title: x.title || "", count: x.count ?? "" }; const m = String(x || "").match(/^\s*(\d+)\s*[-–x×]\s*(.+)$/i); return m ? { title: m[2].trim(), count: Number(m[1]) } : { title: String(x || ""), count: "" }; }
+function pfPosParse(x) { if (x && typeof x === "object") return { title: x.title || "", count: x.count ?? "", salary: x.salary ?? "" }; const m = String(x || "").match(/^\s*(\d+)\s*[-–x×]\s*(.+)$/i); return m ? { title: m[2].trim(), count: Number(m[1]) } : { title: String(x || ""), count: "" }; }
 const pfPos = (p) => (p.positions || []).map(pfPosParse);
 const pfPosList = (p) => pfPos(p).filter((x) => x.title).map((x) => `${pfN(x.count) || 1} × ${x.title}`);
 const pfRoles = (p) => { const ps = pfPos(p).filter((x) => x.title); return ps.length ? ps.reduce((a, x) => a + (pfN(x.count) || 1), 0) : pfN(p.rev?.roles); };
@@ -10110,7 +10170,7 @@ function pfVEnsure(p) { if (!Array.isArray(p.versions) || !p.versions.length) { 
 function pfVSync(p) { pfVEnsure(p); p.versions[p.vi].data = pfVSnap(p); }
 function pfVView(p, i) { if (i === p.vi) return p; const v = { ...p, f: { ...p.f } }; pfVApply(v, p.versions[i].data); return v; }   // a version as a pro forma, without switching
 function pfVSwitch(p, i) { pfVSync(p); p.vi = i; pfVApply(p, p.versions[i].data); }
-function pfNorm(p) { p.positions = pfPos(p); if (!p.positions.length) p.positions = [{ title: "", count: "" }]; pfVEnsure(p); return p; }
+function pfNorm(p) { p.positions = pfPos(p); if (!p.positions.length) p.positions = [{ title: "", count: "", salary: "" }]; if (p.links) delete p.links.exec; return p; }
 
 /* --- loading & saving --- */
 async function pfOpenPage() {
@@ -10134,21 +10194,30 @@ async function pfCleanup() {
   }
   for (const p of drop) { try { await state.store.deleteProforma(p.id); } catch (e) { console.warn("Couldn't remove a duplicate pro forma", e); } }
   if (drop.length) PF.list = PF.list.filter((p) => !drop.includes(p));
-  // one-per-tab imports of the same client (older version of this tool) → one client with versions
-  const byClient = new Map();
-  for (const p of PF.list) { const src = pfSrcOf(p); if (!src || src.startsWith("client:") || (p.flow && Object.keys(p.flow).length)) continue; const k = pfClientKey(p.f?.client); if (!byClient.has(k)) byClient.set(k, []); byClient.get(k).push(p); }
-  for (const [k, arr] of byClient) {
-    arr.sort((a, b) => pfN(a.f?.minMonths) - pfN(b.f?.minMonths));
-    const vers = arr.map((x, i) => ({ id: "v" + (i + 1), label: pfVLabelOf(pfSrcOf(x), x), data: pfVSnap(x) }));
-    const base = arr[0]; base.src = "client:" + k; base.versions = vers; base.vi = 0; pfVApply(base, base.versions[0].data);
-    try { await state.store.saveProforma(base.id, JSON.parse(JSON.stringify(base))); for (const o of arr.slice(1)) await state.store.deleteProforma(o.id); PF.list = PF.list.filter((x) => !arr.slice(1).includes(x)); }
-    catch (e) { console.warn("Couldn't merge versions", e); }
+  // one-per-tab imports of the same client → one group (each tab stays its own pro forma)
+  for (const p of PF.list) { const src = pfSrcOf(p); if (p.group || !src || src.startsWith("client:")) continue; const k = pfClientKey(p.f?.client); p.group = "client:" + k; try { await state.store.saveProforma(p.id, JSON.parse(JSON.stringify(p))); } catch (e) { console.warn(e); } }
+  // older pro formas that kept several versions inside one record → one pro forma per version, same group
+  for (const p of [...PF.list]) {
+    if (!Array.isArray(p.versions) || p.versions.length < 2) { if (!p.group) p.group = p.id; continue; }
+    const g = p.group || p.id, vi = p.vi >= 0 && p.vi < p.versions.length ? p.vi : 0;
+    pfVSync(p);
+    try {
+      for (let i = 0; i < p.versions.length; i++) {
+        if (i === vi) continue;
+        const q = JSON.parse(JSON.stringify(p)); pfVApply(q, p.versions[i].data);
+        q.id = "pf" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + i; q.group = g; q.versions = null; q.vi = 0; delete q.chosen; delete q.creq; q.inv = {};
+        if (p.chosen && p.chosen !== p.versions[i].id) { q.flow = {}; delete q.back; }   // the contract went out for another version
+        await state.store.saveProforma(q.id, JSON.parse(JSON.stringify(q))); PF.list.push(q);
+      }
+      p.group = g; p.versions = null; p.vi = 0; delete p.chosen;
+      await state.store.saveProforma(p.id, JSON.parse(JSON.stringify(p)));
+    } catch (e) { console.warn("Couldn't split the versions", e); }
   }
 }
 function pfQueueSave() { PF.dirty = true; pfSaveTag(); clearTimeout(PF.timer); PF.timer = setTimeout(pfSaveNow, 1200); }
 async function pfSaveNow() {
   clearTimeout(PF.timer); const p = pfCur(); if (!p || !PF.dirty) return;
-  pfVSync(p); const c = pfCalc(p);
+  p.versions = null; p.group = pfGroup(p); const c = pfCalc(p);
   p.updatedAt = new Date().toISOString(); p.updatedBy = state.user?.name || "";
   p.sum = { revenue: c.revenue, feeMonth: c.feeMonth, gpPct: c.gpPct, niPct: c.niPct, hpw: c.hpw, hpm: c.hpm, months: c.months, status: pfStatus(p) };   // snapshot for people without the rates
   try { await state.store.saveProforma(p.id, JSON.parse(JSON.stringify(p))); PF.dirty = false; pfSaveTag(); }
@@ -10172,68 +10241,68 @@ function pfListHtml() {
   const invDue = rows.flatMap((r) => (["signed", "active"].includes(r.st) ? pfInvoices(r.p) : []).filter((i) => !i.sent && i.d <= in7));
   const F = { open: ["In progress", (r) => !["active", "ended"].includes(r.st)], approve: ["Needs approval", (r) => ["submitted", "director"].includes(r.st)], active: ["Active", (r) => r.st === "active"], all: ["All", () => true] };
   const q = PF.q.trim().toLowerCase();
-  const list = rows.filter(F[PF.f][1]).filter((r) => !q || `${r.p.f?.client} ${r.p.f?.sales} ${r.p.f?.service}`.toLowerCase().includes(q)).sort((a, b) => String(b.p.updatedAt || b.p.createdAt).localeCompare(String(a.p.updatedAt || a.p.createdAt)));
+  const list = rows.filter(F[PF.f][1]).filter((r) => !q || `${pfName(r.p)} ${r.p.f?.sales} ${r.p.f?.service}`.toLowerCase().includes(q)).sort((a, b) => String(b.p.updatedAt || b.p.createdAt).localeCompare(String(a.p.updatedAt || a.p.createdAt)));
   const kpi = (n, l) => `<div class="sd-kpi hb-kpi"><b>${n}</b><span>${l}</span></div>`;
   // agreements per client (Kristin: two agreements for one client must stay visible separately)
   const byClient = {}; rows.filter((r) => ["signed", "active"].includes(r.st)).forEach((r) => { const k = (r.p.f?.client || "").trim(); if (k) (byClient[k] = byClient[k] || []).push(r); });
   const multi = Object.entries(byClient).filter(([, a]) => a.length > 1);
   const waiting = rows.filter((r) => pfNeedsApproval(r.p));
-  const tabs = `<div class="pf-vtabs"><button type="button" class="${PF.lv !== "approve" ? "is-on" : ""}" data-pf-lv="all">All pro formas</button><button type="button" class="${PF.lv === "approve" ? "is-on" : ""}" data-pf-lv="approve">Approvals${waiting.length ? ` <em>${waiting.length}</em>` : ""}</button></div>`;
+  const tabs = `<div class="pf-vtabs"><button type="button" class="${PF.lv !== "approve" ? "is-on" : ""}" data-pf-lv="all">All proposals</button><button type="button" class="${PF.lv === "approve" ? "is-on" : ""}" data-pf-lv="approve">Approvals${waiting.length ? ` <em>${waiting.length}</em>` : ""}</button></div>`;
   if (PF.lv === "approve") return pfApprovalsHtml(waiting, tabs);
-  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Pro forma</h1><p class="hero-sub">Price a client, get it approved, send the contract and keep everyone on the same page.</p></div>
-      <div class="hb-headr">${state.isOwner ? `<button type="button" class="btn btn-ghost" data-pf-rates>${svgI('<path d="M4 6h16M4 12h10M4 18h6"/>', 16)}Rates</button>` : ""}<button type="button" class="btn btn-primary" data-pf-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}New pro forma</button></div></header>
+  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Proposal Pro Forma</h1><p class="hero-sub">Price a client, get it approved, send the contract and keep everyone on the same page.</p></div>
+      <div class="hb-headr">${state.isSuper ? `<button type="button" class="btn btn-ghost" data-pf-rates>${svgI('<path d="M4 6h16M4 12h10M4 18h6"/>', 16)}Rates</button>` : ""}<button type="button" class="btn btn-primary" data-pf-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}New proposal</button></div></header>
     <section class="sd-kpis">${kpi(rows.filter((r) => ["submitted", "director"].includes(r.st)).length, "Waiting for approval")}${kpi(rows.filter((r) => ["ceo", "contract"].includes(r.st)).length, "Contracts to send or out")}${kpi(rows.filter((r) => r.st === "active").length, "Active agreements")}${kpi(ending.length, "Ending in 30 days")}${kpi(invDue.length, "Invoices due this week")}</section>
     <div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${PF.f === k ? " is-on" : ""}" data-pf-f="${k}">${l}<span>${rows.filter(fn).length}</span></button>`).join("")}</div>
       <label class="sd-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}<input id="pf-q" type="search" placeholder="Search clients…" value="${esc(PF.q)}" autocomplete="off" /></label></div>
     <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table pf-table"><thead><tr><th>Client</th><th>Service</th><th>Start</th><th class="hb-r">Hrs / week</th><th class="hb-r">Months</th><th class="hb-r">Per month</th><th class="hb-r">GP %</th><th class="hb-r">Net %</th><th>Status</th></tr></thead><tbody>
-      ${list.map(({ p, c, st }) => { const ck = pfChecks(p, c); return `<tr data-pf-open="${esc(p.id)}" tabindex="0"><td><b>${esc(p.f?.client || "Untitled")}</b><small class="hb-sub">${esc([p.f?.business, p.ret?.on ? "Returning client" : "", p.f?.sales, (p.versions || []).length > 1 ? `${p.versions.length} versions` : ""].filter(Boolean).join(" · "))}</small></td>
+      ${list.map(({ p, c, st }) => { const ck = pfChecks(p, c); const sib = pfSiblings(p).length; return `<tr data-pf-open="${esc(p.id)}" tabindex="0"><td><b>${esc(pfName(p))}</b><small class="hb-sub">${esc([p.f?.business, p.ret?.on ? "Returning client" : "", p.f?.sales, sib > 1 ? `${sib} versions` : ""].filter(Boolean).join(" · "))}</small></td>
         <td>${esc(p.f?.service || "—")}</td><td class="sd-nowrap">${esc(pfDate(p.f?.start)) || "—"}</td><td class="hb-r">${c.hpw ? hbH(c.hpw) : "—"}</td><td class="hb-r">${c.months || "—"}</td><td class="hb-r">${c.feeMonth ? pfMoney(c.feeMonth, 0) : "—"}</td>
         <td class="hb-r ${c.gpPct !== null && c.gpPct < PF_TARGET.gp ? "is-neg" : ""}">${pfPct(c.gpPct)}</td><td class="hb-r ${c.niPct !== null && c.niPct < PF_TARGET.ni ? "is-neg" : ""}">${pfPct(c.niPct)}</td>
-        <td>${sdChip(PF_ST[st][0], PF_ST[st][1])}${st === "draft" && !ck.canSubmit ? `<small class="hb-sub">${ck.miss.length} required missing</small>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`
-      : `<div class="pf-empty"><p>${PF.list.length ? "Nothing here." : "No pro formas yet."}</p><button type="button" class="btn btn-primary" data-pf-new>Start the first one</button>${state.isOwner ? `<button type="button" class="btn btn-ghost" data-pf-rates>Import from the Excel template</button>` : ""}</div>`}</section>
+        <td>${sdChip(PF_ST[st][0], PF_ST[st][1])}${p.creq ? ` <span class="pf-flag" title="Contract requested by ${esc(p.creq.by || "")}">${svgI('<path d="M5 21V4h11l-1.5 4L16 12H5"/>', 12)}Contract</span>` : ""}${st === "draft" && !ck.canSubmit ? `<small class="hb-sub">${ck.miss.length} required missing</small>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`
+      : `<div class="pf-empty"><p>${PF.list.length ? "Nothing here." : "No proposals yet."}</p><button type="button" class="btn btn-primary" data-pf-new>Start the first one</button>${state.isOwner ? `<button type="button" class="btn btn-ghost" data-pf-rates>Import from the Excel template</button>` : ""}</div>`}</section>
     ${multi.length ? `<section class="sd-card pf-agr"><h3>Clients with more than one agreement</h3><p class="sd-cap">Each agreement keeps its own hours and months, so nobody has to dig through email to know what was sold.</p>${multi.map(([cl, a]) => `<div class="pf-agr-r"><b>${esc(cl)}</b><span>${a.map((r) => `<button type="button" data-pf-open="${esc(r.p.id)}">${hbH(r.c.hpw)} h/wk × ${r.c.months} mo · from ${esc(pfDate(r.p.f?.start))}</button>`).join("")}</span></div>`).join("")}</section>` : ""}`;
 }
 
 // Example pro forma waiting for approval (to test Aaron's view). Clearly marked; delete it like any other.
 function pfSample() {
-  const p = pfNew(); p.versions = null; const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));   // next Monday
-  Object.assign(p, { sample: true,
+  const p = pfNew(); const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));   // next Monday
+  Object.assign(p, { sample: true, group: "sample-" + p.id,
     f: { client: "Sunrise Heating & Air (EXAMPLE)", contact: "Mike", business: "Home Services", service: "Fractional", start: hbIso(d), minMonths: "3", sales: "Drew Epperson", director: "", ceo: "" },
-    rev: { rate: 125, months: "", placeQty: 0, placeRate: 0, hourQty: 0, hourRate: 0, onceQty: 0, onceRate: 0, salary: 65000, roles: "" },
-    positions: [{ title: "HVAC Service Technician", count: 2 }, { title: "Customer Service Rep", count: 1 }], hpw: 15,
+    rev: { rate: 125, months: "", placeQty: 0, placeRate: 0, hourQty: 0, hourRate: 0, onceQty: 0, onceRate: 0, salary: "", roles: "" },
+    positions: [{ title: "HVAC Service Technician", count: 2, salary: 65000 }, { title: "Customer Service Rep", count: 1, salary: 42000 }], hpw: 15,
     labor: { ...Object.fromEntries(PF_LAB.map(([k]) => [k, 0])), am: 30, php1: 34.95 },
     tech: { jeanieCalls: 100, jeanieMonths: null, geoMonths: 0, jazzMonths: 0, assessUsage: 0, assessMonths: null, phoneUsage: 0, phoneMonths: null, indeedDays: 5, indeedMonths: null },
     oh: null, rebate: 0.07,
-    services: [{ name: "Recruiting Only (Full-Cycle Recruitment)", amount: "3 months", status: "todo" }, { name: "Jeanie AI", amount: "3 months", status: "todo" }, { name: "Sponsored Job Ads: Recruitment Marketing", amount: "", status: "todo" }],
+    services: [{ name: "Recruiting Only (Full-Cycle Recruitment)", amount: "3 months", status: "todo" }, { name: "Jeanie AI", amount: "3 months", status: "todo" }, { name: "Sponsored Job Ads: Recruitment Marketing", amount: "3 months", status: "todo" }],
+    specialNotes: "Client wants weekly check-ins on Mondays.",
     notes: "Example to test the approval view. Delete it when you're done.",
     flow: { submitted: { by: "Drew Epperson", at: new Date().toISOString() } } });
-  pfVEnsure(p); p.versions[0].label = "3 month fractional";
-  const six = { ...pfVSnap(p), minMonths: "6", hpw: 12, labor: { ...p.labor, am: 24, php1: 27.96 } }; six.tech = { ...six.tech };
-  p.versions.push({ id: "v2", label: "6 month fractional", data: six });
-  return p;
+  const six = JSON.parse(JSON.stringify(p)); six.id = p.id + "b"; six.f.minMonths = "6"; six.hpw = 12; six.labor = { ...p.labor, am: 24, php1: 27.96 }; six.services = p.services.map((x) => ({ ...x, amount: "6 months" }));
+  return [p, six];
 }
-async function pfAddSample() { const p = pfSample(); PF.list.unshift(p); PF.id = p.id; PF.dirty = true; await pfSaveNow(); PF.lv = "approve"; PF.view = "list"; renderPf(); toast("Example added: Sunrise Heating & Air", "var(--s-done)"); }
+async function pfAddSample() { const arr = pfSample(); for (const p of arr) { PF.list.unshift(p); PF.id = p.id; PF.dirty = true; await pfSaveNow(); } PF.lv = "approve"; PF.view = "list"; renderPf(); toast("Example added: Sunrise Heating & Air (3 and 6 months)", "var(--s-done)"); }
 
 /* --- Aaron's approval view: everything he needs to say yes or no, on one card --- */
 function pfApprovalsHtml(waiting, tabs) {
   const me = pfIsApprover();
   const card = ({ p, c }) => { const ck = pfChecks(p, c); const bad = ck.list.filter((x) => !x.ok); const sub = p.flow?.submitted;
     return `<article class="pf-ap" data-pf-card="${esc(p.id)}">
-      <div class="pf-ap-h"><div><h3>${esc(p.f?.client || "Untitled")}${p.sample ? ` <span class="pf-ex">Example</span>` : ""}</h3><small>${esc([p.f?.service, p.f?.business, p.ret?.on ? "Returning client" : ""].filter(Boolean).join(" · "))}</small></div><small>Sent by ${esc(sub?.by || p.f?.sales || "—")} · ${esc(pfDate(sub?.at))}</small></div>
+      <div class="pf-ap-h"><div><h3>${esc(pfName(p))}${p.sample ? ` <span class="pf-ex">Example</span>` : ""}</h3><small>${esc([p.f?.service, p.f?.business, p.ret?.on ? "Returning client" : ""].filter(Boolean).join(" · "))}</small></div><small>Sent by ${esc(sub?.by || p.f?.sales || "—")} · ${esc(pfDate(sub?.at))}</small></div>
       <div class="pf-ap-n"><div><span>Per month</span><b>${pfMoney(c.feeMonth, 0)}</b><small>${pfMoney(pfN(p.rev?.rate), 0)}/hr × ${hbH(c.hpw)} h/wk</small></div><div><span>Months</span><b>${c.months}</b><small>starts ${esc(pfDate(p.f?.start))}</small></div><div><span>Total revenue</span><b>${pfMoney(c.revenue, 0)}</b></div>
         <div class="${c.gpPct >= PF_TARGET.gp ? "is-ok" : "is-bad"}"><span>Gross profit</span><b>${pfPct(c.gpPct)}</b><small>needs 50%+</small></div><div class="${c.niPct >= PF_TARGET.ni ? "is-ok" : "is-bad"}"><span>Net income</span><b>${pfPct(c.niPct)}</b><small>${pfMoney(c.ni, 0)} · needs 15.5%+</small></div></div>
-      ${(p.versions || []).length > 1 ? `<table class="pf-t pf-ap-v"><thead><tr><th>Version</th><th class="hb-r">Per month</th><th class="hb-r">Months</th><th class="hb-r">Revenue</th><th class="hb-r">Gross profit</th><th class="hb-r">Net income</th></tr></thead><tbody>${p.versions.map((v, i) => { const vc = pfCalc(pfVView(p, i)); return `<tr class="${i === p.vi ? "is-cur" : ""}"><td>${esc(v.label)}</td><td class="hb-r">${pfMoney(vc.feeMonth, 0)}</td><td class="hb-r">${vc.months}</td><td class="hb-r">${pfMoney(vc.revenue, 0)}</td><td class="hb-r ${vc.gpPct >= PF_TARGET.gp ? "is-pos" : "is-neg"}">${pfPct(vc.gpPct)}</td><td class="hb-r ${vc.niPct >= PF_TARGET.ni ? "is-pos" : "is-neg"}">${pfPct(vc.niPct)}</td></tr>`; }).join("")}</tbody></table><p class="pf-ap-note">The client picks one. Approving approves every version shown.</p>` : ""}
+      ${pfSiblings(p).length > 1 ? `<p class="pf-ap-note">Other versions: ${pfSiblings(p).filter((x) => x !== p).map((x) => `${esc(pfMonthsLabel(x) || "—")} (${esc(PF_ST[pfStatus(x)][0].toLowerCase())})`).join(", ")}. Each version is approved on its own.</p>` : ""}
+      ${p.specialNotes ? `<p class="pf-note-y is-ro">${esc(p.specialNotes)}</p>` : ""}
       <p class="pf-ap-d">${esc([pfPosList(p).join(", "), (p.services || []).filter((s) => s.name).map((s) => s.name.replace(/: Recruitment Marketing$/, "")).join(", ")].filter(Boolean).join(" · ") || "—")}</p>
       ${bad.length ? `<ul class="pf-checks">${bad.map((x) => `<li class="is-warn">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="pf-ap-ok">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}Meets every rule</p>`}
       <div class="pf-ap-a"><button type="button" class="pf-link" data-pf-open="${esc(p.id)}">See everything</button>${me ? `<span class="pf-ap-back" hidden><input class="pf-in" type="text" placeholder="What should change?" data-pf-backnote /><button type="button" class="btn btn-ghost" data-pf-backok="${esc(p.id)}">Send back</button></span><button type="button" class="btn btn-ghost" data-pf-backopen>Send back</button><button type="button" class="btn btn-primary" data-pf-approveid="${esc(p.id)}">Approve</button>` : `<span class="pf-wait">Only Aaron can approve</span>`}</div>
     </article>`; };
-  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Approvals</h1><p class="hero-sub">${me ? "Pro formas waiting for your OK. Everything you need is on each card." : "Pro formas waiting for Aaron."}</p></div>${state.isOwner ? `<div class="hb-headr"><button type="button" class="btn btn-ghost" data-pf-sample>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add an example</button></div>` : ""}</header>
+  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Approvals</h1><p class="hero-sub">${me ? "Proposals waiting for your OK. Everything you need is on each card." : "Proposals waiting for Aaron."}</p></div>${state.isOwner ? `<div class="hb-headr"><button type="button" class="btn btn-ghost" data-pf-sample>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add an example</button></div>` : ""}</header>
     ${waiting.length ? `<div class="pf-aps">${waiting.map(card).join("")}</div>` : `<div class="sd-card pf-empty"><p>Nothing is waiting for approval.</p></div>`}`;
 }
 
 /* --- editor --- */
-const pfIn = (path, val, o = {}) => `<input class="pf-in${o.cls ? " " + o.cls : ""}" ${o.type === "text" || o.type === "date" ? `type="${o.type}"` : `type="number" step="any" inputmode="decimal"`} data-pf="${path}" value="${esc(val ?? "")}"${o.ph ? ` placeholder="${esc(o.ph)}"` : ""}${o.req ? " data-req" : ""} aria-label="${esc(o.label || path)}" />`;
-const pfSel = (path, val, opts, o = {}) => `<select class="pf-in" data-pf="${path}"${o.req ? " data-req" : ""} aria-label="${esc(o.label || path)}"><option value="">${esc(o.ph || "Choose…")}</option>${opts.map((x) => { const [v, l] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(v)}"${String(v) === String(val ?? "") ? " selected" : ""}>${esc(l)}</option>`; }).join("")}</select>`;
+const pfIn = (path, val, o = {}) => `<input class="pf-in${o.cls ? " " + o.cls : ""}" ${o.type === "text" || o.type === "date" ? `type="${o.type}"` : `type="number" step="any" inputmode="decimal" min="${o.min ?? 0}"`} data-pf="${path}" value="${esc(val ?? "")}"${o.ph ? ` placeholder="${esc(o.ph)}"` : ""}${o.req ? " data-req" : ""} aria-label="${esc(o.label || path)}" />`;
+const pfSel = (path, val, opts, o = {}) => { if (val !== "" && val !== null && val !== undefined && !opts.some((x) => String(Array.isArray(x) ? x[0] : x) === String(val))) opts = [...opts, val]; return `<select class="pf-in" data-pf="${path}"${o.req ? " data-req" : ""} aria-label="${esc(o.label || path)}"><option value="">${esc(o.ph || "Choose…")}</option>${opts.map((x) => { const [v, l] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(v)}"${String(v) === String(val ?? "") ? " selected" : ""}>${esc(l)}</option>`; }).join("")}</select>`; };
 const pfOut = (k, txt = "") => `<span data-pfo="${k}">${txt}</span>`;
 function pfSec(id, title, sub, body, views) {
   const open = PF.open[id] !== undefined ? PF.open[id] !== false : !PF_CLOSED.includes(id);
@@ -10245,29 +10314,31 @@ function pfEditHtml(p) {
   const x = (attr) => `<button type="button" class="hbs-cx" ${attr} aria-label="Remove" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button>`;
   const shown = (val) => val !== 0 && val !== undefined && val !== null;   // "" = just added, still empty
   // 1 · Client
-  const client = `<div class="pf-grid pf-grid-3">
+  const pdLink = p.pd?.id ? `<div class="pf-pdl">${svgI('<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>', 14)}<span>From Pipedrive: <b>${esc(p.pd.title || "")}</b>${p.pd.stage ? ` · ${esc(p.pd.stage)}` : ""}</span>${p.links?.pipedrive ? `<a href="${esc(p.links.pipedrive)}" target="_blank" rel="noopener">Open deal</a>` : ""}<button type="button" class="pf-link" data-pf-pdclear>Change</button></div>`
+    : `<div class="pf-pd"><label class="sd-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}<input id="pf-pdq" type="search" placeholder="Fill from Pipedrive: search a deal or company…" autocomplete="off" /></label><div class="pf-pdr" id="pf-pdr" hidden></div></div>`;
+  const posRows = pfPos(p);
+  const client = `${pdLink}<div class="pf-grid pf-grid-3">
       ${field("Client name", pfIn("f.client", f.client, { type: "text", req: 1, label: "Client name" }), { req: 1 })}
       ${field("Type of business", pfSel("f.business", f.business, PF_DD.business, { req: 1 }), { req: 1 })}
       ${field("Type of service", pfSel("f.service", f.service, PF_DD.service, { req: 1 }), { req: 1 })}
       ${field("Start date", pfIn("f.start", f.start, { type: "date", req: 1 }), { req: 1 })}
-      ${field("Minimum months", pfIn("f.minMonths", f.minMonths, { req: 1, ph: "3" }), { req: 1 })}
+      ${field("Minimum months", pfIn("f.minMonths", f.minMonths, { req: 1, ph: "3", min: PF_MINMONTHS, label: "Minimum months" }), { req: 1, hint: "3 or more" })}
       ${field("Sales person", pfSel("f.sales", f.sales, PF_DD.sales, { req: 1 }), { req: 1 })}
-    </div>
-    <div class="pf-grid pf-grid-3">
       ${field("Client contact", pfIn("f.contact", f.contact, { type: "text", ph: "First name, for emails" }))}
-      ${field("Average salary", pfIn("rev.salary", v.salary, { ph: "100000" }))}
-      <div class="pf-hrs-o pf-roles"><span>Roles</span><b>${pfRoles(p) || "—"}</b><small>% of total cost: ${pfOut("pctCost")}</small></div>
     </div>
-    <div class="pf-pos"><div class="pf-posh"><span class="pf-lbl">Position</span><span class="pf-lbl">How many</span></div>${pfPos(p).map((ps, i) => `<div class="pf-posr">${pfIn(`positions.${i}.title`, ps.title, { type: "text", ph: i ? "" : "e.g. Plumbing tech", label: "Position" })}${pfIn(`positions.${i}.count`, ps.count, { cls: "is-sm", ph: "1", label: "How many" })}${x(`data-pf-posrm="${i}"`)}</div>`).join("")}<button type="button" class="hbs-addl" data-pf-posadd>+ Add position</button></div>
+    <div class="pf-pos"><div class="pf-posh"><span class="pf-lbl">Position</span><span class="pf-lbl">How many</span><span class="pf-lbl">Salary (each)</span><span class="pf-lbl hb-r">Total</span></div>${posRows.map((ps, i) => `<div class="pf-posr">${pfIn(`positions.${i}.title`, ps.title, { type: "text", ph: i ? "" : "e.g. Plumbing tech", label: "Position" })}${pfIn(`positions.${i}.count`, ps.count, { cls: "is-sm", ph: "1", label: "How many" })}<input class="pf-in is-money" type="text" inputmode="numeric" data-pf-money="positions.${i}.salary" value="${esc(pfMonIn(ps.salary))}" placeholder="$65,000" aria-label="Salary" /><b class="hb-r pf-post">${pfOut("pos_" + i)}</b>${x(`data-pf-posrm="${i}"`)}</div>`).join("")}<button type="button" class="hbs-addl" data-pf-posadd>+ Add position</button>
+      <div class="pf-posf"><span>Roles <b class="pf-roles-n">${pfRoles(p) || "—"}</b></span><span>Total salary cost <b>${pfOut("salaryTotal")}</b></span><span>% of total cost <b>${pfOut("pctCost")}</b></span></div></div>
     <label class="pf-tog"><input type="checkbox" data-pf="ret.on"${p.ret?.on ? " checked" : ""} /><span>Returning / continuing client</span></label>`;
-  // 2 · Services
-  const svc = `<div class="pf-svc">${(p.services || []).map((s, i) => `<div class="pf-svcr">${pfSel(`services.${i}.name`, s.name, PF_DD.offerings, { ph: "Choose a service…" })}${pfIn(`services.${i}.amount`, s.amount, { type: "text", ph: "Months or $", label: "Amount" })}
-      <span class="pf-seg" data-pfv="full am dir">${[["todo", "To do"], ["doing", "In progress"], ["done", "Done"]].map(([k, l]) => `<button type="button" class="${(s.status || "todo") === k ? "is-on is-" + k : ""}" data-pf-svcst="${i}:${k}">${l}</button>`).join("")}</span>${x(`data-pf-svcrm="${i}"`)}</div>`).join("")}
-    <button type="button" class="hbs-addl" data-pf-svcadd>+ Add service</button></div>`;
+  // 2 · Services (months default to the minimum months; can be changed per service)
+  const svcPh = `${pfN(f.minMonths) || PF_MINMONTHS} months`;
+  const svc = `<div class="pf-svc">${(p.services || []).map((s, i) => `<div class="pf-svcr">${pfSel(`services.${i}.name`, s.name, PF_DD.offerings.filter((o) => o !== "Special Notes"), { ph: "Choose a service…" })}${pfIn(`services.${i}.amount`, s.amount, { type: "text", ph: svcPh, label: "Months or $" })}
+      <span class="pf-seg" data-pfv="full am dir">${[["todo", "To do"], ["done", "Done"]].map(([k, l]) => `<button type="button" class="${((s.status === "done" ? "done" : "todo")) === k ? "is-on is-" + k : ""}" data-pf-svcst="${i}:${k}">${l}</button>`).join("")}</span>${x(`data-pf-svcrm="${i}"`)}</div>`).join("")}
+    <button type="button" class="hbs-addl" data-pf-svcadd>+ Add service</button>
+    <label class="pf-note-y"><span>Special notes</span><textarea class="pf-in pf-ta" rows="3" data-pf="specialNotes" placeholder="Anything special the team must see (shows in yellow everywhere)">${esc(p.specialNotes || "")}</textarea></label></div>`;
   // 3 · Hours & team (only the roles that are used)
   const labRows = c.lab.filter((r) => shown(p.labor?.[r.k]));
   const labFree = c.lab.filter((r) => !shown(p.labor?.[r.k]));
-  const hours = `<div class="pf-hrs">${field("Hours per week", pfIn("hpw", p.hpw, { ph: "12", req: 1 }), { req: 1 })}<div class="pf-hrs-o"><span>Per month</span><b>${pfOut("hpm")}</b><small>× 4.33</small></div><div class="pf-hrs-o"><span>Left to assign</span><b data-pfo-cls="unassigned">${pfOut("unassigned")}</b><small>must be 0</small></div></div>
+  const hours = `<div class="pf-hrs">${field("Hours per week", pfIn("hpw", p.hpw, { ph: "12", req: 1 }), { req: 1 })}<div class="pf-hrs-o"><span>Per month</span><b data-pfo-cls="hpm">${pfOut("hpm")}</b><small>× 4.33 · max ${PF_MAXHRS}</small></div><div class="pf-hrs-o"><span>Left to assign</span><b data-pfo-cls="unassigned">${pfOut("unassigned")}</b><small>must be 0</small></div><div class="pf-hrs-o"><span>Team total</span><b data-pfo-cls="labHrs">${pfOut("labHrs")}</b><small>of ${PF_MAXHRS} max a month</small></div></div>
     <table class="pf-t pf-lab"><thead><tr><th>Who works it</th><th class="hb-r">Hours / month</th><th class="hb-r pf-cost">Cost</th><th></th></tr></thead><tbody>
       ${labRows.map((r) => `<tr><td>${esc(r.label)}${/^php/.test(r.k) ? ` <i class="pf-tip" title="Aaron: cannot exceed 50–55% of all work being done by PHP">i</i>` : ""}</td><td class="hb-r">${pfIn(`labor.${r.k}`, p.labor?.[r.k], { cls: "is-sm", ph: "0", label: r.label })}</td><td class="hb-r pf-cost">${pfOut("lab_" + r.k)}</td><td>${x(`data-pf-labrm="${r.k}"`)}</td></tr>`).join("") || `<tr><td colspan="4" class="pf-muted">Add who will work the hours.</td></tr>`}
     </tbody></table>
@@ -10290,19 +10361,19 @@ function pfEditHtml(p) {
       <table class="pf-t pf-cost"><thead><tr><th>Technology & sourcing</th><th class="hb-r">Usage</th><th class="hb-r">Months</th><th class="hb-r">Total</th><th></th></tr></thead><tbody>
         ${techOn.map(([k, l, u, m, ul, tip]) => `<tr><td>${l}${tip ? ` <i class="pf-tip" title="${esc(tip)}">i</i>` : ""}</td><td class="hb-r">${u ? pfIn("tech." + u, t[u], { cls: "is-xs", ph: "0", label: ul }) : `<span class="pf-muted">${k === "jazz" ? "Yearly" : "Monthly"}</span>`}</td><td class="hb-r">${u ? mIn("tech." + m, t[m]) : pfIn("tech." + m, t[m], { cls: "is-xs", ph: "0", label: "Months" })}</td><td class="hb-r">${pfOut(techTotal(k))}</td><td>${x(`data-pf-techrm="${u || ""}|${m}"`)}</td></tr>`).join("") || `<tr><td colspan="5" class="pf-muted">None</td></tr>`}
       </tbody></table>
-      <div class="pf-adds">${other.length > otherOn.length ? `<select class="pf-add" data-pf-addoth><option value="">+ Other revenue…</option>${other.filter((o) => !otherOn.includes(o)).map(([k, l, q, r]) => `<option value="${q}|${r}">${l}</option>`).join("")}</select>` : ""}${techOff.length ? `<select class="pf-add pf-cost" data-pf-addtech><option value="">+ Technology or sourcing…</option>${techOff.map(([k, l, u, m]) => `<option value="${u || ""}|${m}">${l}</option>`).join("")}</select>` : ""}</div>
+      <div class="pf-adds">${techOff.length ? `<select class="pf-add pf-cost" data-pf-addtech><option value="">+ Technology or sourcing…</option>${techOff.map(([k, l, u, m]) => `<option value="${u || ""}|${m}">${l}</option>`).join("")}</select>` : ""}</div>
       <table class="pf-t pf-pl pf-cost"><tbody>
         <tr><td>Total revenue</td><td class="hb-r">${pfOut("revenue")}</td></tr>
         <tr><td>Cost of sales <small>team + technology + sourcing</small></td><td class="hb-r">− ${pfOut("cos")}</td></tr>
         <tr class="pf-tot"><td>Gross profit</td><td class="hb-r">${pfOut("gp")} · <b data-pfo-cls="gpPct">${pfOut("gpPct")}</b></td></tr>
-        <tr><td>Overhead ${pfSel("oh", p.oh ?? "", [0.25, 0.3, 0.35, 0.4, 0.45, 0.5].map((x) => [x, pfPct(x, 0)]), { ph: pfPct(R.overhead, 0) })} <small>of revenue</small> <i class="pf-tip" title="Aaron: this should become a dollar amount of the expected overhead, then a fraction based on hours assigned to the project ÷ estimated hours for the year.">i</i></td><td class="hb-r">− ${pfOut("oh")}</td></tr>
-        <tr><td>Rebates & commission ${pfSel("rebate", p.rebate ?? "", PF_DD.rebate.map((x) => [x, pfPct(x)]), { ph: "%" })} <small>of the fee</small> <i class="pf-tip" title="Drew's commission, plus CertainPath / Nexstar rebates for leads they send">i</i></td><td class="hb-r">− ${pfOut("rebate")}</td></tr>
+        <tr><td>Overhead <small>${pfPct(c.ohPct, 0)} of revenue · set in Rates</small></td><td class="hb-r">− ${pfOut("oh")}</td></tr>
+        <tr><td>Rebates & commission <span class="pf-pctin"><input class="pf-in is-xs" type="number" step="0.1" min="0" inputmode="decimal" data-pf-pct="rebate" value="${esc(p.rebate === null || p.rebate === undefined || p.rebate === "" ? "" : Number((pfN(p.rebate) * 100).toFixed(2)))}" placeholder="${esc(String(Number((pfN(R.rebate) * 100).toFixed(2)) || 6))}" aria-label="Rebates and commission %" /><em>%</em></span> <small>of the fee</small> <i class="pf-tip" title="Drew's commission, plus CertainPath / Nexstar rebates for leads they send">i</i></td><td class="hb-r">− ${pfOut("rebate")}</td></tr>
         <tr class="pf-tot is-big"><td>Net income</td><td class="hb-r">${pfOut("ni")} · <b data-pfo-cls="niPct">${pfOut("niPct")}</b></td></tr>
       </tbody></table></div>`;
-  // Returning client
-  const ret = p.ret?.on ? `<div class="pf-retbox"><div class="pf-grid pf-grid-3">${field("Returning client · select type", pfSel("ret.type", p.ret.type, PF_DD.returnType), { hint: "Email notification, addendum or contract" })}${field("Date of last contract", pfIn("ret.last", p.ret.last, { type: "date" }))}${field("Additional services", pfIn("ret.extra", p.ret.extra, { type: "text", ph: "Optional" }))}</div>
+  // Returning / continuing client: its own section (where "Emails to send" was), only when the box is checked
+  const ret = `<div class="pf-grid pf-grid-3">${field("Returning client · select type", pfSel("ret.type", p.ret?.type, PF_DD.returnType), { hint: "Email notification, addendum or contract" })}${field("Date of last contract", pfIn("ret.last", p.ret?.last, { type: "date" }))}${field("Additional services", pfIn("ret.extra", p.ret?.extra, { type: "text", ph: "Optional" }))}</div>
       <div class="pf-lang"><div class="pf-lang-h"><span>Language for returning clients <small>To be completed by VP Operations · months and dollars spelled out so the client can't say they didn't agree</small></span><span><button type="button" class="btn btn-ghost" data-pf-langgen>Write it for me</button><button type="button" class="btn btn-ghost" data-pf-copy>Copy</button></span></div>
-      <textarea class="pf-in pf-ta" rows="8" data-pf="ret.text" placeholder="Choose the type, then “Write it for me”. Edit anything before sending.">${esc(p.ret.text || "")}</textarea></div></div>` : "";
+      <textarea class="pf-in pf-ta" rows="8" data-pf="ret.text" placeholder="Choose the type, then “Write it for me”. Edit anything before sending.">${esc(p.ret?.text || "")}</textarea></div>`;
   // Months: hours to schedule + invoices in one table
   const inv = pfInvoices(p), today = pfToday();
   const months = inv.length ? `<p class="sd-cap">Put one month at a time in the scheduler. Invoices go out on the start date and the same day each month, due in 14 days. Minimum term ends ${esc(pfDate(pfEnd(p)) || "—")}.</p>
@@ -10313,7 +10384,9 @@ function pfEditHtml(p) {
   const tab = PF.mail || "team";
   const mail = `<div class="pf-mtabs"><button type="button" class="${tab === "team" ? "is-on" : ""}" data-pf-mtab="team">For everyone</button><button type="button" class="${tab === "dir" ? "is-on" : ""}" data-pf-mtab="dir" data-pfv="full dir">Pricing · directors only</button><button type="button" class="btn btn-ghost" data-pf-copymail="${tab}">Copy</button></div>
     <p class="sd-cap">${tab === "team" ? "Holly, Jeff, account managers, recruiters and Jacqueline." : "Directors and the contract request group. Aaron doesn't want this shared with account managers."}</p><pre class="pf-pre" id="pf-mail-${tab}">${esc(tab === "team" ? pfMailTeam(p, c) : pfMailDir(p, c))}</pre>`;
-  const links = `<div class="pf-grid pf-grid-3">${field("Client folder", pfIn("links.client", p.links?.client, { type: "text", ph: "Link" }))}${field("Executive team folder", pfIn("links.exec", p.links?.exec, { type: "text", ph: "Link" }))}${field("Pipedrive deal", pfIn("links.pipedrive", p.links?.pipedrive, { type: "text", ph: "Link" }))}</div>
+  const retSec = `${ret}<h4 class="pf-subh">Emails to send</h4>${mail}`;
+  const openA = (u) => (/^https?:\/\//.test(u || "") ? ` <a class="pf-open" href="${esc(u)}" target="_blank" rel="noopener">Open</a>` : "");
+  const links = `<div class="pf-grid pf-grid-2">${field(`Client folder${openA(p.links?.client)}`, pfIn("links.client", p.links?.client, { type: "text", ph: "Filled from Pipedrive" }))}${field(`Pipedrive deal${openA(p.links?.pipedrive)}`, pfIn("links.pipedrive", p.links?.pipedrive, { type: "text", ph: "Filled from Pipedrive" }))}</div>
     ${field("Notes", `<textarea class="pf-in pf-ta" rows="3" data-pf="notes" placeholder="Anything the team should know">${esc(p.notes || "")}</textarea>`, { wide: 1 })}`;
   // header: one next-step button + progress strip
   const fl = p.flow || {}, nextI = PF_STEPS.findIndex(([k]) => !fl[k]), next = PF_STEPS[nextI];
@@ -10324,9 +10397,10 @@ function pfEditHtml(p) {
   const chk = pfChecks(p, c), bad = chk.list.filter((k) => !k.ok);
   const AS = [["full", "Everything"], ["sales", "Sales"], ["dir", "Directors"], ["am", "Account managers"], ["acct", "Accounting"]];
   return `<header class="pf-top"><button type="button" class="hcard-btn" data-pf-back aria-label="Back to the list">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button>
-      <div class="pf-top-t"><h1>${esc(f.client || "New pro forma")}</h1><span>${sdChip(PF_ST[st][0], PF_ST[st][1])}<em id="pf-saved" class="pf-saved">Saved</em></span></div>
-      <div class="pf-top-r">${next && !fl.ended ? (["director", "ceo"].includes(next[0]) ? (pfIsApprover() ? `<button type="button" class="btn btn-ghost" data-pf-sendback>Send back</button><button type="button" class="btn btn-primary" data-pf-approve>Approve</button>` : `<span class="pf-wait">Waiting for Aaron's approval</span>`) : `<button type="button" class="btn btn-primary" data-pf-step="${next[0]}">${next[0] === "contract" && (p.versions || []).length > 1 ? `Contract sent · ${esc(p.versions[p.vi].label)}` : NEXT[next[0]]}</button>`) : ""}
+      <div class="pf-top-t"><h1>${esc(f.client ? pfName(p) : "New Proposal Pro Forma")}</h1><span>${sdChip(PF_ST[st][0], PF_ST[st][1])}${p.creq ? `<button type="button" class="pf-flag is-btn" data-pf-creq title="Contract requested by ${esc(p.creq.by || "")} · ${esc(pfDate(p.creq.at))}. Click to undo.">${svgI('<path d="M5 21V4h11l-1.5 4L16 12H5"/>', 12)}Contract requested · ${pfMoney(c.feeMonth, 0)}/mo</button>` : `<button type="button" class="pf-creq" data-pf-creq${["ceo", "contract", "signed", "active"].includes(st) ? "" : ` disabled title="Available once it's approved"`}>Contract Request</button>`}<em id="pf-saved" class="pf-saved">Saved</em></span></div>
+      <div class="pf-top-r">${next && !fl.ended ? (["director", "ceo"].includes(next[0]) ? (pfIsApprover() ? `<button type="button" class="btn btn-ghost" data-pf-sendback>Send back</button><button type="button" class="btn btn-primary" data-pf-approve>Approve</button>` : `<span class="pf-wait">Waiting for Aaron's approval</span>`) : `<button type="button" class="btn btn-primary" data-pf-step="${next[0]}">${NEXT[next[0]]}</button>`) : ""}
         <label class="pf-assel"><span>View as</span><select data-pf-assel>${AS.map(([k, l]) => `<option value="${k}"${PF.as === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+        <button type="button" class="hcard-btn pf-csvb" data-pf-csv title="Download CSV (the numbers)" aria-label="Download CSV">CSV</button>
         <button type="button" class="hcard-btn" data-pf-xlsx title="Download Excel (same layout and formulas)" aria-label="Download Excel">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}</button>
         <button type="button" class="hcard-btn pf-del" data-pf-del title="Delete" aria-label="Delete">${svgI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 16)}</button></div></header>
     ${strip}
@@ -10335,12 +10409,12 @@ function pfEditHtml(p) {
     ${p.back ? `<p class="pf-back">${svgI('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-1"/>', 15)}<span><b>Sent back by ${esc(p.back.by)} · ${esc(pfDate(p.back.at))}</b>${p.back.note ? ` “${esc(p.back.note)}”` : ""} Fix it and submit again.</span></p>` : ""}
     ${st !== "draft" && st !== "active" && st !== "ended" ? `<p class="pf-lock">${svgI('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', 15)}Submitted. If you change the numbers, the approvals should be done again.</p>` : ""}
     <div class="pf-cols"><div class="pf-main">
-      ${pfSec("client", "1 · Client", "", client + ret, "full sales dir am acct")}
+      ${pfSec("client", "1 · Client", "", client, "full sales dir am acct")}
       ${pfSec("svc", "2 · Services sold", "", svc, "full sales dir am")}
       ${pfSec("lab", "3 · Hours & team", "", hours, "full sales dir am")}
       ${pfSec("price", "4 · Price & profit", "", price, "full sales dir acct")}
       ${pfSec("months", "Months & invoices", "Hours to schedule · invoice sent · paid", months, "full dir am acct")}
-      ${pfSec("mail", "Emails to send", "Written from this pro forma", mail, "full dir")}
+      ${p.ret?.on ? pfSec("ret", "Returning / continuing client", "Language and emails to send", retSec, "full sales dir") : ""}
       ${pfSec("links", "Links & notes", "", links, "full sales dir am acct")}
     </div>
     <aside class="pf-side" data-pfv="full sales dir"><div class="pf-sum">
@@ -10350,34 +10424,39 @@ function pfEditHtml(p) {
     </div></aside></div>`;
 }
 function pfVTabsHtml(p) {
-  pfVEnsure(p); const many = p.versions.length > 1;
-  return `<div class="pf-vers"><span class="pf-vers-l">${many ? "Versions" : "Version"}</span>
-    ${p.versions.map((v, i) => { const c = pfCalc(pfVView(p, i)); const on = i === p.vi; return `<div class="pf-ver${on ? " is-on" : ""}${p.chosen === v.id ? " is-chosen" : ""}">${on ? `<input class="pf-ver-in" data-pf-vlabel value="${esc(v.label)}" aria-label="Version name" />` : `<button type="button" class="pf-ver-b" data-pf-vsel="${i}">${esc(v.label)}</button>`}
-      <small>${c.feeMonth ? pfMoney(c.feeMonth, 0) + "/mo · " : ""}${c.months || "—"} mo · <b class="${c.niPct !== null && c.niPct >= PF_TARGET.ni ? "is-pos" : c.niPct === null ? "" : "is-neg"}">${pfPct(c.niPct)}</b> net</small>${p.chosen === v.id ? `<em>Client picked</em>` : ""}
-      ${many && on ? `<button type="button" class="pf-ver-x" data-pf-vdel="${i}" title="Delete this version" aria-label="Delete this version">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 11)}</button>` : ""}</div>`; }).join("")}
-    <button type="button" class="pf-ver-add" data-pf-vadd title="Copy this version to try different months or hours">+ Add version</button></div>`;
+  const sib = pfSiblings(p);
+  return `<div class="pf-vers"><span class="pf-vers-l">${sib.length > 1 ? "Versions" : "Version"}</span>
+    ${sib.map((q) => { const c = pfCalc(q); const on = q.id === p.id; const st = pfStatus(q); return `<div class="pf-ver${on ? " is-on" : ""}">${on ? `<b class="pf-ver-b">${esc(pfMonthsLabel(q) || "Set the months")}</b>` : `<button type="button" class="pf-ver-b" data-pf-open="${esc(q.id)}">${esc(pfMonthsLabel(q) || "—")}</button>`}
+      <small>${c.feeMonth ? pfMoney(c.feeMonth, 0) + "/mo · " : ""}<b class="${c.niPct !== null && c.niPct >= PF_TARGET.ni ? "is-pos" : c.niPct === null ? "" : "is-neg"}">${pfPct(c.niPct)}</b> net · ${esc(PF_ST[st][0])}</small></div>`; }).join("")}
+    <button type="button" class="pf-ver-add" data-pf-vadd title="Make a copy to price different months or hours. It's approved on its own.">+ Add version</button></div>`;
 }
 const pfChecksHtml = (chk) => { const allOk = chk.ok; chk = { ...chk, list: chk.list.filter((x) => (x.k === "req" ? PF.tried || x.ok : x.k === "gp" || x.k === "ni" ? !x.t.includes("—") : true)) }; const bad = chk.list.filter((x) => !x.ok); return bad.length ? bad.map((x) => `<li class="${x.hard ? "is-bad" : "is-warn"}">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("") : !allOk ? "" : `<li class="is-ok is-all">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}<span>Ready for approval</span></li>`; };
 function pfLive() {
   const p = pfCur(); if (!p) return; const c = pfCalc(p);
   const set = (k, txt) => $$(`[data-pfo="${k}"]`).forEach((el) => { el.textContent = txt; });
   set("feeMonth", pfMoney(c.feeMonth)); set("fee", pfMoney(c.fee)); set("place", pfMoney(c.place)); set("hourly", pfMoney(c.hourly)); set("once", pfMoney(c.once)); set("revenue", pfMoney(c.revenue));
-  set("salaryTotal", pfMoney(c.salaryTotal, 0)); set("pctCost", c.pctCost === null ? "—" : pfPct(c.pctCost, 2));
-  set("hpm", hbH(Math.round(c.hpm * 100) / 100)); set("unassigned", hbH(Math.round(c.unassigned * 100) / 100)); set("labHrs", hbH(Math.round(c.labHrs * 100) / 100)); set("hoursSold", hbH(c.hoursSold)); set("labor", pfMoney(c.labor));
+  set("salaryTotal", c.salaryTotal ? pfMoney(c.salaryTotal, 0) : "—"); set("pctCost", c.pctCost === null ? "—" : pfPct(c.pctCost, 2));
+  set("hpm", pfHrs(c.hpm)); set("unassigned", (c.unassigned < -0.00005 ? "−" : "") + pfHrs(Math.abs(c.unassigned))); set("labHrs", pfHrs(c.labHrs));
+  pfPos(p).forEach((x, i) => set("pos_" + i, pfN(x.salary) ? pfMoney((pfN(x.count) || 1) * pfN(x.salary), 0) : "—")); set("hoursSold", hbH(c.hoursSold)); set("labor", pfMoney(c.labor));
   c.lab.forEach((r) => { set("fte_" + r.k, r.fte ? r.fte.toFixed(3) : "—"); set("mo_" + r.k, c.months || "—"); set("lab_" + r.k, pfMoney(r.total)); });
   c.tech.forEach((x) => set("t_" + x.k, pfMoney(x.total))); set("techTotal", pfMoney(c.techTotal)); set("sourcing", pfMoney(c.sourcing));
   set("cos", pfMoney(c.cos)); set("gp", pfMoney(c.gp)); set("gpPct", pfPct(c.gpPct)); set("oh", pfMoney(c.oh)); set("rebate", pfMoney(c.rebate)); set("expenses", pfMoney(c.expenses)); set("ni", pfMoney(c.ni)); set("niPct", pfPct(c.niPct));
   const tone = (k, ok) => $$(`[data-pfo-cls="${k}"]`).forEach((el) => { el.classList.toggle("is-neg", !ok); el.classList.toggle("is-pos", ok); });
-  tone("gpPct", c.gpPct !== null && c.gpPct >= PF_TARGET.gp); tone("niPct", c.niPct !== null && c.niPct >= PF_TARGET.ni); tone("unassigned", Math.abs(c.unassigned) < 0.05);
+  tone("gpPct", c.gpPct !== null && c.gpPct >= PF_TARGET.gp); tone("niPct", c.niPct !== null && c.niPct >= PF_TARGET.ni);
+  $$('[data-pfo-cls="unassigned"]').forEach((el) => { el.classList.toggle("is-neg", c.unassigned < -0.00005); el.classList.toggle("is-pos", Math.abs(c.unassigned) < 0.005 && c.hpm > 0); });   // red only when over-assigned
+  $$('[data-pfo-cls="hpm"]').forEach((el) => el.classList.toggle("is-neg", c.overMax));
+  $$('[data-pfo-cls="labHrs"]').forEach((el) => el.classList.toggle("is-neg", c.labHrs > PF_MAXHRS + 0.00005));
+  const rn = $(".pf-roles-n"); if (rn) rn.textContent = pfRoles(p) || "—";
   const ck = $("#pf-checks"); if (ck) ck.innerHTML = pfChecksHtml(pfChecks(p, c));
-  const vs = $(".pf-ver.is-on small"); if (vs) vs.innerHTML = `${c.feeMonth ? pfMoney(c.feeMonth, 0) + "/mo · " : ""}${c.months || "—"} mo · <b class="${c.niPct !== null && c.niPct >= PF_TARGET.ni ? "is-pos" : c.niPct === null ? "" : "is-neg"}">${pfPct(c.niPct)}</b> net`;
+  const vs = $(".pf-ver.is-on small"); if (vs) vs.innerHTML = `${c.feeMonth ? pfMoney(c.feeMonth, 0) + "/mo · " : ""}<b class="${c.niPct !== null && c.niPct >= PF_TARGET.ni ? "is-pos" : c.niPct === null ? "" : "is-neg"}">${pfPct(c.niPct)}</b> net · ${esc(PF_ST[pfStatus(p)][0])}`;
   const mt = $("#pf-mail-team"); if (mt) mt.textContent = pfMailTeam(p, c);
   const md = $("#pf-mail-dir"); if (md) md.textContent = pfMailDir(p, c);
   $$(".pf-ed [data-req]").forEach((el) => el.classList.toggle("is-empty", !String(el.value || "").trim()));
 }
 
 /* --- generated text (Language Examples tab + Kristin's contract request email) --- */
-function pfServicesTxt(p) { return (p.services || []).filter((s) => s.name && s.name !== "Special Notes").map((s) => s.name.replace(/: Recruitment Marketing$/, "") + (s.amount ? ` (${s.amount})` : "")); }
+const pfSvcAmt = (p, s) => s.amount || (pfN(p.f?.minMonths) ? `${pfN(p.f.minMonths)} months` : "");
+function pfServicesTxt(p) { return (p.services || []).filter((s) => s.name && s.name !== "Special Notes").map((s) => s.name.replace(/: Recruitment Marketing$/, "") + (pfSvcAmt(p, s) ? ` (${pfSvcAmt(p, s)})` : "")); }
 function pfLang(p) {
   const c = pfCalc(p), f = p.f || {}, r = p.ret || {}, svc = pfServicesTxt(p);
   const fee = pfMoney(c.feeMonth, 2), mm = pfN(f.minMonths), mWord = mm === 1 ? "one-month" : mm === 2 ? "two-month" : mm === 3 ? "three-month" : `${mm}-month`;
@@ -10389,10 +10468,10 @@ function pfLang(p) {
 }
 function pfMailTeam(p, c) {
   const f = p.f || {};
-  return [`Contract request: ${f.client || "[Client]"}`, ``, `Client: ${f.client || "—"}`, `Type of business: ${f.business || "—"}`, `Type of recruiting service: ${f.service || "—"}${p.ret?.on ? " (returning client)" : ""}`, `Contract start date: ${pfDate(f.start, true) || "—"}`, `Minimum months: ${f.minMonths || "—"}`, `Hours: ${hbH(c.hpw)} per week (${hbH(Math.round(c.hpm * 100) / 100)} per month)`, `Sales person: ${f.sales || "—"}`, ``, `Positions (${pfRoles(p) || 0} roles):`, ...pfPosList(p).map((x) => `  • ${x}`), ...(!pfPosList(p).length ? ["  —"] : []), ``, `Services:`, ...((p.services || []).filter((s) => s.name).map((s) => `  • ${s.name}${s.amount ? ` (${s.amount})` : ""}`)), ...(p.notes ? ["", `Notes: ${p.notes}`] : [])].join("\n");
+  return [`Contract request: ${pfName(p)}`, ``, `Client: ${f.client || "—"}`, `Type of business: ${f.business || "—"}`, `Type of recruiting service: ${f.service || "—"}${p.ret?.on ? " (returning client)" : ""}`, `Contract start date: ${pfDate(f.start, true) || "—"}`, `Minimum months: ${f.minMonths || "—"}`, `Hours: ${hbH(c.hpw)} per week (${hbH(Math.round(c.hpm * 100) / 100)} per month)`, `Sales person: ${f.sales || "—"}`, ``, `Positions (${pfRoles(p) || 0} roles):`, ...pfPosList(p).map((x) => `  • ${x}`), ...(!pfPosList(p).length ? ["  —"] : []), ``, `Services:`, ...((p.services || []).filter((s) => s.name).map((s) => `  • ${s.name}${pfSvcAmt(p, s) ? ` (${pfSvcAmt(p, s)})` : ""}`)), ...(p.specialNotes ? ["", `SPECIAL NOTES: ${p.specialNotes}`] : []), ...(p.notes ? ["", `Notes: ${p.notes}`] : [])].join("\n");
 }
 function pfMailDir(p, c) {
-  return [`Pricing: ${p.f?.client || "[Client]"}`, ``, `Monthly management fee: ${pfMoney(c.feeMonth)} (${pfMoney(pfN(p.rev?.rate))}/hr × ${hbH(Math.round(c.hpm * 100) / 100)} hrs) × ${c.months} months = ${pfMoney(c.fee)}`, ...(c.place ? [`Placement fees: ${pfMoney(c.place)}`] : []), ...(c.hourly + c.once ? [`Other: ${pfMoney(c.hourly + c.once)}`] : []), `Total revenue: ${pfMoney(c.revenue)}`, `Gross profit: ${pfMoney(c.gp)} (${pfPct(c.gpPct)})`, `Net income: ${pfMoney(c.ni)} (${pfPct(c.niPct)})`, ``, `Hours per month by role:`, ...c.lab.filter((r) => r.hrs).map((r) => `  • ${r.label}: ${hbH(r.hrs)}`)].join("\n");
+  return [`Pricing: ${pfName(p)}`, ``, `Monthly management fee: ${pfMoney(c.feeMonth)} (${pfMoney(pfN(p.rev?.rate))}/hr × ${hbH(Math.round(c.hpm * 100) / 100)} hrs) × ${c.months} months = ${pfMoney(c.fee)}`, ...(c.place ? [`Placement fees: ${pfMoney(c.place)}`] : []), ...(c.hourly + c.once ? [`Other: ${pfMoney(c.hourly + c.once)}`] : []), `Total revenue: ${pfMoney(c.revenue)}`, `Gross profit: ${pfMoney(c.gp)} (${pfPct(c.gpPct)})`, `Net income: ${pfMoney(c.ni)} (${pfPct(c.niPct)})`, ``, `Hours per month by role:`, ...c.lab.filter((r) => r.hrs).map((r) => `  • ${r.label}: ${hbH(r.hrs)}`)].join("\n");
 }
 
 /* --- rates (Labor Data tab + technology rates) and importing from the Excel template --- */
@@ -10401,8 +10480,8 @@ function pfRatesHtml() {
   const im = PF.imp || {};
   const hasRates = Boolean(S.labor);
   const rateIn = (k, label, step) => `<label class="pf-f"><span>${label}</span><input class="pf-in" type="number" step="${step || "any"}" data-pfr="rates.${k}" value="${esc(R[k] ?? "")}" /></label>`;
-  return `<header class="sd-head"><div><h1 class="hero-title">Pro forma rates</h1><p class="hero-sub">Labor data and technology rates. Only you can see these. They're saved in the database, never on GitHub.</p></div>
-      ${hasRates ? `<div class="hb-headr"><button type="button" class="btn btn-ghost" data-pf-ratesback>${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}Back to pro formas</button></div>` : ""}</header>
+  return `<header class="sd-head"><div><h1 class="hero-title">Proposal Pro Forma rates</h1><p class="hero-sub">Labor data, technology rates, overhead and profit targets. Super admins only. Saved in the database, never on GitHub.</p></div>
+      ${hasRates ? `<div class="hb-headr"><button type="button" class="btn btn-ghost" data-pf-ratesback>${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}Back to proposals</button></div>` : ""}</header>
     <section class="sd-card hb-import"><h3>${hasRates ? "Update from the Excel template" : "Start by importing the Excel template"}</h3>
       <p class="sd-cap">Pick “Template_Proforma_Pricing_Models.xlsx”. This reads the Labor Data tab and the rates from “Original Make Copy From”. You can also bring in the filled-in tabs (like the George Plumb examples) as pro formas.</p>
       <div class="hb-drops"><label class="hb-drop${im.ok ? " is-ok" : ""}${im.error ? " is-err" : ""}"><input type="file" accept=".xlsx,.xlsm" data-pf-file hidden /><span class="hb-drop-ico">${im.reading ? `<span class="spinner" style="display:inline-block"></span>` : svgI(im.ok ? '<path d="M5 12.5l4.5 4.5L19 7.5"/>' : '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>', 20)}</span><span class="hb-drop-t"><b>Pro forma template</b><small>${esc(im.reading ? "Reading…" : im.error || im.name || "The .xlsx with the Labor Data tab")}</small></span><span class="hb-drop-btn">${im.ok ? "Change" : "Choose file"}</span></label></div>
@@ -10412,7 +10491,7 @@ function pfRatesHtml() {
     ${hasRates ? `<section class="sd-card pf-rates"><h3>Labor data</h3><p class="sd-cap">Per month = salary × (1 + bonus %) × (1 + burden), ÷ 12. Holly and Jeff can't see this in the spreadsheet either.</p>
       <table class="pf-t"><thead><tr><th>Role</th><th class="hb-r">Salary</th><th class="hb-r">Bonus %</th><th class="hb-r">Burden</th><th class="hb-r">Per month</th></tr></thead><tbody>
       ${PF_LD.map(([k, n]) => { const r = LD[k] || {}; return `<tr><td>${esc(r.name || n)}</td><td class="hb-r"><input class="pf-in is-sm" type="number" step="any" data-pfr="labor.${k}.salary" value="${esc(r.salary ?? "")}" /></td><td class="hb-r"><input class="pf-in is-xs" type="number" step="any" data-pfr="labor.${k}.bonus" value="${esc(r.bonus ?? "")}" /></td><td class="hb-r"><input class="pf-in is-xs" type="number" step="any" data-pfr="labor.${k}.burden" value="${esc(r.burden ?? "")}" /></td><td class="hb-r"><b data-pfr-out="${k}">${pfMoney(pfLaborMonth(r))}</b></td></tr>`; }).join("")}</tbody></table>
-      <h3>Technology, sourcing & overhead</h3><div class="pf-grid pf-grid-4">${rateIn("jeanie", "Jeanie · per call")}${rateIn("geo", "Geofencing · per month")}${rateIn("jazz", "JazzHR · per month")}${rateIn("assess", "Assessments · each")}${rateIn("phone", "Phone lists · each")}${rateIn("indeed", "Indeed · per day")}${rateIn("overhead", "Overhead · % of revenue (0.35 = 35%)")}${rateIn("rebate", "Rebates default (0.06 = 6%)")}</div>
+      <h3>Technology, sourcing & overhead</h3><div class="pf-grid pf-grid-4">${rateIn("jeanie", "Jeanie · per call")}${rateIn("geo", "Geofencing · per month")}${rateIn("jazz", "JazzHR · per month")}${rateIn("assess", "Assessments · each")}${rateIn("phone", "Phone lists · each")}${rateIn("indeed", "Indeed · per day")}${rateIn("overhead", "Overhead · % of revenue (0.35 = 35%)")}${rateIn("rebate", "Rebates default (0.06 = 6%)")}${rateIn("gpTarget", "Gross profit target (0.50 = 50%)")}${rateIn("niTarget", "Net income target (0.155 = 15.5%)")}</div>
       <h3>Role names</h3><p class="sd-cap">Kristin: the PHP recruiter names should become levels that don't need to change. Rename them here once Holly and Jeff decide.</p>
       <div class="pf-grid pf-grid-3">${PF_LAB.map(([k, l]) => `<label class="pf-f"><span>${esc(l)}</span><input class="pf-in" type="text" data-pfr="labels.${k}" value="${esc((S.labels || {})[k] || "")}" placeholder="${esc(l)}" /></label>`).join("")}</div>
       <div class="hb-imp-act"><button type="button" class="btn btn-primary" data-pf-ratessave><span class="btn-text">Save rates</span><span class="spinner" aria-hidden="true"></span></button></div></section>` : ""}`;
@@ -10443,7 +10522,7 @@ function pfFromSheet(ws) {
   const p = pfNew();
   p.f = { client: s("D2"), business: s("D3"), service: s("D4"), start: iso("D5"), minMonths: s("D6"), sales: s("D7"), director: s("D8"), ceo: s("D9") };
   p.rev = { rate: n("D12"), months: n("F12") === n("D6") ? "" : n("F12"), placeQty: n("F13"), placeRate: n("G13"), hourQty: n("F15"), hourRate: n("G15"), onceQty: n("F16"), onceRate: n("G16"), salary: n("K12") || "", roles: n("K15") || "" };
-  p.positions = []; const extra = []; for (let r = 18; r <= 24; r++) { const t = s("J" + r); if (!t) continue; const x = pfPosParse(t); if (x.count !== "") p.positions.push(x); else extra.push(t); } if (!p.positions.length) p.positions = [{ title: "", count: "" }];
+  p.positions = []; const extra = []; for (let r = 18; r <= 24; r++) { const t = s("J" + r); if (!t) continue; const x = pfPosParse(t); if (x.count !== "") p.positions.push({ ...x, salary: n("K12") || "" }); else extra.push(t); } if (!p.positions.length) p.positions = [{ title: "", count: "", salary: n("K12") || "" }];
   p.hpw = n("D23");
   PF_LAB.forEach(([k], i) => { p.labor[k] = n("D" + (26 + i)); });
   p.tech = { jeanieCalls: n("E41"), jeanieMonths: mo("F41"), geoMonths: n("F42"), jazzMonths: n("F43"), assessUsage: n("E44"), assessMonths: mo("F44"), phoneUsage: n("E45"), phoneMonths: mo("F45"), indeedDays: n("E49"), indeedMonths: mo("F49") };
@@ -10467,15 +10546,11 @@ async function pfImpSave(btn) {
     const pick = P.sheets.filter((s) => s.pick);
     pick.sort((a, b) => pfN(a.p.f.minMonths) - pfN(b.p.f.minMonths));
     const groups = new Map(); for (const s of pick) { const k = pfClientKey(s.p.f.client); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); }
-    for (const [k, arr] of groups) {
-      const base = arr[0].p; base.src = "client:" + k;
-      base.versions = arr.map((s, i) => ({ id: "v" + (i + 1), label: pfVLabelOf(s.tab, s.p), data: pfVSnap(s.p) })); base.vi = 0;
-      base.notes = [...new Set(arr.map((s) => s.p.notes).filter(Boolean))].join("\n");
-      const olds = PF.list.filter((x) => (pfSrcOf(x) === base.src || arr.some((s) => pfSrcOf(x) === s.tab)) );
+    for (const [k, arr] of groups) {   // each tab is its own pro forma; tabs of the same client share a group (versions)
+      const olds = PF.list.filter((x) => arr.some((s) => pfSrcOf(x) === s.tab) || pfSrcOf(x) === "client:" + k);
       if (olds.some((x) => x.flow && Object.keys(x.flow).length)) continue;   // already in progress: don't overwrite
-      if (olds[0]) { base.id = olds[0].id; base.createdAt = olds[0].createdAt || base.createdAt; }
-      for (const o of olds) { PF.list = PF.list.filter((x) => x !== o); if (o.id !== base.id) await state.store.deleteProforma(o.id); }
-      await state.store.saveProforma(base.id, JSON.parse(JSON.stringify(base))); PF.list.push(base);
+      for (const o of olds) { PF.list = PF.list.filter((x) => x !== o); await state.store.deleteProforma(o.id); }
+      for (const s of arr) { const q = s.p; q.group = "client:" + k; q.src = s.tab; await state.store.saveProforma(q.id, JSON.parse(JSON.stringify(q))); PF.list.push(q); }
     }
     PF.imp = null; PF.view = "list"; renderPf(); toast(`Rates saved${pick.length ? ` · ${groups.size} client${groups.size === 1 ? "" : "s"} imported (${pick.length} version${pick.length === 1 ? "" : "s"})` : ""}`, "var(--s-done)");
   } catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
@@ -10506,8 +10581,8 @@ async function pfExport() {
   set("B14", "Other"); set("C15", "Hourly"); set("F15", pfN(v.hourQty)); set("G15", pfN(v.hourRate)); set("H15", F("ROUND(F15*G15,2)"));
   set("C16", "One Time Charge"); set("F16", pfN(v.onceQty)); set("G16", pfN(v.onceRate)); set("H16", F("ROUND(F16*G16,2)"));
   set("A17", "Total Revenue"); set("H17", F("SUM(H12:H16)")); set("A18", "Gross Profit %"); set("H18", F("ROUND(H55/H17,3)")); set("A19", "Net Income"); set("H19", F("H17-H61")); set("A20", "Net Income %"); set("H20", F("ROUND(H19/H17,3)"));
-  set("J12", "Salary Avg."); set("K12", pfN(v.salary)); set("J13", "Total Salary Recruited"); set("K13", F("K12*K15")); set("J14", "% of Total Cost"); set("K14", F("IFERROR(H17/K13,0)")); set("J15", "Roles"); set("K15", pfRoles(p));
-  set("J17", "Positions:"); pfPos(p).filter((x) => x.title).slice(0, 7).forEach((x, i) => set("J" + (18 + i), `${pfN(x.count) || 1} - ${x.title}`));
+  set("J12", "Salary Avg."); set("K12", pfRoles(p) ? Math.round((c.salaryTotal / pfRoles(p)) * 100) / 100 : pfN(v.salary)); set("J13", "Total Salary Recruited"); set("K13", F("K12*K15")); set("J14", "% of Total Cost"); set("K14", F("IFERROR(H17/K13,0)")); set("J15", "Roles"); set("K15", pfRoles(p));
+  set("J17", "Positions:"); pfPos(p).filter((x) => x.title).slice(0, 7).forEach((x, i) => set("J" + (18 + i), `${pfN(x.count) || 1} - ${x.title}${pfN(x.salary) ? ` @ ${pfMoney(pfN(x.salary), 0)}` : ""}`));
   set("A22", "Cost of Sales"); set("B23", "Total Hours Per Week Proposed:"); set("D23", pfN(p.hpw)); set("B24", "Total Hours Per Month Expected:"); set("D24", F("4.33*D23"));
   set("B25", "Labor"); set("D25", "Hrs./Mo."); set("E25", "Qty"); set("F25", "Months"); set("H25", "Total");
   const ldRow = { acctmgr: 10, director: 11, lead: 12, recruiter: 13, coord: 14, mktg: 15, us: 16, sourcer: 17, php: 18 };
@@ -10535,7 +10610,7 @@ async function pfExport() {
   ws.eachRow((row) => row.eachCell((cell) => { cell.font = { name: "Arial", size: 10, bold: /^[A-B]\d+$/.test(cell.address) && typeof cell.value === "string" }; }));
   const buf = await wb.xlsx.writeBuffer();
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-  a.download = `Pro Forma - ${(f.client || "Untitled").replace(/[\\/:*?"<>|]/g, "")}${(p.versions || []).length > 1 ? ` (${String(p.versions[p.vi].label).replace(/[\\/:*?"<>|]/g, "")})` : ""}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  a.download = `Proposal Pro Forma - ${pfFileName(p)}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
 /* --- events --- */
@@ -10544,12 +10619,26 @@ document.addEventListener("input", (e) => {
   const el = e.target; if (!(el instanceof Element)) return;
   if (el.id === "pf-q") { const pos = el.selectionStart; PF.q = el.value; renderPf(); const i = $("#pf-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} } return; }
   if (el.matches("[data-pfr^='labor.']")) { const k = el.dataset.pfr.split(".")[1]; const row = { salary: $(`[data-pfr="labor.${k}.salary"]`)?.value, bonus: $(`[data-pfr="labor.${k}.bonus"]`)?.value, burden: $(`[data-pfr="labor.${k}.burden"]`)?.value }; const o = $(`[data-pfr-out="${k}"]`); if (o) o.textContent = pfMoney(pfLaborMonth(row)); return; }
-  if (el.matches("[data-pf-vlabel]")) { const p = pfCur(); if (p) { pfVEnsure(p); p.versions[p.vi].label = el.value; pfQueueSave(); } return; }
+  if (el.id === "pf-pdq") { pdSearch(el.value); return; }
+  if (el.matches(".pf-ed [data-pf-money]")) {   // salary: $ and commas while typing
+    const p = pfCur(); if (!p) return; const digits = el.value.replace(/[^0-9.]/g, ""); const n = digits === "" ? "" : Number(digits);
+    pfSetPath(p, el.dataset.pfMoney, n); el.value = digits === "" ? "" : "$" + Number(digits).toLocaleString("en-US", { maximumFractionDigits: 2 }) + (digits.endsWith(".") ? "." : "");
+    pfLive(); pfQueueSave(); return;
+  }
+  if (el.matches(".pf-ed [data-pf-pct]")) {   // rebates & commission: typed as a percent
+    const p = pfCur(); if (!p) return; let n = el.value === "" ? null : Number(el.value); if (n !== null && (!Number.isFinite(n) || n < 0)) { n = 0; el.value = "0"; }
+    pfSetPath(p, el.dataset.pfPct, n === null ? null : n / 100); pfLive(); pfQueueSave(); return;
+  }
   if (!el.matches(".pf-ed [data-pf]") || el.type === "checkbox" || el.tagName === "SELECT") return;
   const p = pfCur(); if (!p) return; const path = el.dataset.pf;
   let val = el.value; if (el.type === "number") val = val === "" ? (/Months$/.test(path) || path === "oh" ? null : "") : Number(val);
-  pfSetPath(p, path, val); if (/^positions\.\d+\.count$/.test(path)) { const rb = $(".pf-roles b"); if (rb) rb.textContent = pfRoles(p) || "—"; }
-  if (path === "f.client") { const h = $(".pf-top-t h1"); if (h) h.textContent = val || "New pro forma"; }
+  if (el.type === "number" && typeof val === "number" && (val < 0 || !Number.isFinite(val))) { val = 0; el.value = "0"; }   // never negative
+  if (/^labor\./.test(path) && typeof val === "number") {   // the whole team can't go over 65 hours a month
+    const k = path.split(".")[1]; const others = PF_LAB.reduce((a, [kk]) => a + (kk === k ? 0 : pfN(p.labor?.[kk])), 0); const room = Math.max(0, PF_MAXHRS - others);
+    if (val > room + 0.00005) { val = Number(room.toFixed(4)); el.value = String(val); toast(`The team can have ${PF_MAXHRS} hours a month at most`, "#E2632B"); }
+  }
+  pfSetPath(p, path, val);
+  if (path === "f.client" || path === "f.minMonths") { const h = $(".pf-top-t h1"); if (h) h.textContent = p.f?.client ? pfName(p) : "New Proposal Pro Forma"; const vb = $(".pf-ver.is-on .pf-ver-b"); if (vb) vb.textContent = pfMonthsLabel(p) || "Set the months"; }
   pfLive(); pfQueueSave();
 });
 document.addEventListener("change", (e) => {
@@ -10566,13 +10655,17 @@ document.addEventListener("change", (e) => {
   }
   if (!el.matches(".pf-ed [data-pf]")) return;
   const p = pfCur(); if (!p) return; const path = el.dataset.pf;
-  if (el.type === "checkbox") { pfSetPath(p, path, el.checked); pfQueueSave(); pfRerender(); return; }
+  if (path === "f.minMonths" && el.value !== "" && pfN(el.value) < PF_MINMONTHS) { el.value = String(PF_MINMONTHS); p.f.minMonths = PF_MINMONTHS; toast(`Minimum months can't be less than ${PF_MINMONTHS}`, "#E2632B"); pfLive(); pfQueueSave(); pfRerender(); return; }
+  if (path === "f.minMonths") { pfRerender(); return; }
+  if (/^services\.\d+\.name$/.test(path) && el.value) { const i = Number(path.split(".")[1]); pfSetPath(p, path, el.value); if (!p.services[i].amount && pfN(p.f?.minMonths)) p.services[i].amount = `${pfN(p.f.minMonths)} months`; pfQueueSave(); pfRerender(); return; }
+  if (el.type === "checkbox") { pfSetPath(p, path, el.checked); if (path === "ret.on" && el.checked) PF.open.ret = true; pfQueueSave(); pfRerender(); return; }
   if (el.tagName === "SELECT") { const val = path === "rebate" || path === "oh" ? (el.value === "" ? null : Number(el.value)) : el.value; pfSetPath(p, path, val); pfLive(); pfQueueSave(); }
 });
 function pfRerender() { const y = window.scrollY; renderPf(); window.scrollTo(0, y); }
 async function pfCopy(txt) { try { await navigator.clipboard.writeText(txt); toast("Copied", "var(--s-done)"); } catch { toast("Couldn't copy. Select the text and copy it.", "#E2632B"); } }
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element) || !t.closest("#pf-root")) return;
+  const pdp = t.closest("[data-pd-pick]"); if (pdp) { pdApply(pfCur(), Number(pdp.dataset.pdPick)); return; }
   if (t.closest("[data-pf-new]")) { const p = pfNewV(); PF.list.unshift(p); PF.id = p.id; PF.view = "edit"; PF.open = { client: true, svc: false, lab: false, price: false, ret: true }; PF.tried = false; PF.moreMonths = false; renderPf(); window.scrollTo(0, 0); setTimeout(() => $('[data-pf="f.client"]')?.focus(), 50); return; }
   const op = t.closest("[data-pf-open]"); if (op) { PF.id = op.dataset.pfOpen; PF.view = "edit"; PF.open = {}; PF.moreMonths = false; PF.tried = false; PF.backOpen = false; renderPf(); window.scrollTo(0, 0); return; }
   if (t.closest("[data-pf-back]")) { const p = pfCur(); if (p && pfIsEmpty(p)) { clearTimeout(PF.timer); PF.dirty = false; PF.list = PF.list.filter((x) => x !== p); state.store.deleteProforma(p.id).catch(() => {}); } else pfSaveNow(); PF.view = "list"; renderPf(); return; }
@@ -10582,12 +10675,13 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-pf-ratessave]")) { pfRatesSave(t.closest("[data-pf-ratessave]")); return; }
   if (t.closest("[data-pf-sample]")) { if (state.isOwner) pfAddSample(); return; }
   const lv = t.closest("[data-pf-lv]"); if (lv) { PF.lv = lv.dataset.pfLv; renderPf(); return; }
-  const apid = t.closest("[data-pf-approveid]"); if (apid) { const q = PF.list.find((x) => x.id === apid.dataset.pfApproveid); if (q && pfIsApprover()) { PF.id = q.id; pfApprove(q); pfQueueSave(); pfSaveNow(); renderPf(); toast(`${q.f?.client || "Pro forma"} approved`, "var(--s-done)"); } return; }
+  const apid = t.closest("[data-pf-approveid]"); if (apid) { const q = PF.list.find((x) => x.id === apid.dataset.pfApproveid); if (q && pfIsApprover()) { PF.id = q.id; pfApprove(q); pfQueueSave(); pfSaveNow(); renderPf(); toast(`${pfName(q)} approved`, "var(--s-done)"); } return; }
   if (t.closest("[data-pf-backopen]")) { const card = t.closest(".pf-ap"); card.querySelector(".pf-ap-back").hidden = false; t.closest("[data-pf-backopen]").hidden = true; card.querySelector("[data-pf-backnote]").focus(); return; }
   const bk = t.closest("[data-pf-backok]"); if (bk) { const q = PF.list.find((x) => x.id === bk.dataset.pfBackok); if (q && pfIsApprover()) { PF.id = q.id; pfSendBack(q, bk.closest(".pf-ap").querySelector("[data-pf-backnote]").value.trim()); pfQueueSave(); pfSaveNow(); renderPf(); toast("Sent back", "var(--s-done)"); } return; }
   const fl = t.closest("[data-pf-f]"); if (fl) { PF.f = fl.dataset.pfF; renderPf(); return; }
   const sec = t.closest("[data-pf-sec]"); if (sec) { const k = sec.dataset.pfSec; const el = sec.closest(".pf-sec"); PF.open[k] = !el.classList.contains("is-open"); el.classList.toggle("is-open", PF.open[k]); return; }
   const as = t.closest("[data-pf-as]"); if (as) { PF.as = as.dataset.pfAs; const ed = $(".pf-ed"); if (ed) ed.dataset.as = PF.as; $$("[data-pf-as]").forEach((b) => b.classList.toggle("is-on", b === as)); return; }
+  if (t.closest("[data-pf-csv]")) { const q = pfCur(); if (q) pfCsvDownload(q); return; }
   if (t.closest("[data-pf-xlsx]")) { pfSaveNow(); pfExport().catch((er) => { console.error(er); toast("Couldn't build the Excel file.", "#E2632B"); }); return; }
   const p = pfCur(); if (!p) return;
   if (t.closest("[data-pf-del]")) { if (!confirmDel(t.closest("[data-pf-del]"))) return; state.store.deleteProforma(p.id).then(() => { PF.list = PF.list.filter((x) => x.id !== p.id); PF.view = "list"; PF.dirty = false; renderPf(); toast("Pro forma deleted", "var(--s-done)"); }).catch((er) => { console.error(er); toast("Couldn't delete it.", "#E2632B"); }); return; }
@@ -10597,13 +10691,19 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-pf-moremonths]")) { PF.moreMonths = true; pfRerender(); setTimeout(() => $('[data-pf="rev.months"]')?.focus(), 30); return; }
   const mt = t.closest("[data-pf-mtab]"); if (mt) { PF.mail = mt.dataset.pfMtab; pfRerender(); return; }
   if (t.closest("[data-pf-end]")) { p.flow = p.flow || {}; if (p.flow.ended) delete p.flow.ended; else p.flow.ended = { by: state.user?.name || "", at: new Date().toISOString() }; pfQueueSave(); pfRerender(); return; }
-  const vs = t.closest("[data-pf-vsel]"); if (vs) { pfVSwitch(p, Number(vs.dataset.pfVsel)); PF.moreMonths = false; pfQueueSave(); pfRerender(); return; }
-  if (t.closest("[data-pf-vadd]")) { pfVSync(p); const d = pfVSnap(p); const n = p.versions.length + 1; p.versions.push({ id: "v" + Date.now().toString(36), label: `Version ${n}`, data: d }); pfVSwitch(p, p.versions.length - 1); pfQueueSave(); pfRerender(); setTimeout(() => { const i = $("[data-pf-vlabel]"); i?.focus(); i?.select(); }, 30); toast("Copied. Change the months or hours for this version.", "var(--s-done)"); return; }
-  const vd = t.closest("[data-pf-vdel]"); if (vd) { if (!vd.dataset.armed) { vd.dataset.armed = "1"; vd.classList.add("is-armed"); vd.title = "Click again to delete this version"; setTimeout(() => { if (vd.isConnected) { delete vd.dataset.armed; vd.classList.remove("is-armed"); } }, 3000); return; }
-    const i = Number(vd.dataset.pfVdel); const gone = p.versions[i]; p.versions.splice(i, 1); if (p.chosen === gone.id) delete p.chosen; p.vi = Math.max(0, i - 1); pfVApply(p, p.versions[p.vi].data); pfQueueSave(); pfRerender(); return; }
-  if (t.closest("[data-pf-posadd]")) { p.positions = [...pfPos(p), { title: "", count: "" }]; pfQueueSave(); pfRerender(); setTimeout(() => $(`[data-pf="positions.${p.positions.length - 1}.title"]`)?.focus(), 30); return; }
-  const prm = t.closest("[data-pf-posrm]"); if (prm) { p.positions = pfPos(p); p.positions.splice(Number(prm.dataset.pfPosrm), 1); if (!p.positions.length) p.positions = [{ title: "", count: "" }]; pfQueueSave(); pfRerender(); return; }
-  if (t.closest("[data-pf-svcadd]")) { p.services = [...(p.services || []), { name: "", amount: "", status: "todo" }]; pfQueueSave(); pfRerender(); return; }
+  if (t.closest("[data-pf-vadd]")) {   // a new version = a copy of this pro forma, approved on its own
+    pfSaveNow(); const q = JSON.parse(JSON.stringify(p)); q.id = "pf" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); q.group = pfGroup(p);
+    q.flow = {}; q.inv = {}; delete q.back; delete q.creq; delete q.sum; delete q.sample; q.createdAt = new Date().toISOString(); q.createdBy = state.user?.name || ""; q.f.minMonths = ""; q.rev.months = ""; q.f.director = ""; q.f.ceo = "";
+    PF.list.push(q); PF.id = q.id; PF.dirty = true; pfSaveNow(); PF.open = { client: true }; pfRerender(); setTimeout(() => $('[data-pf="f.minMonths"]')?.focus(), 40); toast("Copied. Set the months for this version.", "var(--s-done)"); return;
+  }
+  if (t.closest("[data-pf-creq]")) {   // Contract Request: green flag (sending the monthly $ to Pipedrive comes later, read-only for now)
+    if (p.creq) delete p.creq; else { if (!["ceo", "contract", "signed", "active"].includes(pfStatus(p))) { toast("Available once it's approved", "#E2632B"); return; } p.creq = { by: state.user?.name || "", at: new Date().toISOString(), feeMonth: pfCalc(p).feeMonth }; }
+    pfQueueSave(); pfRerender(); return;
+  }
+  if (t.closest("[data-pf-pdclear]")) { delete p.pd; pfQueueSave(); pfRerender(); setTimeout(() => $("#pf-pdq")?.focus(), 30); return; }
+  if (t.closest("[data-pf-posadd]")) { p.positions = [...pfPos(p), { title: "", count: "", salary: "" }]; pfQueueSave(); pfRerender(); setTimeout(() => $(`[data-pf="positions.${p.positions.length - 1}.title"]`)?.focus(), 30); return; }
+  const prm = t.closest("[data-pf-posrm]"); if (prm) { p.positions = pfPos(p); p.positions.splice(Number(prm.dataset.pfPosrm), 1); if (!p.positions.length) p.positions = [{ title: "", count: "", salary: "" }]; pfQueueSave(); pfRerender(); return; }
+  if (t.closest("[data-pf-svcadd]")) { p.services = [...(p.services || []), { name: "", amount: pfN(p.f?.minMonths) ? `${pfN(p.f.minMonths)} months` : "", status: "todo" }]; pfQueueSave(); pfRerender(); return; }
   const srm = t.closest("[data-pf-svcrm]"); if (srm) { p.services.splice(Number(srm.dataset.pfSvcrm), 1); if (!p.services.length) p.services = [{ name: "", amount: "", status: "todo" }]; pfQueueSave(); pfRerender(); return; }
   const sst = t.closest("[data-pf-svcst]"); if (sst) { const [i, k] = sst.dataset.pfSvcst.split(":"); p.services[Number(i)].status = k; p.services[Number(i)].statusBy = state.user?.name || ""; p.services[Number(i)].statusAt = new Date().toISOString(); pfQueueSave(); pfRerender(); return; }
   if (t.closest("[data-pf-langgen]")) { if (!p.ret?.type) { toast("Choose the returning client type first", "#E2632B"); return; } p.ret.text = pfLang(p); pfQueueSave(); pfRerender(); return; }
@@ -10619,15 +10719,83 @@ document.addEventListener("click", (e) => {
     if (k === "director") p.f.director = state.user?.name || "";   // the approver is whoever clicks
     if (k === "ceo") p.f.ceo = state.user?.name || "";
     if (k === "submitted") delete p.back;
-    if (k === "contract") { pfVEnsure(p); p.chosen = p.versions[p.vi].id; if (p.versions.length > 1) toast(`Contract sent for “${p.versions[p.vi].label}”`, "var(--s-done)"); }
-    p.flow = p.flow || {}; p.flow[k] = { by: state.user?.name || "", at: new Date().toISOString() }; pfQueueSave(); pfRerender(); return;
+    p.flow = p.flow || {}; p.flow[k] = { by: state.user?.name || "", at: new Date().toISOString() }; pfQueueSave(); pfRerender();
+    if (k === "submitted") { pfCsvDownload(p); toast("Submitted. A CSV copy was downloaded.", "var(--s-done)"); }
+    return;
   }
   const un = t.closest("[data-pf-undo]"); if (un) { const i = PF_STEPS.findIndex((s) => s[0] === un.dataset.pfUndo); PF_STEPS.slice(i).forEach(([k]) => delete p.flow[k]); delete p.flow.ended; pfQueueSave(); pfRerender(); return; }
   const iv = t.closest("[data-pf-inv]"); if (iv) { const [d, k] = iv.dataset.pfInv.split(":"); p.inv = p.inv || {}; p.inv[d] = p.inv[d] || {}; p.inv[d][k] = p.inv[d][k] ? "" : pfToday(); pfQueueSave(); pfRerender(); }
 });
+/* --- Pipedrive (READ ONLY): a copy of the deals made by the GitHub Action "Pipedrive sync". Nothing is written to Pipedrive. --- */
+const PD = { loaded: false, loading: null, deals: [], meta: null };
+function pdDemo() {
+  const today = new Date().toISOString().slice(0, 10);
+  return { meta: { domain: "hunterrecruitment", lastRun: new Date().toISOString(), count: 3 }, deals: [
+    { id: 1201, t: "Fisher Plumbing & Heating - Monthly RPO", org: "Fisher Plumbing & Heating", person: "Mike Fisher", email: "mike@example.com", owner: "Aaron Wynn", stage: "Contract Sent", pipe: "Sales", status: "open", upd: today, f: { svc: "Recruiting Services", ctype: "Monthly RPO", biz: "Home Services", folder: "https://hunterrecruitmentnet.sharepoint.com/sites/clients/Fisher", company: "Fisher Plumbing & Heating LLC", start: "2026-12-14", minM: "3", sales: "Aaron Wynn", code: "Fis589883" } },
+    { id: 1188, t: "NorCal Builders", org: "NorCal Builders", person: "Mike Barnes", owner: "Drew Epperson", stage: "Intro Meeting Scheduled", pipe: "Sales", status: "open", upd: today, f: { svc: "", ctype: "", biz: "Commercial Trades", folder: "", company: "", start: "", minM: "", sales: "Drew Epperson" } },
+    { id: 1150, t: "Apollo Plumbing - renewal", org: "Apollo Plumbing", person: "Sarah Lee", owner: "Drew Epperson", stage: "Won", pipe: "Sales", status: "won", upd: today, f: { svc: "Recruiting Services", ctype: "Monthly RPO", biz: "Home Services", folder: "https://hunterrecruitmentnet.sharepoint.com/sites/clients/Apollo", company: "Apollo Plumbing Inc.", start: "2027-01-05", minM: "6", sales: "Drew Epperson" } }
+  ] };
+}
+async function pdLoad() {
+  if (PD.loaded) return; if (!PD.loading) PD.loading = state.store.listPipedrive().then((r) => { PD.deals = r?.deals || []; PD.meta = r?.meta || null; PD.loaded = true; }).catch((e) => { console.warn(e); PD.err = e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load Pipedrive deals."; PD.loaded = true; });
+  await PD.loading;
+}
+async function pdSearch(q) {
+  const box = $("#pf-pdr"); if (!box) return; q = String(q || "").trim().toLowerCase();
+  if (!q) { box.hidden = true; return; }
+  box.hidden = false; if (!PD.loaded) { box.innerHTML = `<p class="pf-pdm">Loading Pipedrive deals…</p>`; await pdLoad(); if (($("#pf-pdq")?.value || "").trim().toLowerCase() !== q) return; }
+  if (PD.err) { box.innerHTML = `<p class="pf-pdm">${esc(PD.err)}</p>`; return; }
+  if (!PD.meta) { box.innerHTML = `<p class="pf-pdm">No Pipedrive data yet. In GitHub, open Actions → Pipedrive sync → Run workflow.</p>`; return; }
+  const hits = PD.deals.filter((d) => `${d.t} ${d.org} ${d.f?.company || ""} ${d.person}`.toLowerCase().includes(q)).slice(0, 8);
+  box.innerHTML = (hits.length ? hits.map((d) => `<button type="button" class="pf-pdh" data-pd-pick="${d.id}"><b>${esc(d.f?.company || d.org || d.t)}</b><small>${esc([d.t !== (d.f?.company || d.org) ? d.t : "", d.stage, d.f?.sales || d.owner, d.status === "won" ? "Won" : ""].filter(Boolean).join(" · "))}</small></button>`).join("") : `<p class="pf-pdm">No deal matches “${esc(q)}”.</p>`)
+    + `<p class="pf-pdm is-foot">Pipedrive copy from ${esc(PD.meta.lastRun ? new Date(PD.meta.lastRun).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—")} · read only</p>`;
+}
+function pdApply(p, id) {
+  const d = PD.deals.find((x) => x.id === id); if (!p || !d) return; const F = d.f || {};
+  p.f = p.f || {}; p.links = p.links || {};
+  const put = (k, v) => { if (v !== undefined && v !== null && String(v).trim() !== "") p.f[k] = String(v).trim(); };
+  put("client", F.company || d.org || d.t); put("business", F.biz); put("sales", F.sales || d.owner);
+  if (d.person) put("contact", String(d.person).trim().split(/\s+/)[0]);
+  if (/^\d{4}-\d{2}-\d{2}/.test(F.start || "")) p.f.start = F.start.slice(0, 10);
+  if (pfN(F.minM) >= PF_MINMONTHS) p.f.minMonths = pfN(F.minM);
+  if (F.folder) p.links.client = F.folder;
+  if (PD.meta?.domain) p.links.pipedrive = `https://${PD.meta.domain}.pipedrive.com/deal/${d.id}`;
+  p.pd = { id: d.id, title: d.t, stage: d.stage, org: d.org, svc: F.svc || "", ctype: F.ctype || "", at: new Date().toISOString() };
+  pfQueueSave(); pfRerender(); toast(`Filled from Pipedrive: ${p.f.client}`, "var(--s-done)");
+}
+document.addEventListener("click", (e) => { const box = $("#pf-pdr"); if (box && !box.hidden && !(e.target instanceof Element && e.target.closest(".pf-pd"))) box.hidden = true; });
+
+/* --- CSV of the numbers (downloaded when a proposal is submitted; a SharePoint folder can come later) --- */
+function pfCsv(p) {
+  const c = pfCalc(p), f = p.f || {}, rows = [["Section", "Item", "Value"]];
+  const add = (sec, item, val) => rows.push([sec, item, val === null || val === undefined ? "" : val]);
+  const r2 = (n) => Math.round(pfN(n) * 100) / 100, pc = (x) => (x === null || x === undefined ? "" : Math.round(x * 10000) / 100 + "%");
+  add("Proposal", "Name", pfName(p)); add("Proposal", "Status", PF_ST[pfStatus(p)][0]); add("Proposal", "Submitted by", p.flow?.submitted?.by || ""); add("Proposal", "Submitted at", p.flow?.submitted?.at || ""); add("Proposal", "Downloaded at", new Date().toISOString());
+  add("Client", "Client name", f.client); add("Client", "Type of business", f.business); add("Client", "Type of service", f.service); add("Client", "Start date", f.start); add("Client", "Minimum months", f.minMonths); add("Client", "Sales person", f.sales); add("Client", "Client contact", f.contact); add("Client", "Returning / continuing", p.ret?.on ? "Yes" : "No");
+  pfPos(p).filter((x) => x.title).forEach((x) => add("Positions", `${x.title} (${pfN(x.count) || 1} × ${r2(x.salary)})`, r2((pfN(x.count) || 1) * pfN(x.salary))));
+  add("Positions", "Roles", pfRoles(p)); add("Positions", "Total salary cost", r2(c.salaryTotal)); add("Positions", "% of total cost", pc(c.pctCost));
+  (p.services || []).filter((x) => x.name).forEach((x) => add("Services", x.name, pfSvcAmt(p, x)));
+  if (p.specialNotes) add("Services", "Special notes", p.specialNotes);
+  add("Hours", "Hours per week", pfN(p.hpw)); add("Hours", "Hours per month", Number(c.hpm.toFixed(4))); add("Hours", "Left to assign", Number(c.unassigned.toFixed(4)));
+  c.lab.filter((r) => r.hrs).forEach((r) => add("Hours", `${r.label} (hours / month)`, r.hrs));
+  add("Price", "Rate per hour", r2(p.rev?.rate)); add("Price", "Per month", r2(c.feeMonth)); add("Price", "Months billed", c.months); add("Price", "Management fee", r2(c.fee));
+  if (c.place || c.hourly || c.once) add("Price", "Other revenue", r2(c.place + c.hourly + c.once));
+  add("Price", "Total revenue", r2(c.revenue));
+  c.lab.filter((r) => r.hrs).forEach((r) => add("Costs", r.label, r2(r.total))); add("Costs", "Team cost", r2(c.labor));
+  c.tech.filter((x) => x.total).forEach((x) => add("Costs", x.label, r2(x.total))); if (c.sourcing) add("Costs", "Indeed paid posting", r2(c.sourcing)); add("Costs", "Cost of sales", r2(c.cos));
+  add("Profit", "Gross profit", r2(c.gp)); add("Profit", "Gross profit %", pc(c.gpPct)); add("Profit", `Overhead (${pc(c.ohPct)})`, r2(c.oh)); add("Profit", `Rebates & commission (${pc(c.rbPct)})`, r2(c.rebate)); add("Profit", "Net income", r2(c.ni)); add("Profit", "Net income %", pc(c.niPct));
+  add("Links", "Pipedrive deal", p.links?.pipedrive); add("Links", "Client folder", p.links?.client);
+  return rows.map((r) => r.map((v) => { const t = String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(",")).join("\r\n");
+}
+function pfCsvDownload(p) {
+  const blob = new Blob(["﻿" + pfCsv(p)], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `Proposal Pro Forma - ${pfFileName(p)} - ${pfToday()}.csv`;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
 function confirmDel(btn) { if (btn.dataset.armed) return true; btn.dataset.armed = "1"; btn.classList.add("is-armed"); btn.innerHTML = `${svgI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 15)}<span>Delete?</span>`; btn.title = "Click again to delete"; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.classList.remove("is-armed"); btn.title = "Delete"; btn.innerHTML = svgI('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 16); } }, 3000); return false; }
 document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("#pf-root tr[data-pf-open]")) { e.preventDefault(); e.target.click(); } });
-if (location.hostname === "localhost") window.__pf = { PF, pfCalc, pfCur, pfChecks };
+if (location.hostname === "localhost") window.__pf = { PF, pfCalc, pfCur, pfChecks, pfCsv, PD };
 
 /* =====================================================================================================
    ACCOUNTS (password requests without passwords)

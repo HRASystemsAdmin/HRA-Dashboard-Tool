@@ -1,0 +1,10 @@
+{
+  "name": "hra-pipedrive-sync",
+  "private": true,
+  "type": "module",
+  "description": "Copies Pipedrive deals (read-only) into Firestore for the Proposal Pro Forma autofill.",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "firebase-admin": "12.7.0"
+  }
+}
