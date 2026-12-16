@@ -64,8 +64,19 @@ async function all(path, listKey, maxPages = 20) {
   return out;
 }
 const hierarchy = (j) => (Array.isArray(j.department_hierarchy) ? j.department_hierarchy.map((d) => d.name || "") : []).concat(typeof j.department === "string" ? [j.department] : j.department?.name ? [j.department.name] : []);
-const isStaffing = (j) => hierarchy(j).some((n) => key(n) === key(DEPT));
-const ownerOf = (j) => { const h = Array.isArray(j.department_hierarchy) ? j.department_hierarchy.map((d) => d.name || "") : []; const leaf = h.at(-1) || (typeof j.department === "string" ? j.department : j.department?.name) || ""; return key(leaf) === key(DEPT) ? "" : leaf; };
+// Departments inside Staffing Services (filled from Workable's department list; Ryan's and John's names as a backup).
+const SUBS = new Set((process.env.STAFFING_SUBDEPARTMENTS || "Ryan Szymanski,John Shea").split(",").map(key).filter(Boolean));
+const isStaffing = (j) => hierarchy(j).some((n) => key(n) === key(DEPT) || SUBS.has(key(n)));
+// Path from Staffing Services down to the job's department: [Staffing Services, Ryan Szymanski, <client department>]
+const TREE = { byName: new Map(), byId: new Map() };
+function pathOf(j) {
+  const leaf = (Array.isArray(j.department_hierarchy) && j.department_hierarchy.length ? j.department_hierarchy.at(-1).name : typeof j.department === "string" ? j.department : j.department?.name) || "";
+  const d = TREE.byName.get(key(leaf));
+  if (d) { const out = []; for (let x = d, i = 0; x && i < 8; x = TREE.byId.get(x.parent_id), i++) out.unshift(x.name); const k = out.findIndex((n) => key(n) === key(DEPT)); if (k >= 0) return out.slice(k); }
+  const h = hierarchy(j).filter(Boolean); const k = h.findIndex((n) => key(n) === key(DEPT)); return k >= 0 ? h.slice(k) : [DEPT, ...h.filter((n) => key(n) !== key(DEPT))];
+}
+const ownerOf = (j) => pathOf(j)[1] || "";
+const clientOf = (j) => pathOf(j)[2] || "";
 const loc = (j) => j.location?.location_str || [j.location?.city, j.location?.region_code || j.location?.region].filter(Boolean).join(", ") || (j.location?.telecommuting ? "Remote" : "");
 const strip = (h) => String(h || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
@@ -81,6 +92,13 @@ async function firestore() {
 
 const t0 = Date.now();
 try {
+  try {   // every department inside Staffing Services, at any depth
+    const raw = await api("/departments"); const deps = Array.isArray(raw) ? raw : raw.departments || [];
+    const root = deps.find((d) => key(d.name) === key(DEPT));
+    if (root) { let added = true; const ids = new Set([root.id]); while (added) { added = false; for (const d of deps) if (!ids.has(d.id) && ids.has(d.parent_id)) { ids.add(d.id); SUBS.add(key(d.name)); added = true; } }
+      for (const d of deps) if (ids.has(d.id)) { TREE.byId.set(d.id, d); TREE.byName.set(key(d.name), d); } }
+    console.log(`Departments inside "${DEPT}": ${root ? SUBS.size : "not found, using Ryan's and John's names"}.`);
+  } catch (e) { console.log(`Couldn't read Workable's department list (${e.message}); using Ryan's and John's names.`); }
   const jobs = [];
   for (const st of ["published", "draft", "closed"]) jobs.push(...await all(`/jobs?state=${st}&limit=100`, "jobs", 30));
   const seen = new Set();
@@ -109,7 +127,7 @@ try {
       }
       list.push(e); candCount++;
     }
-    out.push({ sc: j.shortcode, code: j.code || "", title: j.title || "", owner: ownerOf(j), state: j.state || "", type: j.employment_type || "", loc: loc(j),
+    out.push({ sc: j.shortcode, code: j.code || "", title: j.title || "", owner: ownerOf(j), client: clientOf(j), state: j.state || "", type: j.employment_type || "", loc: loc(j),
       region: j.location?.region_code || "", url: j.url || "", created: j.created_at || "", closed: j.closed_at || "", cands: list });
   }
   console.log(`Candidates read: ${candCount} (${histories} with their step dates).`);

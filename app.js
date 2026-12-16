@@ -9040,15 +9040,17 @@ function sdLive(w, p) {
   });
   const jobs = [], subs = [], starts = [], allc = [];
   for (const j of w?.jobs || []) {
-    const parts = String(j.title || "").split(/\s[-–|]\s/); const client = parts.length > 1 ? parts.pop().trim() : ""; const title = parts.join(" - ").trim() || j.title;
-    const c = getCo(client || "Unassigned client"); const part = partOf(j.owner); if (j.owner) c.owners[part] = c.owners[part] || first(j.owner);
+    const parts = String(j.title || "").split(/\s[-–|]\s/); const fromTitle = parts.length > 1 ? parts.pop().trim() : ""; const title = (fromTitle ? parts.join(" - ").trim() : "") || j.title;
+    const picked = SDL.edits["j_" + j.sc]?.client || "";
+    const client = picked || j.client || fromTitle;
+    const c = getCo(client || "No client yet"); const part = partOf(j.owner); if (j.owner) c.owners[part] = c.owners[part] || first(j.owner);
     c.status = "Active customer"; if (!c.city && j.loc) { c.city = j.loc; c.state = (j.region || "").toUpperCase(); }
     const id = j.code || j.sc; const cands = j.cands || [];
     const placed = cands.filter((x) => x.k === "placed" && !x.dq);
-    const status = j.state === "published" ? "Open" : j.state === "draft" ? "Draft" : placed.length ? "Filled" : "Closed";
+    const status = j.state === "published" || j.state === "draft" ? "Open" : placed.length ? "Filled" : "Closed";   // drafts / "used internally" are live job orders too
     const service = /contract|temp/i.test(j.type || "") ? "Contract" : "Direct";
     const nSub = cands.filter((x) => ["submitted", "interview", "offer", "placed"].includes(x.k) || x.sub).length;
-    jobs.push({ id, sc: j.sc, co: c.id, title, service, part, owner: first(j.owner) || "Unassigned", days: daysSince(j.created), openings: 1, status, state: (j.region || "").toUpperCase(), next: status !== "Open" ? status : nSub ? `${nSub} submitted` : "Find candidates", tone: status !== "Open" ? "gray" : nSub ? "blue" : "amber", url: j.url, live: true, pipeline: cands.length });
+    jobs.push({ id, sc: j.sc, co: c.id, title, service, noClient: !client, internal: j.state === "draft", clientFrom: picked ? "Picked on the desk" : j.client ? "Workable department" : fromTitle ? "Job title" : "", part, owner: first(j.owner) || "Unassigned", days: daysSince(j.created), openings: 1, status, state: (j.region || "").toUpperCase(), next: status !== "Open" ? status : nSub ? `${nSub} submitted` : "Find candidates", tone: status !== "Open" ? "gray" : nSub ? "blue" : "amber", url: j.url, live: true, pipeline: cands.length });
     for (const x of cands) {
       allc.push({ id: x.id, name: x.n, em: x.em, ph: x.ph, jo: id, stage: x.st, k: x.k, dq: x.dq, u: dt(x.u || x.c), l: x.l, owner: first(j.owner) });
       const reached = ["submitted", "interview", "offer", "placed"].includes(x.k) || (x.dq && x.sub);
@@ -9163,6 +9165,7 @@ function sdAttention(v) {
   const waiting = v.subs.filter((s) => s.status === "Submitted" && !s.feedback && (Date.now() - s.sent) / 864e5 >= 3);
   if (waiting.length) items.push({ tone: "amber", text: `${waiting.length} submittal${waiting.length > 1 ? "s" : ""} with no client reply in 3+ days`, go: "subs:waiting" });
   for (const j of v.jobs) { const n = SD.data.subs.filter((s) => s.jo === j.id).length; if (j.status === "Open" && n === 0) items.push({ tone: "amber", text: `${j.id} ${j.title}: no submittals yet`, open: `job:${j.id}` }); else if (j.status === "Open" && j.days > 14 && n < 3) items.push({ tone: "amber", text: `${j.id} open ${j.days} days · ${n} submittal${n === 1 ? "" : "s"}`, open: `job:${j.id}` }); }
+  for (const j of v.jobs) if (j.noClient && j.status === "Open") items.push({ tone: "amber", text: `${j.id} ${j.title}: pick the client`, open: `job:${j.id}` });
   for (const o of v.opps) if (o.due < 0) items.push({ tone: "amber", text: `Follow-up overdue: ${sdCo(o.co).name} · ${o.next}`, open: `opp:${o.id}` });
   if (SD.part === "all" && SD.owner === "all") for (const c of SD.data.co) if (!Object.keys(c.owners).length) items.push({ tone: "blue", text: `New lead with no owner: ${c.name}`, open: `co:${c.id}` });
   const rank = { red: 0, amber: 1, blue: 2 };
@@ -9222,9 +9225,9 @@ function sdJobTable(list, compact) {
     <thead><tr>${th("id", "JO")}${th("client", "Client · role")}${th("service", "Service")}${th("owner", "Owner")}${compact ? "" : th("status", "Status")}${th("days", "Days")}${th("subs", "Subs")}${compact ? "" : th("money", "Est.")}<th>Next step</th><th>Open in</th></tr></thead>
     <tbody>${list.map((j) => { const n = SD.data.subs.filter((s) => s.jo === j.id).length; return `<tr data-sd-open="job:${j.id}" tabindex="0">
       <td class="sd-mono">${j.id.replace("JO-", "")}</td>
-      <td><b>${esc(sdCo(j.co).name)}</b> · ${esc(j.title)}${j.openings > 1 ? ` <span class="sd-muted">(${j.openings})</span>` : ""}</td>
+      <td><b>${esc(sdCo(j.co).name)}</b> · ${esc(j.title)}${j.openings > 1 ? ` <span class="sd-muted">(${j.openings})</span>` : ""}${compact && j.internal ? ` <span class="sd-int" title="Used internally in Workable: not posted on the careers page">Internal</span>` : ""}</td>
       <td>${esc(j.service)}${sdIsContract(j) && j.ready ? ` <span class="sd-rdy${sdReadyOk(j) ? " is-ok" : ""}" title="Contractor readiness: ${sdReadyN(j)} of ${SD_READY.length} approved">${sdReadyN(j)}/${SD_READY.length}</span>` : ""}</td><td>${sdPartTag(j.part)} <span class="sd-muted">${esc(j.owner)}</span></td>
-      ${compact ? "" : `<td>${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}</td>`}
+      ${compact ? "" : `<td class="sd-nowrap">${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}${j.internal ? ` <span class="sd-int" title="Used internally in Workable: not posted on the careers page">Internal</span>` : ""}</td>`}
       <td><span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span></td><td>${n}</td>
       ${compact ? "" : `<td class="sd-nowrap">${sdMoneyLine(j)}</td>`}
       <td>${sdChip(j.next, j.tone)}</td>
@@ -9435,8 +9438,9 @@ function sdCardHtml(key) {
     const j = sdJob(id), c = sdCo(j.co), subs = d.subs.filter((s) => s.jo === id);
     const groups = [...SD_SUBST, "Rejected"].map((st) => [st, subs.filter((s) => s.status === st)]);
     const blocked = j.service !== "Direct" && j.service !== "RPO" && SD_BLOCKED.includes(j.state);
-    return top(j.id.replace("JO-", ""), `${j.id} · ${j.title}`, `${esc(c.name)} · ${esc(c.city)}`, `${sdPartTag(j.part)}${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}${sdChip(j.service, "gray")}${blocked ? sdChip("Workers' comp hold", "red") : ""}`)
+    return top(j.id.replace("JO-", ""), `${j.id} · ${j.title}`, `${esc(c.name)} · ${esc(c.city)}`, `${sdPartTag(j.part)}${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}${j.internal ? sdChip("Used internally", "violet") : ""}${sdChip(j.service, "gray")}${blocked ? sdChip("Workers' comp hold", "red") : ""}`)
       + grid([["Owner", esc(j.owner)], ["Openings", String(j.openings)], ["Days open", `<span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span>`], ["Estimate", j.fee ? `${sdMoney(j.fee)} fee` : j.bill ? `Pay $${j.pay} · bill $${j.bill} · <b>$${j.bill - j.pay}/hr GP</b>` : ""], ["Hiring contact", contact(c)], ["Next step", sdChip(j.next, j.tone)], ...(j.live ? [["In Workable", `${j.pipeline} candidate${j.pipeline === 1 ? "" : "s"}`]] : [])])
+      + (j.live ? sdClientPickHtml(j, c) : "")
       + (blocked ? `<p class="sd-warn">${svgI(SD_I.warn, 16)}Contract work in ${j.state} needs state-fund workers' comp. No contractor starts until it's in place.</p>` : "")
       + (sdIsContract(j) && j.ready ? `<div class="sd-ready${sdReadyOk(j) ? " is-ok" : ""}"><h4>Ready for contractor starts? <span>${sdReadyN(j)} of ${SD_READY.length}</span></h4><ul>${SD_READY.map(([k, l]) => `<li class="${j.ready[k] ? "is-on" : ""}">${svgI(j.ready[k] ? SD_I.check : '<path d="M12 7v6M12 16.5v.01"/>', 13)}${l}</li>`).join("")}</ul><p>${sdReadyOk(j) ? "All approved. Contractors can start." : "No contractor starts until all five are approved. Direct placement can go ahead on approved terms."}</p></div>` : "")
       + (!j.bcc ? "" : `<div class="sd-bcc"><span>${svgI(SD_I.send, 14)}<b>Pipedrive Bcc for this job order</b><small>Bcc this address on every submittal email so it lands on the right deal. Pipedrive notes can be edited, so the original also stays in SharePoint.</small></span><code>${esc(j.bcc)}</code><button type="button" class="sd-link" data-sd-copy="${esc(j.bcc)}">Copy</button></div>`)
@@ -9495,6 +9499,20 @@ function sdCardHtml(key) {
   }
   return "";
 }
+/* Client of a job order: picked on the desk when Workable doesn't say it (saved in staffing_edits/j_<shortcode>). */
+function sdClientPickHtml(j, c) {
+  const names = [...new Set(SD.data.co.filter((x) => x.name !== "No client yet").map((x) => x.name))].sort((a, b) => a.localeCompare(b));
+  return `<div class="sd-edit sd-clientpick" data-sd-jobsc="${esc(j.sc)}"><div class="sd-edrow"><span><b>Client</b>${j.clientFrom ? ` <small class="sd-muted">· from ${esc(j.clientFrom.toLowerCase())}</small>` : ` <small class="sd-warnt">· not set</small>`}</span>
+    <span class="sd-edctl"><input class="pf-in is-sm" list="sd-colist" data-sd-jobclient value="${esc(j.noClient ? "" : c.name)}" placeholder="Pick or type the client" aria-label="Client" /><datalist id="sd-colist">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist></span></div>
+    <p class="sd-cap">Pick a Pipedrive company to link this job order to its deals. Tip: a department for the client inside Ryan's in Workable fills this in by itself.</p></div>`;
+}
+document.addEventListener("change", (e) => {
+  const el = e.target; if (!(el instanceof Element) || !el.matches("[data-sd-jobclient]")) return; const sc = el.closest("[data-sd-jobsc]")?.dataset.sdJobsc; if (!sc) return;
+  const id = "j_" + sc, cur = { ...(SDL.edits[id] || {}), client: el.value.trim(), by: state.user?.name || "", at: new Date().toISOString() }; if (!cur.client) delete cur.client;
+  state.store.saveStaffingEdit(id, cur).then(() => { SDL.edits[id] = cur; SD.data = null; renderStaffing(); const jo = SD.data.jobs.find((x) => x.sc === sc); if (jo) { SD.stack = []; sdOpen("job:" + jo.id); } toast("Client saved", "var(--s-done)"); })
+    .catch((err) => { console.error(err); toast(err?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); });
+});
+
 /* Recording the proof on the desk (Ryan prefers the dashboard to Workable). Saved in Firestore staffing_edits/<submittal id>. */
 const sdLocalDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 function sdEditHtml(s) {
