@@ -6037,3 +6037,9 @@ select.pf-in { padding-right: 26px; }
 .pf-creq.is-ready:hover { background: #12603F; }
 .pf-creq:disabled { background: #F6F8FB; }
 .pf-table .pf-creq, .pf-table .pf-flag { margin-top: 4px; }
+/* HRA Scheduler: the Team panel stays sharp on the right while assigning */
+.hbs-team-pop { position: fixed; top: 24px; right: 24px; bottom: 24px; width: 280px; max-height: none; z-index: 2; background: #fff; box-shadow: 0 24px 60px -24px rgba(6,20,46,.55); opacity: 0; transform: translateX(12px); transition: opacity .22s, transform .22s var(--ease-out, ease-out); }
+.sd-layer.is-open .hbs-team-pop { opacity: 1; transform: none; }
+.hbs-team-pop .hbs-tm.is-hl { background: #E3F3EA; box-shadow: inset 2px 0 0 #17734F; }
+@media (max-width: 1180px) { .hbs-layer .hbs-asg { margin-right: 300px; } }
+@media (max-width: 900px) { .hbs-team-pop { display: none; } .hbs-layer .hbs-asg { margin-right: 0; } }

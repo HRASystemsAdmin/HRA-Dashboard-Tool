@@ -2630,7 +2630,7 @@ const SJ_ITEMS = [
   ["staffing", "Staffing desk", "The Staffing desk in the menu."],
   ["present", "Presentation", "The presentation, in Super admin and in the menu. Also hides it from admins."],
   ["newhire", "New hire training", "The new hire paths in Training. Hide = only you see them (for everyone, not just super admins)."],
-  ["hoursbank", "Hours bank", "Hours sold, used and left per client. Locked in the database too."],
+  ["hoursbank", "HRA Scheduler", "Hours sold, used and left per client, and the weekly schedule. Locked in the database too."],
   ["videocall", "Help call", "Free 1-on-1 voice calls with screen sharing. Test."],
   ["accounts", "Accounts", "The list of our accounts with Request access. No passwords stored. Everyone signed in sees it when shown."],
   ["proforma", "Proposal Pro Forma", "Pricing, approvals, contracts and invoices. Locked in the database too. The rates stay yours only."],
@@ -9578,7 +9578,7 @@ async function hbOpenPage() {
   if (!HB.loaded && !HB.loading) {
     HB.loading = true; renderHours();
     try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.loaded = true; }
-    catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the hours bank.", "#E2632B"); }
+    catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the HRA Scheduler.", "#E2632B"); }
     HB.loading = false;
   }
   renderHours();
@@ -9586,7 +9586,7 @@ async function hbOpenPage() {
 function renderHours() {
   const root = $("#hb-root"); if (!root) return;
   const D = HB.data;
-  const head = `<header class="sd-head"><div><h1 class="hero-title">Hours bank</h1><p class="hero-sub">Hours sold, used and left for every client, from the Schedule Maker.</p></div>
+  const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1><p class="hero-sub">Hours sold, used and left for every client, from the Schedule Maker.</p></div>
     ${D && !HB.imp ? `<div class="hb-headr"><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}</span><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
   if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
   if (HB.imp || !D) { root.innerHTML = `<div class="sd hb">${head}${hbImportHtml()}</div>`; return; }
@@ -9631,7 +9631,7 @@ async function hbSave(btn) {
   btn.classList.add("is-loading"); btn.disabled = true;
   if (!HB.imp.ops?.ok && HB.data) { for (const c of s.clients) { const old = HB.data.clients.find((x) => x.key === c.key); if (old?.ops) c.ops = old.ops; } }   // keep earlier Operations dates if only the Schedule Maker was updated
   const main = { clients: s.clients, team: s.team || [], week: s.week, weekLabel: s.weekLabel, schedFile: HB.imp.sched.name, opsFile: HB.imp.ops?.name || HB.data?.opsFile || "", opsTab: HB.imp.ops?.parsed?.tab || HB.data?.opsTab || "", importedAt: new Date().toISOString(), importedBy: state.user?.email || "" };
-  try { await state.store.saveHoursBank({ main }); HB.data = main; HB.imp = null; HBS.week = ""; renderHours(); toast(`Hours bank updated: ${s.clients.filter((c) => c.active).length} active clients`, "var(--s-done)"); }
+  try { await state.store.saveHoursBank({ main }); HB.data = main; HB.imp = null; HBS.week = ""; renderHours(); toast(`HRA Scheduler updated: ${s.clients.filter((c) => c.active).length} active clients`, "var(--s-done)"); }
   catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
 }
 
@@ -9823,15 +9823,15 @@ function hbsPeopleHtml(wk) {
 const hbsInit = (who) => String(who || "").replace(/["“”]/g, "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 function hbsChipsHtml(r) { const on = r.ppl.filter((p) => p.h > 0); return on.length ? `<span class="hbs-chips">${on.slice(0, 5).map((p, i) => `<span class="hbs-chip${p.over ? " is-bad" : p.cap.pto ? " is-pto" : ""}" style="background:${HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(p.who)}: ${hbH(p.h)} h">${esc(hbsInit(p.who))}</span>`).join("")}${on.length > 5 ? `<span class="hbs-chip is-more">+${on.length - 5}</span>` : ""}</span><span class="hbs-chipt">${on.length} ${on.length === 1 ? "person" : "people"}${r.clash.length ? ` · <em>${r.clash.length} doesn't fit</em>` : ""}</span>` : `<span class="hbs-chipt is-none">No one assigned yet</span>`; }
 /* --- Team panel (right side of the Clients view): everyone's week at a glance while scheduling --- */
-function hbsTeamHtml(wk) {
+function hbsTeamHtml(wk, pop) {
   const cap = [...hbsCapacity(wk).values()].sort((a, b) => (Number(b.sched > b.can) - Number(a.sched > a.can)) || a.who.localeCompare(b.who));
   const over = cap.filter((c) => c.sched > c.can).length, free = cap.reduce((a, c) => a + Math.max(0, c.free), 0);
   return `<div class="hbs-team-h"><b>Team this week</b><small>${over ? `<em class="is-bad">${over} over</em> · ` : ""}${hbH(free)} h free</small></div>
-    <div class="hbs-team-l">${cap.map((c) => { const pct = c.can ? Math.min(100, (c.sched / c.can) * 100) : 100; const bad = c.sched > c.can; return `<button type="button" class="hbs-tm${bad ? " is-bad" : ""}${HBS.hl === c.who ? " is-hl" : ""}" data-hbs-hl="${esc(c.who)}" title="${esc(c.who)}: ${hbH(c.sched)} of ${hbH(c.can)} h planned${c.pto ? ` · off ${hbsDaysTxt(c.days)}` : ""}. Click to show their clients.">
+    <div class="hbs-team-l">${cap.map((c) => { const pct = c.can ? Math.min(100, (c.sched / c.can) * 100) : 100; const bad = c.sched > c.can; const on = pop ? HBS.asg?.who === c.who : HBS.hl === c.who; return `<button type="button" class="hbs-tm${bad ? " is-bad" : ""}${on ? " is-hl" : ""}" ${pop ? "data-hbs-pickwho" : "data-hbs-hl"}="${esc(c.who)}" title="${esc(c.who)}: ${hbH(c.sched)} of ${hbH(c.can)} h planned${c.pto ? ` · off ${hbsDaysTxt(c.days)}` : ""}. ${pop ? "Click to pick them." : "Click to show their clients."}">
       <span class="hbs-tm-n"><b>${esc(c.who)}</b>${c.pto ? `<small class="is-pto">Off ${esc(hbsDaysTxt(c.days))}</small>` : ""}</span>
       <span class="hbs-tm-bar"><i style="width:${pct}%"></i>${c.pto ? `<s style="width:${Math.min(100, (c.pto / 40) * 100)}%"></s>` : ""}</span>
       <span class="hbs-tm-v"><b>${hbH(c.sched)}</b>/${hbH(c.can)}</span></button>`; }).join("")}</div>
-    <p class="hbs-team-f">${HBS.hl ? `Showing ${esc(hbsFirst(HBS.hl))}'s clients · <button type="button" class="pf-link" data-hbs-hl="">Show all</button>` : "Hours planned of what they can work (40 h minus PTO). Click someone to see their clients."}</p>`;
+    <p class="hbs-team-f">${pop ? "Hours planned of what they can work (40 h minus PTO). Click someone to pick them." : HBS.hl ? `Showing ${esc(hbsFirst(HBS.hl))}'s clients · <button type="button" class="pf-link" data-hbs-hl="">Show all</button>` : "Hours planned of what they can work (40 h minus PTO). Click someone to see their clients."}</p>`;
 }
 /* --- Recruiters view: one row per person; the bar is their 40 h week split by client --- */
 function hbsPeopleView(wk) {
@@ -9904,7 +9904,8 @@ function hbsAssignOpen(ck, who) {
     <div class="hbs-asg-cl">${r.cl ? `<div><span>Hours left</span><b class="${r.before < 0 ? "is-neg" : ""}">${hbH(r.before)}</b></div><div><span>Planned this week</span><b>${hbH(r.planned)}</b></div><div><span>Left after</span><b class="${r.after < 0 ? "is-neg" : ""}">${hbH(r.after)}</b></div>` : `<div><span>New client</span><b>Not in the sheet yet</b></div><div><span>Planned this week</span><b>${hbH(r.planned)}</b></div>`}</div>
     <label class="hbs-asg-f"><span>Team member</span><select id="hbs-asg-who"><option value="">Choose a person…</option>${onTeam.length ? `<optgroup label="Already on this client">${onTeam.map(opt).join("")}</optgroup><optgroup label="Everyone else">${rest.map(opt).join("")}</optgroup>` : rest.map(opt).join("")}</select></label>
     <div id="hbs-asg-info">${hbsAsgInfo()}</div>
-  </div>`;
+  </div>
+  <aside class="sd-card hbs-team hbs-team-pop" id="hbs-team-pop" aria-label="Team this week">${hbsTeamHtml(wk, true)}</aside>`;
   if (fresh) requestAnimationFrame(() => layer.classList.add("is-open"));
   (who ? $("#hbs-asg-h") : $("#hbs-asg-who"))?.focus({ preventScroll: true });
 }
@@ -9944,12 +9945,13 @@ function hbsAsgWarn(h) {
 }
 function hbsAsgClose() { const l = $(".hbs-layer"); if (!l) return; document.removeEventListener("keydown", hbsAsgEsc, true); l.classList.remove("is-open"); HBS.asg = null; setTimeout(() => l.remove(), reduceMotion ? 0 : 220); }
 function hbsAsgEsc(e) { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); hbsAsgClose(); } }
-document.addEventListener("change", (e) => { if (e.target.id === "hbs-asg-who" && HBS.asg) { HBS.asg.who = e.target.value; $("#hbs-asg-info").innerHTML = hbsAsgInfo(); if (HBS.asg.who) { const i = $("#hbs-asg-h"); i?.focus(); i?.select(); } } });
+document.addEventListener("change", (e) => { if (e.target.id === "hbs-asg-who" && HBS.asg) { HBS.asg.who = e.target.value; $("#hbs-asg-info").innerHTML = hbsAsgInfo(); const tp = $("#hbs-team-pop"); if (tp) tp.innerHTML = hbsTeamHtml(HBS.week, true); if (HBS.asg.who) { const i = $("#hbs-asg-h"); i?.focus(); i?.select(); } } });
 document.addEventListener("input", (e) => { if (e.target.id === "hbs-asg-h") { const w = $("#hbs-asg-warn"); if (w) w.innerHTML = hbsAsgWarn(e.target.value); } });
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "hbs-asg-h") { e.preventDefault(); $("[data-hbs-asgok]")?.click(); } });
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element)) return;
   if (t.classList.contains("hbs-layer") || t.closest("[data-hbs-asgclose]")) { hbsAsgClose(); return; }
+  const pw = t.closest("[data-hbs-pickwho]"); if (pw && HBS.asg) { const sel = $("#hbs-asg-who"); if (sel && [...sel.options].some((o) => o.value === pw.dataset.hbsPickwho)) { sel.value = pw.dataset.hbsPickwho; sel.dispatchEvent(new Event("change", { bubbles: true })); } return; }
   if (!t.closest(".hbs-layer") || !HBS.asg?.who) return;
   const { ck, who } = HBS.asg, plan = hbsWeekPlan(HBS.week);
   if (t.closest("[data-hbs-asgok]")) { plan[ck] = plan[ck] || {}; plan[ck][who] = Math.max(0, Math.min(60, Number($("#hbs-asg-h")?.value) || 0)); HBS.openC.add(ck); hbsSave(); hbsAsgClose(); hbsRerender(); toast(`${who}: ${hbH(plan[ck][who])} h on ${hbsClientName(ck)}`, "var(--s-done)"); return; }
@@ -9969,6 +9971,7 @@ function hbsLive() {
   const bn = $("#hbs-banner"); if (bn) bn.innerHTML = hbsBannerHtml(rows);
   const ov = $("#hbs-over"); if (ov) ov.innerHTML = hbsPeopleHtml(HBS.week);
   const tm = $("#hbs-team"); if (tm) tm.innerHTML = hbsTeamHtml(HBS.week);
+  const tp = $("#hbs-team-pop"); if (tp) tp.innerHTML = hbsTeamHtml(HBS.week, true);
   if (HBS.view === "people") for (const c of hbsCapacity(HBS.week).values()) {   // recruiters view: totals, status and bar
     const bad = c.sched > c.can, tot = $(`[data-hbs-ptot="${CSS.escape(c.who)}"]`); if (tot) tot.textContent = hbH(c.sched);
     const st = $(`[data-hbs-pst="${CSS.escape(c.who)}"]`); if (st) { st.className = `hbs-st ${bad ? "is-bad" : c.free <= 2 ? "is-low" : "is-ok"}`; st.textContent = bad ? `Over by ${hbH(c.sched - c.can)} h` : `${hbH(Math.max(0, c.free))} h free`; }
