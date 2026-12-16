@@ -10153,6 +10153,21 @@ const pfGroup = (p) => p.group || p.id;
 const pfSiblings = (p) => PF.list.filter((x) => pfGroup(x) === pfGroup(p)).sort((a, b) => pfN(a.f?.minMonths) - pfN(b.f?.minMonths) || String(a.createdAt).localeCompare(String(b.createdAt)));
 const pfMonthsLabel = (p) => (pfN(p.f?.minMonths) ? `${pfN(p.f.minMonths)} months` : "");
 const pfFileName = (p) => pfName(p).replace(/[–—]/g, "-").replace(/[^\x20-\x7E]/g, "").replace(/[\\/:*?"<>|]/g, "").trim();   // plain characters so every browser keeps the name
+/* Client contact: a card like Pipedrive's (name, email, phone, company). The first name is used in the emails. */
+function pfContactHtml(p) {
+  const f = p.f || {}, name = f.contactName || f.contact || "", has = name || f.contactEmail || f.contactPhone;
+  if (!has || PF.editContact) return `<div class="pf-ct is-edit"><div class="pf-ct-h"><span class="pf-lbl">Client contact</span>${has ? `<button type="button" class="pf-link" data-pf-ctdone>Done</button>` : ""}</div>
+    <div class="pf-grid pf-grid-3">${pfIn("f.contactName", name, { type: "text", ph: "Full name", label: "Contact name" })}${pfIn("f.contactEmail", f.contactEmail, { type: "text", ph: "Email", label: "Contact email" })}${pfIn("f.contactPhone", f.contactPhone, { type: "text", ph: "Phone", label: "Contact phone" })}</div></div>`;
+  const ini = String(name).trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
+  const tel = String(f.contactPhone || "").replace(/[^0-9+]/g, "");
+  return `<div class="pf-ct"><span class="pf-lbl">Client contact</span><div class="pf-ct-card"><span class="pf-ct-av">${esc(ini)}</span>
+    <div class="pf-ct-b"><b>${esc(name || "—")}</b>
+      ${f.contactEmail ? `<a href="mailto:${esc(f.contactEmail)}">${svgI('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>', 14)}${esc(f.contactEmail)}</a>` : ""}
+      ${f.contactPhone ? `<a href="tel:${esc(tel)}">${svgI('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>', 14)}${esc(f.contactPhone)}</a>` : ""}
+      ${f.contactOrg ? `<span>${svgI('<path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M8 8h3M8 12h3M8 16h3M3 21h18"/>', 14)}${esc(f.contactOrg)}</span>` : ""}</div>
+    <button type="button" class="hcard-btn pf-ct-ed" data-pf-ctedit title="Edit contact" aria-label="Edit contact">${svgI('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 14)}</button></div></div>`;
+}
+const pfFirst = (p) => String(p.f?.contactName || p.f?.contact || "").trim().split(/\s+/)[0] || "";
 const pfName = (p) => [String(p.f?.client || "").trim() || "Untitled", pfMonthsLabel(p)].filter(Boolean).join(" – ");
 const pfCur = () => PF.list.find((x) => x.id === PF.id);
 // Positions: [{ title, count }]. Older/imported text like "4 - Plumbing techs" becomes { count: 4, title: "Plumbing techs" }.
@@ -10324,8 +10339,8 @@ function pfEditHtml(p) {
       ${field("Start date", pfIn("f.start", f.start, { type: "date", req: 1 }), { req: 1 })}
       ${field("Minimum months", pfIn("f.minMonths", f.minMonths, { req: 1, ph: "3", min: PF_MINMONTHS, label: "Minimum months" }), { req: 1, hint: "3 or more" })}
       ${field("Sales person", pfSel("f.sales", f.sales, PF_DD.sales, { req: 1 }), { req: 1 })}
-      ${field("Client contact", pfIn("f.contact", f.contact, { type: "text", ph: "First name, for emails" }))}
     </div>
+    ${pfContactHtml(p)}
     <div class="pf-pos"><div class="pf-posh"><span class="pf-lbl">Position</span><span class="pf-lbl">How many</span><span class="pf-lbl">Salary (each)</span><span class="pf-lbl hb-r">Total</span></div>${posRows.map((ps, i) => `<div class="pf-posr">${pfIn(`positions.${i}.title`, ps.title, { type: "text", ph: i ? "" : "e.g. Plumbing tech", label: "Position" })}${pfIn(`positions.${i}.count`, ps.count, { cls: "is-sm", ph: "1", label: "How many" })}<input class="pf-in is-money" type="text" inputmode="numeric" data-pf-money="positions.${i}.salary" value="${esc(pfMonIn(ps.salary))}" placeholder="$65,000" aria-label="Salary" /><b class="hb-r pf-post">${pfOut("pos_" + i)}</b>${x(`data-pf-posrm="${i}"`)}</div>`).join("")}<button type="button" class="hbs-addl" data-pf-posadd>+ Add position</button>
       <div class="pf-posf"><span>Roles <b class="pf-roles-n">${pfRoles(p) || "—"}</b></span><span>Total salary cost <b>${pfOut("salaryTotal")}</b></span><span>% of total cost <b>${pfOut("pctCost")}</b></span></div></div>
     <label class="pf-tog"><input type="checkbox" data-pf="ret.on"${p.ret?.on ? " checked" : ""} /><span>Returning / continuing client</span></label>`;
@@ -10338,7 +10353,7 @@ function pfEditHtml(p) {
   // 3 · Hours & team (only the roles that are used)
   const labRows = c.lab.filter((r) => shown(p.labor?.[r.k]));
   const labFree = c.lab.filter((r) => !shown(p.labor?.[r.k]));
-  const hours = `<div class="pf-hrs">${field("Hours per week", pfIn("hpw", p.hpw, { ph: "12", req: 1 }), { req: 1 })}<div class="pf-hrs-o"><span>Per month</span><b data-pfo-cls="hpm">${pfOut("hpm")}</b><small>× 4.33 · max ${PF_MAXHRS}</small></div><div class="pf-hrs-o"><span>Left to assign</span><b data-pfo-cls="unassigned">${pfOut("unassigned")}</b><small>must be 0</small></div><div class="pf-hrs-o"><span>Team total</span><b data-pfo-cls="labHrs">${pfOut("labHrs")}</b><small>of ${PF_MAXHRS} max a month</small></div></div>
+  const hours = `<div class="pf-hrs">${field("Hours per week", pfIn("hpw", p.hpw, { ph: "Type hours", req: 1 }), { req: 1 })}<div class="pf-hrs-o"><span>Per month</span><b data-pfo-cls="hpm">${pfOut("hpm")}</b><small>× 4.33 · max ${PF_MAXHRS}</small></div><div class="pf-hrs-o"><span>Left to assign</span><b data-pfo-cls="unassigned">${pfOut("unassigned")}</b><small data-pfo="unhint">must be 0</small></div><div class="pf-hrs-o"><span>Team total</span><b data-pfo-cls="labHrs">${pfOut("labHrs")}</b><small>of ${PF_MAXHRS} max a month</small></div></div>
     <table class="pf-t pf-lab"><thead><tr><th>Who works it</th><th class="hb-r">Hours / month</th><th class="hb-r pf-cost">Cost</th><th></th></tr></thead><tbody>
       ${labRows.map((r) => `<tr><td>${esc(r.label)}${/^php/.test(r.k) ? ` <i class="pf-tip" title="Aaron: cannot exceed 50–55% of all work being done by PHP">i</i>` : ""}</td><td class="hb-r">${pfIn(`labor.${r.k}`, p.labor?.[r.k], { cls: "is-sm", ph: "0", label: r.label })}</td><td class="hb-r pf-cost">${pfOut("lab_" + r.k)}</td><td>${x(`data-pf-labrm="${r.k}"`)}</td></tr>`).join("") || `<tr><td colspan="4" class="pf-muted">Add who will work the hours.</td></tr>`}
     </tbody></table>
@@ -10436,14 +10451,16 @@ function pfLive() {
   const set = (k, txt) => $$(`[data-pfo="${k}"]`).forEach((el) => { el.textContent = txt; });
   set("feeMonth", pfMoney(c.feeMonth)); set("fee", pfMoney(c.fee)); set("place", pfMoney(c.place)); set("hourly", pfMoney(c.hourly)); set("once", pfMoney(c.once)); set("revenue", pfMoney(c.revenue));
   set("salaryTotal", c.salaryTotal ? pfMoney(c.salaryTotal, 0) : "—"); set("pctCost", c.pctCost === null ? "—" : pfPct(c.pctCost, 2));
-  set("hpm", pfHrs(c.hpm)); set("unassigned", (c.unassigned < -0.00005 ? "−" : "") + pfHrs(Math.abs(c.unassigned))); set("labHrs", pfHrs(c.labHrs));
+  const noHpw = !pfN(p.hpw);   // nothing to assign until hours per week is set
+  set("hpm", noHpw ? "—" : pfHrs(c.hpm)); set("unassigned", noHpw ? "—" : (c.unassigned < -0.00005 ? "−" : "") + pfHrs(Math.abs(c.unassigned))); set("labHrs", pfHrs(c.labHrs));
+  set("unhint", noHpw ? "Add hours per week first" : c.unassigned < -0.00005 ? "Over what was sold" : Math.abs(c.unassigned) < 0.005 ? "All assigned" : "must be 0");
   pfPos(p).forEach((x, i) => set("pos_" + i, pfN(x.salary) ? pfMoney((pfN(x.count) || 1) * pfN(x.salary), 0) : "—")); set("hoursSold", hbH(c.hoursSold)); set("labor", pfMoney(c.labor));
   c.lab.forEach((r) => { set("fte_" + r.k, r.fte ? r.fte.toFixed(3) : "—"); set("mo_" + r.k, c.months || "—"); set("lab_" + r.k, pfMoney(r.total)); });
   c.tech.forEach((x) => set("t_" + x.k, pfMoney(x.total))); set("techTotal", pfMoney(c.techTotal)); set("sourcing", pfMoney(c.sourcing));
   set("cos", pfMoney(c.cos)); set("gp", pfMoney(c.gp)); set("gpPct", pfPct(c.gpPct)); set("oh", pfMoney(c.oh)); set("rebate", pfMoney(c.rebate)); set("expenses", pfMoney(c.expenses)); set("ni", pfMoney(c.ni)); set("niPct", pfPct(c.niPct));
   const tone = (k, ok) => $$(`[data-pfo-cls="${k}"]`).forEach((el) => { el.classList.toggle("is-neg", !ok); el.classList.toggle("is-pos", ok); });
   tone("gpPct", c.gpPct !== null && c.gpPct >= PF_TARGET.gp); tone("niPct", c.niPct !== null && c.niPct >= PF_TARGET.ni);
-  $$('[data-pfo-cls="unassigned"]').forEach((el) => { el.classList.toggle("is-neg", c.unassigned < -0.00005); el.classList.toggle("is-pos", Math.abs(c.unassigned) < 0.005 && c.hpm > 0); });   // red only when over-assigned
+  $$('[data-pfo-cls="unassigned"]').forEach((el) => { el.classList.toggle("is-neg", !noHpw && c.unassigned < -0.00005); el.classList.toggle("is-pos", Math.abs(c.unassigned) < 0.005 && c.hpm > 0); });   // red only when over-assigned
   $$('[data-pfo-cls="hpm"]').forEach((el) => el.classList.toggle("is-neg", c.overMax));
   $$('[data-pfo-cls="labHrs"]').forEach((el) => el.classList.toggle("is-neg", c.labHrs > PF_MAXHRS + 0.00005));
   const rn = $(".pf-roles-n"); if (rn) rn.textContent = pfRoles(p) || "—";
@@ -10460,7 +10477,7 @@ function pfServicesTxt(p) { return (p.services || []).filter((s) => s.name && s.
 function pfLang(p) {
   const c = pfCalc(p), f = p.f || {}, r = p.ret || {}, svc = pfServicesTxt(p);
   const fee = pfMoney(c.feeMonth, 2), mm = pfN(f.minMonths), mWord = mm === 1 ? "one-month" : mm === 2 ? "two-month" : mm === 3 ? "three-month" : `${mm}-month`;
-  const first = (f.contact || "").trim() || "[Client first name]";
+  const first = pfFirst(p) || "[Client first name]";
   if (r.type === "Email Notification") return `Hi ${first},\nThank you for your patience while I reviewed the details of the roles.\nBased on the scope${pfPosList(p).length ? ` for ${pfPosList(p).join(", ")}` : ""}, the monthly fee would be ${fee}, with a ${mWord} minimum engagement (${mm} × ${fee} = ${pfMoney(c.feeMonth * mm)}), starting ${pfDate(f.start, true) || "[start date]"}. To provide recruiting services including ${svc.length ? svc.join(", ") : "sourcing, screening, candidate management and engagement"}. After the ${mm} month${mm === 1 ? "" : "s"}, the terms would be month to month.\nOnce I receive your email approval to proceed, I will have Accounting issue the invoice so we can begin sourcing and outreach efforts on your behalf.\nI look forward to partnering with you again. Please don't hesitate to reach out if you have any questions.\nThank you,`;
   if (r.type === "Addendum") return `ADDENDUM\nContinuation and Expansion of Services\nThis Addendum ("Addendum") is made part of and incorporated into the existing Agreement between Wynn Solutions LLC dba Hunter Recruitment Advisors and ${f.client || "[Client Name]"} dated ${pfDate(r.last, true) || "[Date of LAST CONTRACT]"}.\nBoth Parties agree to extend the scope of the existing Agreement to include ongoing and additional services as described below.\nContinued delivery of ${svc.length ? svc.join(", ") : "[Services]"} outlined in the original Agreement.\nAdditional services: ${r.extra || "None"}.\nCustomer will be charged ${fee}/mo. for all time dedicated to the services as described above, for a minimum of ${mm} month${mm === 1 ? "" : "s"} starting ${pfDate(f.start, true) || "[start date]"}.\nThe Parties agree that pricing may be adjusted if the Customer adds, removes, or modifies services. Any changes to cost will be confirmed in writing before the revised services begin.\nAll other terms of the original Agreement remain unchanged and in full effect.\n\nMonthly Invoicing\nInvoicing: Invoices will be issued on the contract start date which is due upon receipt and each month following on the same respective date with 14 calendar day terms for payment.`;
   if (r.type === "Contract") return `New contract: ${f.client || "[Client]"} · ${f.service || ""} · ${fee} per month · minimum ${mm} months · starts ${pfDate(f.start, true) || "[start date]"}.\nServices: ${svc.join(", ") || "[Services]"}.\nSend through DocuSign.`;
@@ -10638,6 +10655,7 @@ document.addEventListener("input", (e) => {
     if (val > room + 0.00005) { val = Number(room.toFixed(4)); el.value = String(val); toast(`The team can have ${PF_MAXHRS} hours a month at most`, "#E2632B"); }
   }
   pfSetPath(p, path, val);
+  if (path === "f.contactName") p.f.contact = String(val || "").trim().split(/\s+/)[0] || "";
   if (path === "f.client" || path === "f.minMonths") { const h = $(".pf-top-t h1"); if (h) h.textContent = p.f?.client ? pfName(p) : "New Proposal Pro Forma"; const vb = $(".pf-ver.is-on .pf-ver-b"); if (vb) vb.textContent = pfMonthsLabel(p) || "Set the months"; }
   pfLive(); pfQueueSave();
 });
@@ -10667,7 +10685,7 @@ document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element) || !t.closest("#pf-root")) return;
   const pdp = t.closest("[data-pd-pick]"); if (pdp) { pdApply(pfCur(), Number(pdp.dataset.pdPick)); return; }
   if (t.closest("[data-pf-new]")) { const p = pfNewV(); PF.list.unshift(p); PF.id = p.id; PF.view = "edit"; PF.open = { client: true, svc: false, lab: false, price: false, ret: true }; PF.tried = false; PF.moreMonths = false; renderPf(); window.scrollTo(0, 0); setTimeout(() => $('[data-pf="f.client"]')?.focus(), 50); return; }
-  const op = t.closest("[data-pf-open]"); if (op) { PF.id = op.dataset.pfOpen; PF.view = "edit"; PF.open = {}; PF.moreMonths = false; PF.tried = false; PF.backOpen = false; renderPf(); window.scrollTo(0, 0); return; }
+  const op = t.closest("[data-pf-open]"); if (op) { PF.editContact = false; PF.id = op.dataset.pfOpen; PF.view = "edit"; PF.open = {}; PF.moreMonths = false; PF.tried = false; PF.backOpen = false; renderPf(); window.scrollTo(0, 0); return; }
   if (t.closest("[data-pf-back]")) { const p = pfCur(); if (p && pfIsEmpty(p)) { clearTimeout(PF.timer); PF.dirty = false; PF.list = PF.list.filter((x) => x !== p); state.store.deleteProforma(p.id).catch(() => {}); } else pfSaveNow(); PF.view = "list"; renderPf(); return; }
   if (t.closest("[data-pf-rates]")) { PF.view = "rates"; PF.imp = null; renderPf(); return; }
   if (t.closest("[data-pf-ratesback]")) { PF.view = "list"; renderPf(); return; }
@@ -10700,6 +10718,8 @@ document.addEventListener("click", (e) => {
     if (p.creq) delete p.creq; else { if (!["ceo", "contract", "signed", "active"].includes(pfStatus(p))) { toast("Available once it's approved", "#E2632B"); return; } p.creq = { by: state.user?.name || "", at: new Date().toISOString(), feeMonth: pfCalc(p).feeMonth }; }
     pfQueueSave(); pfRerender(); return;
   }
+  if (t.closest("[data-pf-ctedit]")) { PF.editContact = true; pfRerender(); setTimeout(() => $('[data-pf="f.contactName"]')?.focus(), 30); return; }
+  if (t.closest("[data-pf-ctdone]")) { PF.editContact = false; pfRerender(); return; }
   if (t.closest("[data-pf-pdclear]")) { delete p.pd; pfQueueSave(); pfRerender(); setTimeout(() => $("#pf-pdq")?.focus(), 30); return; }
   if (t.closest("[data-pf-posadd]")) { p.positions = [...pfPos(p), { title: "", count: "", salary: "" }]; pfQueueSave(); pfRerender(); setTimeout(() => $(`[data-pf="positions.${p.positions.length - 1}.title"]`)?.focus(), 30); return; }
   const prm = t.closest("[data-pf-posrm]"); if (prm) { p.positions = pfPos(p); p.positions.splice(Number(prm.dataset.pfPosrm), 1); if (!p.positions.length) p.positions = [{ title: "", count: "", salary: "" }]; pfQueueSave(); pfRerender(); return; }
@@ -10731,7 +10751,7 @@ const PD = { loaded: false, loading: null, deals: [], meta: null };
 function pdDemo() {
   const today = new Date().toISOString().slice(0, 10);
   return { meta: { domain: "hunterrecruitment", lastRun: new Date().toISOString(), count: 3 }, deals: [
-    { id: 1201, t: "Fisher Plumbing & Heating - Monthly RPO", org: "Fisher Plumbing & Heating", person: "Mike Fisher", email: "mike@example.com", owner: "Aaron Wynn", stage: "Contract Sent", pipe: "Sales", status: "open", upd: today, f: { svc: "Recruiting Services", ctype: "Monthly RPO", biz: "Home Services", folder: "https://hunterrecruitmentnet.sharepoint.com/sites/clients/Fisher", company: "Fisher Plumbing & Heating LLC", start: "2026-12-14", minM: "3", sales: "Aaron Wynn", code: "Fis589883" } },
+    { id: 1201, t: "Fisher Plumbing & Heating - Monthly RPO", org: "Fisher Plumbing & Heating", person: "Mike Fisher", email: "mike@example.com", phone: "555-201-4410", owner: "Aaron Wynn", stage: "Contract Sent", pipe: "Sales", status: "open", upd: today, f: { svc: "Recruiting Services", ctype: "Monthly RPO", biz: "Home Services", folder: "https://hunterrecruitmentnet.sharepoint.com/sites/clients/Fisher", company: "Fisher Plumbing & Heating LLC", start: "2026-12-14", minM: "3", sales: "Aaron Wynn", code: "Fis589883" } },
     { id: 1188, t: "NorCal Builders", org: "NorCal Builders", person: "Mike Barnes", owner: "Drew Epperson", stage: "Intro Meeting Scheduled", pipe: "Sales", status: "open", upd: today, f: { svc: "", ctype: "", biz: "Commercial Trades", folder: "", company: "", start: "", minM: "", sales: "Drew Epperson" } },
     { id: 1150, t: "Apollo Plumbing - renewal", org: "Apollo Plumbing", person: "Sarah Lee", owner: "Drew Epperson", stage: "Won", pipe: "Sales", status: "won", upd: today, f: { svc: "Recruiting Services", ctype: "Monthly RPO", biz: "Home Services", folder: "https://hunterrecruitmentnet.sharepoint.com/sites/clients/Apollo", company: "Apollo Plumbing Inc.", start: "2027-01-05", minM: "6", sales: "Drew Epperson" } }
   ] };
@@ -10755,7 +10775,8 @@ function pdApply(p, id) {
   p.f = p.f || {}; p.links = p.links || {};
   const put = (k, v) => { if (v !== undefined && v !== null && String(v).trim() !== "") p.f[k] = String(v).trim(); };
   put("client", F.company || d.org || d.t); put("business", F.biz); put("sales", F.sales || d.owner);
-  if (d.person) put("contact", String(d.person).trim().split(/\s+/)[0]);
+  if (d.person) { put("contactName", d.person); put("contact", String(d.person).trim().split(/\s+/)[0]); }
+  put("contactEmail", d.email); put("contactPhone", d.phone); put("contactOrg", d.org || F.company);
   if (/^\d{4}-\d{2}-\d{2}/.test(F.start || "")) p.f.start = F.start.slice(0, 10);
   if (pfN(F.minM) >= PF_MINMONTHS) p.f.minMonths = pfN(F.minM);
   if (F.folder) p.links.client = F.folder;
@@ -10771,7 +10792,7 @@ function pfCsv(p) {
   const add = (sec, item, val) => rows.push([sec, item, val === null || val === undefined ? "" : val]);
   const r2 = (n) => Math.round(pfN(n) * 100) / 100, pc = (x) => (x === null || x === undefined ? "" : Math.round(x * 10000) / 100 + "%");
   add("Proposal", "Name", pfName(p)); add("Proposal", "Status", PF_ST[pfStatus(p)][0]); add("Proposal", "Submitted by", p.flow?.submitted?.by || ""); add("Proposal", "Submitted at", p.flow?.submitted?.at || ""); add("Proposal", "Downloaded at", new Date().toISOString());
-  add("Client", "Client name", f.client); add("Client", "Type of business", f.business); add("Client", "Type of service", f.service); add("Client", "Start date", f.start); add("Client", "Minimum months", f.minMonths); add("Client", "Sales person", f.sales); add("Client", "Client contact", f.contact); add("Client", "Returning / continuing", p.ret?.on ? "Yes" : "No");
+  add("Client", "Client name", f.client); add("Client", "Type of business", f.business); add("Client", "Type of service", f.service); add("Client", "Start date", f.start); add("Client", "Minimum months", f.minMonths); add("Client", "Sales person", f.sales); add("Client", "Client contact", f.contactName || f.contact); add("Client", "Contact email", f.contactEmail); add("Client", "Contact phone", f.contactPhone); add("Client", "Returning / continuing", p.ret?.on ? "Yes" : "No");
   pfPos(p).filter((x) => x.title).forEach((x) => add("Positions", `${x.title} (${pfN(x.count) || 1} × ${r2(x.salary)})`, r2((pfN(x.count) || 1) * pfN(x.salary))));
   add("Positions", "Roles", pfRoles(p)); add("Positions", "Total salary cost", r2(c.salaryTotal)); add("Positions", "% of total cost", pc(c.pctCost));
   (p.services || []).filter((x) => x.name).forEach((x) => add("Services", x.name, pfSvcAmt(p, x)));

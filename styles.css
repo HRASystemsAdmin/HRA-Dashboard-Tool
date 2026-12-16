@@ -6009,3 +6009,16 @@ select.pf-in { padding-right: 26px; }
 @media (max-width: 1100px) { .hbs-split { grid-template-columns: 1fr; } .hbs-team { position: static; max-height: none; } }
 .hbs-pr .hbs-pn small.hbs-csub { color: #6B7A93; font-weight: 500; }
 .hbs-pr.is-pto .hbs-pn small.hbs-csub { color: #B84A12; font-weight: 600; }
+.pf-hrs-o b.is-neg { color: #C0392B; } .pf-hrs-o b.is-pos { color: #0B7A5E; }
+.pf-hrs-o b.is-neg + small { color: #C0392B; }
+/* Client contact card (from Pipedrive) */
+.pf-ct { display: grid; gap: 6px; margin: 2px 0 14px; }
+.pf-ct-h { display: flex; justify-content: space-between; align-items: center; }
+.pf-ct-card { position: relative; display: flex; gap: 14px; align-items: flex-start; max-width: 460px; padding: 14px 16px; background: #fff; border: 1px solid var(--sd-line, #E1E7EF); border-radius: 8px; box-shadow: 0 6px 18px -12px rgba(11,27,51,.25); animation: pfFlagIn .2s ease-out; }
+.pf-ct-av { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #E6EEFA; color: #2B4A7A; font: 600 14px var(--body); }
+.pf-ct-b { display: grid; gap: 5px; min-width: 0; }
+.pf-ct-b b { font-size: 15px; color: var(--ink, #0B1B33); }
+.pf-ct-b a, .pf-ct-b span { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #33465F; text-decoration: none; overflow-wrap: anywhere; }
+.pf-ct-b a:hover { color: #1F6FD1; }
+.pf-ct-b svg { flex: none; color: #7A8AA3; }
+.pf-ct-ed { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; }
