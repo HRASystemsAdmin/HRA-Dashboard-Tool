@@ -6043,3 +6043,12 @@ select.pf-in { padding-right: 26px; }
 .hbs-team-pop .hbs-tm.is-hl { background: #E3F3EA; box-shadow: inset 2px 0 0 #17734F; }
 @media (max-width: 1180px) { .hbs-layer .hbs-asg { margin-right: 300px; } }
 @media (max-width: 900px) { .hbs-team-pop { display: none; } .hbs-layer .hbs-asg { margin-right: 0; } }
+/* HRA Scheduler · live sync */
+.hb-livecta { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 12px 14px; margin: 4px 0 12px; background: #F2F8FF; border: 1px solid #CFE3F7; border-radius: 6px; font-size: 13px; color: #33465F; }
+.hb-livecta > span { display: inline-flex; align-items: center; gap: 8px; }
+.hb-livecta svg { color: #1F6FD1; flex: none; }
+.hb-livecta-b { display: inline-flex; align-items: center; gap: 12px; }
+.hb-live-steps { margin: 4px 0 14px; padding-left: 20px; display: grid; gap: 8px; font-size: 13px; color: #33465F; line-height: 1.5; }
+.hb-copy { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hb-copy code { background: #F4F7FB; border: 1px solid #E1E7EF; padding: 2px 6px; border-radius: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.hb-syncbtn .spinner { display: none; } .hb-syncbtn.is-loading .spinner { display: inline-block; } .hb-syncbtn.is-loading .btn-text { opacity: .7; }

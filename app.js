@@ -494,12 +494,13 @@ async function createFirebaseStore() {
     },
     saveSettings(data) { return fsMod.setDoc(fsMod.doc(db, "settings", "tools"), data, { merge: true }); },
     async getHoursBank() {
-      const [a, b] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "hours_bank", "main")), fsMod.getDoc(fsMod.doc(db, "hours_bank", "manual"))]);
-      return { main: a.exists() ? a.data() : null, manual: b.exists() ? b.data() : null };
+      const [a, b, l] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "hours_bank", "main")), fsMod.getDoc(fsMod.doc(db, "hours_bank", "manual")), fsMod.getDoc(fsMod.doc(db, "hours_bank", "live")).catch(() => null)]);
+      return { main: a.exists() ? a.data() : null, manual: b.exists() ? b.data() : null, live: l?.exists() ? l.data() : null };
     },
     async saveHoursBank(part) {
       if (part.main) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "main"), part.main);
       if (part.manual) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "manual"), part.manual);
+      if (part.live) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "live"), part.live, { merge: true });
     },
     // Video call handshake: calls/{code} (who's in) + calls/{code}/msgs (offer, answer, network info). Deleted after.
     async callJoin(code, me, isNew) {
@@ -9577,7 +9578,7 @@ async function hbOpenPage() {
   if (!hbCanSee()) return;
   if (!HB.loaded && !HB.loading) {
     HB.loading = true; renderHours();
-    try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.loaded = true; }
+    try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.live = d?.live || {}; HB.loaded = true; }
     catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the HRA Scheduler.", "#E2632B"); }
     HB.loading = false;
   }
@@ -9587,8 +9588,9 @@ function renderHours() {
   const root = $("#hb-root"); if (!root) return;
   const D = HB.data;
   const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1><p class="hero-sub">Hours sold, used and left for every client, from the Schedule Maker.</p></div>
-    ${D && !HB.imp ? `<div class="hb-headr"><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}</span><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
+    ${D && !HB.imp ? `<div class="hb-headr"><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
   if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
+  if (HB.liveSetup) { root.innerHTML = `<div class="sd hb">${head}${hbLiveSetupHtml()}</div>`; return; }
   if (HB.imp || !D) { root.innerHTML = `<div class="sd hb">${head}${hbImportHtml()}</div>`; return; }
   const rows = D.clients.map((cl) => ({ cl, v: hbView(cl) }));
   const act = rows.filter((r) => r.cl.active);
@@ -9610,7 +9612,8 @@ function hbImportHtml() {
   const matched = s ? s.clients.filter((c) => c.ops).length : 0;
   return `<section class="sd-card hb-import">
     <h3>${HB.data ? "Update from spreadsheets" : "Bring in the Schedule Maker"}</h3>
-    <p class="sd-cap">Pick the files from your computer. Only the numbers are saved, privately in the dashboard's database (never on GitHub).</p>
+    <div class="hb-livecta"><span>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<b>Read it straight from Jaqueline's live Excel</b> · one click, read only</span><span class="hb-livecta-b">${HB.live?.clientId ? `<button type="button" class="pf-link" data-hb-livesetup>Settings</button>` : ""}<button type="button" class="btn btn-primary" data-hb-sync><span class="btn-text">Sync from the live file</span><span class="spinner" aria-hidden="true"></span></button></span></div>
+    <p class="sd-cap">Or pick the files from your computer. Only the numbers are saved, privately in the dashboard's database (never on GitHub).</p>
     <div class="hb-drops">${slot("sched", "Schedule Maker", "The .xlsm with the “Pro Forma Hours” tab", true)}${slot("ops", "Operations Updates", "Adds start dates, how each client is billed and notes", false)}</div>
     ${s ? `<div class="hb-prev"><div><b>${s.clients.length}</b><span>clients</span></div><div><b>${s.clients.filter((c) => c.active).length}</b><span>active</span></div><div><b>${esc(s.weekLabel)}</b><span>current week</span></div><div><b>${im.ops?.ok ? matched : "—"}</b><span>matched with Operations</span></div></div>` : ""}
     <div class="hb-imp-act">${HB.data ? `<button type="button" class="btn btn-ghost" data-hb-cancel>Cancel</button>` : ""}<button type="button" class="btn btn-primary" data-hb-save${s ? "" : " disabled"}><span class="btn-text">Save to the hours bank</span><span class="spinner" aria-hidden="true"></span></button></div>
@@ -9634,6 +9637,85 @@ async function hbSave(btn) {
   try { await state.store.saveHoursBank({ main }); HB.data = main; HB.imp = null; HBS.week = ""; renderHours(); toast(`HRA Scheduler updated: ${s.clients.filter((c) => c.active).length} active clients`, "var(--s-done)"); }
   catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
 }
+
+/* --- Live sync: reads Jaqueline's Schedule Maker straight from SharePoint/OneDrive, READ ONLY.
+   Uses the person's own Microsoft sign-in (their access to the file), so no admin secret is stored anywhere.
+   Setup once: an app registration (client ID + tenant ID, both public IDs) and the file's share link, saved in hours_bank/live. --- */
+const hbAgo = (iso) => { if (!iso) return "—"; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); if (m < 1) return "just now"; if (m < 60) return `${m} min ago`; const h = Math.round(m / 60); if (h < 24) return `${h} h ago`; return hbDay(iso.slice(0, 10)); };
+const HB_MS_REDIRECT = () => location.origin + location.pathname.replace(/[^/]*$/, "") + "ms-redirect.html";
+let hbMsal = null;
+async function hbMsToken(cfg) {
+  if (!window.msal) await new Promise((res, rej) => { const sc = document.createElement("script"); sc.src = "https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"; sc.onload = res; sc.onerror = () => rej(new Error("The Microsoft sign-in library didn't load. Check your connection.")); document.head.appendChild(sc); });
+  if (!hbMsal || hbMsal.__id !== cfg.clientId) { hbMsal = new msal.PublicClientApplication({ auth: { clientId: cfg.clientId, authority: `https://login.microsoftonline.com/${cfg.tenantId}`, redirectUri: HB_MS_REDIRECT() }, cache: { cacheLocation: "localStorage" } }); await hbMsal.initialize(); hbMsal.__id = cfg.clientId; }
+  const scopes = ["Files.Read.All"]; const hint = state.user?.email || "";
+  const acct = hbMsal.getAllAccounts().find((a) => a.username?.toLowerCase() === hint.toLowerCase()) || hbMsal.getAllAccounts()[0];
+  if (acct) { try { return (await hbMsal.acquireTokenSilent({ scopes, account: acct })).accessToken; } catch {} }
+  return (await hbMsal.acquireTokenPopup({ scopes, loginHint: hint || undefined })).accessToken;
+}
+function hbMsError(e) {
+  const t = String(e?.errorMessage || e?.message || e || "");
+  if (/AADSTS65001|consent|AADSTS90094|admin approval|AADSTS900941/i.test(t)) return "Microsoft says this needs an admin's approval in your company. Ask your Microsoft 365 admin to approve the app, or we use the admin setup instead.";
+  if (/AADSTS50011/.test(t)) return "The sign-in address isn't registered. In Entra → the app → Authentication, add the address shown in the setup as a Single-page application redirect.";
+  if (/AADSTS700016|AADSTS90002/.test(t)) return "Microsoft doesn't recognize that client or tenant ID. Copy both again from the app's Overview page.";
+  if (/user_cancelled|popup_window_error|BrowserAuthError: popup/i.test(t)) return "The Microsoft sign-in window was closed or blocked. Allow pop-ups for the dashboard and try again.";
+  return t.slice(0, 200) || "Couldn't reach Microsoft.";
+}
+async function hbLiveSync(btn) {
+  const cfg = HB.live || {};
+  if (!cfg.clientId || !cfg.tenantId || !cfg.link) { HB.liveSetup = true; renderHours(); return; }
+  btn?.classList.add("is-loading"); if (btn) btn.disabled = true;
+  try {
+    const token = await hbMsToken(cfg);
+    const share = "u!" + btoa(unescape(encodeURIComponent(cfg.link.trim()))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+    const r = await fetch(`https://graph.microsoft.com/v1.0/shares/${share}/driveItem`, { headers: { Authorization: "Bearer " + token } });
+    if (r.status === 403 || r.status === 401) throw new Error("Your Microsoft account can't open that file. Check that you have access to it.");
+    if (r.status === 404) throw new Error("The file wasn't found. Check the link in the sync setup.");
+    if (!r.ok) throw new Error(`Microsoft answered ${r.status}.`);
+    const item = await r.json(); const url = item["@microsoft.graph.downloadUrl"];
+    const bin = url ? await fetch(url) : await fetch(`https://graph.microsoft.com/v1.0/shares/${share}/driveItem/content`, { headers: { Authorization: "Bearer " + token } });
+    if (!bin.ok) throw new Error("Couldn't download the file (it may block downloads for your account).");
+    const ExcelJS = await loadExcel(); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await bin.arrayBuffer());
+    const parsed = hbParseSchedule(wb); if (parsed.error) throw new Error(parsed.error);
+    if (HB.data) for (const c of parsed.clients) { const old = HB.data.clients.find((x) => x.key === c.key); if (old?.ops) c.ops = old.ops; }   // keep the Operations details
+    const main = { clients: parsed.clients, team: parsed.team || [], week: parsed.week, weekLabel: parsed.weekLabel, schedFile: item.name || "Schedule Maker", source: "live", fileModified: item.lastModifiedDateTime || "", fileModifiedBy: item.lastModifiedBy?.user?.displayName || "", opsFile: HB.data?.opsFile || "", opsTab: HB.data?.opsTab || "", importedAt: new Date().toISOString(), importedBy: state.user?.email || "" };
+    await state.store.saveHoursBank({ main, live: { lastSync: main.importedAt, lastBy: state.user?.name || "", fileName: item.name || "" } });
+    HB.data = main; HB.imp = null; HBS.week = ""; HBS.pto = null; renderHours();
+    toast(`Synced from ${item.name || "the live file"}: ${parsed.clients.filter((c) => c.active).length} active clients`, "var(--s-done)");
+  } catch (e) { console.error(e); btn?.classList.remove("is-loading"); if (btn) btn.disabled = false; toast(hbMsError(e), "#E2632B"); }
+}
+function hbLiveSetupHtml() {
+  const L = HB.live || {}; const red = HB_MS_REDIRECT();
+  return `<section class="sd-card hb-import hb-live"><h3>Connect the live Schedule Maker (read only)</h3>
+    <p class="sd-cap">One-time setup. The dashboard signs in with <b>your</b> Microsoft account and only reads the file. No password or secret is saved.</p>
+    <ol class="hb-live-steps">
+      <li>Open <b>portal.azure.com → Microsoft Entra ID → App registrations → New registration</b>. Name it “HRA Dashboard – read only”, choose <b>this organization only</b>.</li>
+      <li>Redirect URI: platform <b>Single-page application</b>, address: <span class="hb-copy"><code>${esc(red)}</code><button type="button" class="btn btn-ghost btn-mini" data-hb-copy="${esc(red)}">Copy</button></span></li>
+      <li><b>API permissions → Add → Microsoft Graph → Delegated → Files.Read.All</b>. No admin consent needed in most companies; you approve it yourself the first time.</li>
+      <li>From the app's <b>Overview</b>, copy the two IDs below. Paste the share link of the Schedule Maker.</li>
+    </ol>
+    <div class="pf-grid pf-grid-3"><label class="pf-f"><span>Application (client) ID</span><input class="pf-in" id="hb-l-client" value="${esc(L.clientId || "")}" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" /></label>
+      <label class="pf-f"><span>Directory (tenant) ID</span><input class="pf-in" id="hb-l-tenant" value="${esc(L.tenantId || "")}" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" /></label>
+      <label class="pf-f"><span>Schedule Maker link</span><input class="pf-in" id="hb-l-link" value="${esc(L.link || "")}" placeholder="https://…sharepoint.com/:x:/…" autocomplete="off" /></label></div>
+    <div class="hb-imp-act"><button type="button" class="btn btn-ghost" data-hb-livecancel>Cancel</button><button type="button" class="btn btn-primary" data-hb-livesave><span class="btn-text">Save and sync</span><span class="spinner" aria-hidden="true"></span></button></div>
+  </section>`;
+}
+async function hbLiveSave(btn) {
+  const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const live = { clientId: $("#hb-l-client").value.trim(), tenantId: $("#hb-l-tenant").value.trim(), link: $("#hb-l-link").value.trim() };
+  if (!guid.test(live.clientId) || !guid.test(live.tenantId)) { toast("Paste both IDs. Each looks like 00000000-0000-0000-0000-000000000000.", "#E2632B"); return; }
+  if (!/^https:\/\/[^/]+\.sharepoint\.com\//i.test(live.link)) { toast("Paste the SharePoint/OneDrive link of the Schedule Maker.", "#E2632B"); return; }
+  btn.classList.add("is-loading"); btn.disabled = true;
+  try { await state.store.saveHoursBank({ live }); HB.live = { ...(HB.live || {}), ...live }; HB.liveSetup = false; renderHours(); hbLiveSync($("[data-hb-sync]")); }
+  catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast("Couldn't save the setup.", "#E2632B"); }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target; if (!(t instanceof Element) || !t.closest("#hb-root")) return;
+  const sy = t.closest("[data-hb-sync]"); if (sy) { if (e.altKey) { HB.liveSetup = true; renderHours(); return; } hbLiveSync(sy); return; }   // Alt+click opens the setup again
+  if (t.closest("[data-hb-livesetup]")) { HB.liveSetup = true; HB.imp = null; renderHours(); return; }
+  if (t.closest("[data-hb-livecancel]")) { HB.liveSetup = false; renderHours(); return; }
+  const ls = t.closest("[data-hb-livesave]"); if (ls) { hbLiveSave(ls); return; }
+  const cp = t.closest("[data-hb-copy]"); if (cp) { navigator.clipboard?.writeText(cp.dataset.hbCopy).then(() => toast("Copied", "var(--s-done)")).catch(() => {}); return; }
+});
 
 /* --- client card --- */
 function hbCard(key) {
