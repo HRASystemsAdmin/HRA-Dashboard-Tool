@@ -75,8 +75,10 @@ function pathOf(j) {
   if (d) { const out = []; for (let x = d, i = 0; x && i < 8; x = TREE.byId.get(x.parent_id), i++) out.unshift(x.name); const k = out.findIndex((n) => key(n) === key(DEPT)); if (k >= 0) return out.slice(k); }
   const h = hierarchy(j).filter(Boolean); const k = h.findIndex((n) => key(n) === key(DEPT)); return k >= 0 ? h.slice(k) : [DEPT, ...h.filter((n) => key(n) !== key(DEPT))];
 }
-const ownerOf = (j) => pathOf(j)[1] || "";
-const clientOf = (j) => pathOf(j)[2] || "";
+const OWNERS = new Set((process.env.STAFFING_SUBDEPARTMENTS || "Ryan Szymanski,John Shea").split(",").map(key).filter(Boolean));
+const cleanPath = (j) => pathOf(j).filter((n, i, a) => n && (i === 0 || key(n) !== key(a[i - 1])) && a.findIndex((x) => key(x) === key(n)) === i);   // no repeated names
+const ownerOf = (j) => cleanPath(j)[1] || "";
+const clientOf = (j) => { const c = cleanPath(j)[2] || ""; return c && !OWNERS.has(key(c)) && key(c) !== key(DEPT) ? c : ""; };
 const loc = (j) => j.location?.location_str || [j.location?.city, j.location?.region_code || j.location?.region].filter(Boolean).join(", ") || (j.location?.telecommuting ? "Remote" : "");
 const strip = (h) => String(h || "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
@@ -108,6 +110,7 @@ try {
   console.log(`Jobs in Workable: ${seen.size}. In "${DEPT}": ${staff.length}.`);
 
   const out = [];
+  const linkStats = { found: 0, missing: 0 };
   let candCount = 0, histories = 0;
   for (const j of staff) {
     const cands = await all(`/candidates?shortcode=${encodeURIComponent(j.shortcode)}&limit=100`, "candidates", 10);
@@ -129,13 +132,15 @@ try {
     }
     // The job's page inside Workable (works for internal jobs too). The public careers link only works for published jobs.
     const back = SUB ? `https://${SUB}.workable.com/backend` : "";
-    const fromCand = list.map((x) => String(x.l || "").match(/\/backend\/jobs\/(\d+)/)?.[1]).find(Boolean);
-    const wid = /^\d+$/.test(String(j.id || "")) ? String(j.id) : fromCand || "";
-    const wurl = back ? (wid ? `${back}/jobs/${wid}/browser/applied` : `${back}/jobs`) : "";
+    const num = (u) => String(u || "").match(/\/jobs\/(\d{5,})/)?.[1] || "";
+    const wid = (/^\d{5,}$/.test(String(j.id || "")) ? String(j.id) : "") || num(j.url) || num(j.application_url) || num(j.shortlink) || list.map((x) => num(x.l)).find(Boolean) || "";
+    const wurl = back && wid ? `${back}/jobs/${wid}/browser/applied` : "";
+    linkStats[wid ? "found" : "missing"]++;
     out.push({ sc: j.shortcode, code: j.code || "", title: j.title || "", owner: ownerOf(j), client: clientOf(j), state: j.state || "", type: j.employment_type || "", loc: loc(j),
       region: j.location?.region_code || "", url: j.url || "", wurl, wid, created: j.created_at || "", closed: j.closed_at || "", cands: list });
   }
   console.log(`Candidates read: ${candCount} (${histories} with their step dates).`);
+  console.log(`Workable job page links: ${linkStats.found} found, ${linkStats.missing} not found${linkStats.missing ? " (paste them once in the job card on the desk)" : ""}.`);
 
   if (DRY && process.env.STAFFING_DUMP === "1") console.log(JSON.stringify(out, null, 1));   // local testing only (prints names)
   if (DRY) console.log("Preview only: nothing was saved.");

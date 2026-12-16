@@ -9042,7 +9042,8 @@ function sdLive(w, p) {
   for (const j of w?.jobs || []) {
     const parts = String(j.title || "").split(/\s[-–|]\s/); const fromTitle = parts.length > 1 ? parts.pop().trim() : ""; const title = (fromTitle ? parts.join(" - ").trim() : "") || j.title;
     const picked = SDL.edits["j_" + j.sc]?.client || "";
-    const client = picked || j.client || fromTitle;
+    const notOwner = (n) => n && !/^(ryan szymanski|john shea|staffing services)$/i.test(String(n).trim());   // an owner's department is never the client
+    const client = picked || (notOwner(j.client) ? j.client : "") || fromTitle;
     const c = getCo(client || "No client yet"); const part = partOf(j.owner); if (j.owner) c.owners[part] = c.owners[part] || first(j.owner);
     c.status = "Active customer"; if (!c.city && j.loc) { c.city = j.loc; c.state = (j.region || "").toUpperCase(); }
     const id = j.code || j.sc; const cands = j.cands || [];
@@ -9050,7 +9051,7 @@ function sdLive(w, p) {
     const status = j.state === "published" || j.state === "draft" ? "Open" : placed.length ? "Filled" : "Closed";   // drafts / "used internally" are live job orders too
     const service = /contract|temp/i.test(j.type || "") ? "Contract" : "Direct";
     const nSub = cands.filter((x) => ["submitted", "interview", "offer", "placed"].includes(x.k) || x.sub).length;
-    jobs.push({ id, sc: j.sc, co: c.id, title, service, noClient: !client, internal: j.state === "draft", clientFrom: picked ? "Picked on the desk" : j.client ? "Workable department" : fromTitle ? "Job title" : "", part, owner: first(j.owner) || "Unassigned", days: daysSince(j.created), openings: 1, status, state: (j.region || "").toUpperCase(), next: status !== "Open" ? status : nSub ? `${nSub} submitted` : "Find candidates", tone: status !== "Open" ? "gray" : nSub ? "blue" : "amber", url: j.wurl || (j.state === "published" ? j.url : ""), live: true, pipeline: cands.length });
+    jobs.push({ id, sc: j.sc, co: c.id, title, service, noClient: !client, internal: j.state === "draft", clientFrom: picked ? "Picked on the desk" : j.client ? "Workable department" : fromTitle ? "Job title" : "", part, owner: first(j.owner) || "Unassigned", days: daysSince(j.created), openings: 1, status, state: (j.region || "").toUpperCase(), next: status !== "Open" ? status : nSub ? `${nSub} submitted` : "Find candidates", tone: status !== "Open" ? "gray" : nSub ? "blue" : "amber", url: SDL.edits["j_" + j.sc]?.wlink || j.wurl || "", needLink: !SDL.edits["j_" + j.sc]?.wlink && !j.wurl, live: true, pipeline: cands.length });
     for (const x of cands) {
       allc.push({ id: x.id, name: x.n, em: x.em, ph: x.ph, jo: id, stage: x.st, k: x.k, dq: x.dq, u: dt(x.u || x.c), l: x.l, owner: first(j.owner) });
       const reached = ["submitted", "interview", "offer", "placed"].includes(x.k) || (x.dq && x.sub);
@@ -9504,12 +9505,15 @@ function sdClientPickHtml(j, c) {
   const names = [...new Set(SD.data.co.filter((x) => x.name !== "No client yet").map((x) => x.name))].sort((a, b) => a.localeCompare(b));
   return `<div class="sd-edit sd-clientpick" data-sd-jobsc="${esc(j.sc)}"><div class="sd-edrow"><span><b>Client</b>${j.clientFrom ? ` <small class="sd-muted">· from ${esc(j.clientFrom.toLowerCase())}</small>` : ` <small class="sd-warnt">· not set</small>`}</span>
     <span class="sd-edctl"><input class="pf-in is-sm" list="sd-colist" data-sd-jobclient value="${esc(j.noClient ? "" : c.name)}" placeholder="Pick or type the client" aria-label="Client" /><datalist id="sd-colist">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist></span></div>
-    <p class="sd-cap">Pick a Pipedrive company to link this job order to its deals. Tip: a department for the client inside Ryan's in Workable fills this in by itself.</p></div>`;
+    <p class="sd-cap">Pick a Pipedrive company to link this job order to its deals, or end the job title in Workable with “- Client name”.</p>
+    ${j.needLink ? `<div class="sd-edrow"><span><b>Workable link</b> <small class="sd-warnt">· not found</small></span><span class="sd-edctl"><input class="pf-in is-sm" data-sd-joblink placeholder="Paste the job's page link from Workable" aria-label="Workable link" /></span></div><p class="sd-cap">Open the job in Workable, copy the address (…workable.com/backend/jobs/…) and paste it here once.</p>` : ""}</div>`;
 }
 document.addEventListener("change", (e) => {
-  const el = e.target; if (!(el instanceof Element) || !el.matches("[data-sd-jobclient]")) return; const sc = el.closest("[data-sd-jobsc]")?.dataset.sdJobsc; if (!sc) return;
-  const id = "j_" + sc, cur = { ...(SDL.edits[id] || {}), client: el.value.trim(), by: state.user?.name || "", at: new Date().toISOString() }; if (!cur.client) delete cur.client;
-  state.store.saveStaffingEdit(id, cur).then(() => { SDL.edits[id] = cur; SD.data = null; renderStaffing(); const jo = SD.data.jobs.find((x) => x.sc === sc); if (jo) { SD.stack = []; sdOpen("job:" + jo.id); } toast("Client saved", "var(--s-done)"); })
+  const el = e.target; if (!(el instanceof Element) || !el.matches("[data-sd-jobclient], [data-sd-joblink]")) return; const sc = el.closest("[data-sd-jobsc]")?.dataset.sdJobsc; if (!sc) return;
+  const isLink = el.matches("[data-sd-joblink]"), v = el.value.trim();
+  if (isLink && v && !/^https:\/\/[a-z0-9-]+\.workable\.com\/backend\/jobs\/\d+/i.test(v)) { toast("Paste the job's address from Workable (…workable.com/backend/jobs/…)", "#E2632B"); return; }
+  const id = "j_" + sc, cur = { ...(SDL.edits[id] || {}), [isLink ? "wlink" : "client"]: isLink ? v.replace(/(\/backend\/jobs\/\d+).*/, "$1/browser/applied") : v, by: state.user?.name || "", at: new Date().toISOString() }; if (!cur.client) delete cur.client; if (!cur.wlink) delete cur.wlink;
+  state.store.saveStaffingEdit(id, cur).then(() => { SDL.edits[id] = cur; SD.data = null; renderStaffing(); const jo = SD.data.jobs.find((x) => x.sc === sc); if (jo) { SD.stack = []; sdOpen("job:" + jo.id); } toast(isLink ? "Workable link saved" : "Client saved", "var(--s-done)"); })
     .catch((err) => { console.error(err); toast(err?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); });
 });
 
