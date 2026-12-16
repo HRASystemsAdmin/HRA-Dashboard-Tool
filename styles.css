@@ -6032,3 +6032,8 @@ select.pf-in { padding-right: 26px; }
 .pf-link-a { display: flex; justify-content: flex-end; align-items: center; gap: 14px; }
 .pf-link-a .sd-cap { margin: 0; }
 .pf-pdtag { display: inline-block; padding: 0 5px; border-radius: 3px; background: #E9F1FC; color: #1F6FD1; font-weight: 600; font-size: 11px; }
+.pf-creq { display: inline-flex; align-items: center; gap: 5px; }
+.pf-creq.is-ready { background: #17734F; color: #fff; border-color: #17734F; box-shadow: 0 6px 14px -8px rgba(23,115,79,.7); }
+.pf-creq.is-ready:hover { background: #12603F; }
+.pf-creq:disabled { background: #F6F8FB; }
+.pf-table .pf-creq, .pf-table .pf-flag { margin-top: 4px; }
