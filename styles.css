@@ -6022,3 +6022,13 @@ select.pf-in { padding-right: 26px; }
 .pf-ct-b a:hover { color: #1F6FD1; }
 .pf-ct-b svg { flex: none; color: #7A8AA3; }
 .pf-ct-ed { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; }
+/* Link existing proposals to Pipedrive */
+.pf-link-p { padding: 18px 20px; margin-bottom: 16px; display: grid; gap: 12px; animation: pfPdIn .2s ease-out; border-color: #CFE3F7; }
+.pf-link-h { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+.pf-link-h h3 { margin: 0 0 4px; font-size: 16px; color: var(--ink, #0B1B33); }
+.pf-link-h .sd-cap { margin: 0; max-width: 760px; }
+.pf-link-t td { vertical-align: middle; }
+.pf-link-t select { width: 100%; max-width: 460px; }
+.pf-link-a { display: flex; justify-content: flex-end; align-items: center; gap: 14px; }
+.pf-link-a .sd-cap { margin: 0; }
+.pf-pdtag { display: inline-block; padding: 0 5px; border-radius: 3px; background: #E9F1FC; color: #1F6FD1; font-weight: 600; font-size: 11px; }

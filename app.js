@@ -10265,12 +10265,13 @@ function pfListHtml() {
   const tabs = `<div class="pf-vtabs"><button type="button" class="${PF.lv !== "approve" ? "is-on" : ""}" data-pf-lv="all">All proposals</button><button type="button" class="${PF.lv === "approve" ? "is-on" : ""}" data-pf-lv="approve">Approvals${waiting.length ? ` <em>${waiting.length}</em>` : ""}</button></div>`;
   if (PF.lv === "approve") return pfApprovalsHtml(waiting, tabs);
   return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Proposal Pro Forma</h1><p class="hero-sub">Price a client, get it approved, send the contract and keep everyone on the same page.</p></div>
-      <div class="hb-headr">${state.isSuper ? `<button type="button" class="btn btn-ghost" data-pf-rates>${svgI('<path d="M4 6h16M4 12h10M4 18h6"/>', 16)}Rates</button>` : ""}<button type="button" class="btn btn-primary" data-pf-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}New proposal</button></div></header>
+      <div class="hb-headr">${PF.list.some((p) => !p.sample && !p.pd?.id) ? `<button type="button" class="btn btn-ghost" data-pf-linkopen>${svgI('<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>', 16)}Link to Pipedrive</button>` : ""}${state.isSuper ? `<button type="button" class="btn btn-ghost" data-pf-rates>${svgI('<path d="M4 6h16M4 12h10M4 18h6"/>', 16)}Rates</button>` : ""}<button type="button" class="btn btn-primary" data-pf-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}New proposal</button></div></header>
+    ${PF.link ? pfLinkHtml() : ""}
     <section class="sd-kpis">${kpi(rows.filter((r) => ["submitted", "director"].includes(r.st)).length, "Waiting for approval")}${kpi(rows.filter((r) => ["ceo", "contract"].includes(r.st)).length, "Contracts to send or out")}${kpi(rows.filter((r) => r.st === "active").length, "Active agreements")}${kpi(ending.length, "Ending in 30 days")}${kpi(invDue.length, "Invoices due this week")}</section>
     <div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${PF.f === k ? " is-on" : ""}" data-pf-f="${k}">${l}<span>${rows.filter(fn).length}</span></button>`).join("")}</div>
       <label class="sd-search">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}<input id="pf-q" type="search" placeholder="Search clients…" value="${esc(PF.q)}" autocomplete="off" /></label></div>
     <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table pf-table"><thead><tr><th>Client</th><th>Service</th><th>Start</th><th class="hb-r">Hrs / week</th><th class="hb-r">Months</th><th class="hb-r">Per month</th><th class="hb-r">GP %</th><th class="hb-r">Net %</th><th>Status</th></tr></thead><tbody>
-      ${list.map(({ p, c, st }) => { const ck = pfChecks(p, c); const sib = pfSiblings(p).length; return `<tr data-pf-open="${esc(p.id)}" tabindex="0"><td><b>${esc(pfName(p))}</b><small class="hb-sub">${esc([p.f?.business, p.ret?.on ? "Returning client" : "", p.f?.sales, sib > 1 ? `${sib} versions` : ""].filter(Boolean).join(" · "))}</small></td>
+      ${list.map(({ p, c, st }) => { const ck = pfChecks(p, c); const sib = pfSiblings(p).length; return `<tr data-pf-open="${esc(p.id)}" tabindex="0"><td><b>${esc(pfName(p))}</b><small class="hb-sub">${esc([p.f?.business, p.ret?.on ? "Returning client" : "", p.f?.sales, sib > 1 ? `${sib} versions` : ""].filter(Boolean).join(" · "))}${p.pd?.id ? ` · <span class="pf-pdtag">Pipedrive</span>` : ""}</small></td>
         <td>${esc(p.f?.service || "—")}</td><td class="sd-nowrap">${esc(pfDate(p.f?.start)) || "—"}</td><td class="hb-r">${c.hpw ? hbH(c.hpw) : "—"}</td><td class="hb-r">${c.months || "—"}</td><td class="hb-r">${c.feeMonth ? pfMoney(c.feeMonth, 0) : "—"}</td>
         <td class="hb-r ${c.gpPct !== null && c.gpPct < PF_TARGET.gp ? "is-neg" : ""}">${pfPct(c.gpPct)}</td><td class="hb-r ${c.niPct !== null && c.niPct < PF_TARGET.ni ? "is-neg" : ""}">${pfPct(c.niPct)}</td>
         <td>${sdChip(PF_ST[st][0], PF_ST[st][1])}${p.creq ? ` <span class="pf-flag" title="Contract requested by ${esc(p.creq.by || "")}">${svgI('<path d="M5 21V4h11l-1.5 4L16 12H5"/>', 12)}Contract</span>` : ""}${st === "draft" && !ck.canSubmit ? `<small class="hb-sub">${ck.miss.length} required missing</small>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`
@@ -10664,6 +10665,7 @@ document.addEventListener("change", (e) => {
   if (el.matches("[data-pf-file]") && el.files?.[0]) { pfPickFile(el.files[0]); return; }
   if (el.matches("[data-pf-impsheet]")) { const s = PF.imp?.parsed?.sheets?.[Number(el.dataset.pfImpsheet)]; if (s) s.pick = el.checked; return; }
   if (el.matches(".pf-ed [data-pf-ended]")) { const p = pfCur(); p.flow = p.flow || {}; if (el.checked) p.flow.ended = { by: state.user?.name || "", at: new Date().toISOString() }; else delete p.flow.ended; pfQueueSave(); pfRerender(); return; }
+  if (el.matches("[data-pf-linkpick]")) { PF.link.picks[el.dataset.pfLinkpick] = el.value ? Number(el.value) : ""; const n = Object.values(PF.link.picks).filter(Boolean).length; const b = $("[data-pf-linkgo]"); if (b) { b.textContent = `Link ${n}`; b.disabled = !n; } const c = $(".pf-link-a .sd-cap"); if (c) c.textContent = `${n} of ${pfLinkGroups().length} will be linked`; return; }
   if (el.matches("[data-pf-assel]")) { PF.as = el.value; const ed = $(".pf-ed"); if (ed) ed.dataset.as = PF.as; return; }
   if (el.matches("[data-pf-addlab], [data-pf-addoth], [data-pf-addtech]") && el.value) {
     const p = pfCur(); if (!p) return;
@@ -10687,6 +10689,9 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-pf-new]")) { const p = pfNewV(); PF.list.unshift(p); PF.id = p.id; PF.view = "edit"; PF.open = { client: true, svc: false, lab: false, price: false, ret: true }; PF.tried = false; PF.moreMonths = false; renderPf(); window.scrollTo(0, 0); setTimeout(() => $('[data-pf="f.client"]')?.focus(), 50); return; }
   const op = t.closest("[data-pf-open]"); if (op) { PF.editContact = false; PF.id = op.dataset.pfOpen; PF.view = "edit"; PF.open = {}; PF.moreMonths = false; PF.tried = false; PF.backOpen = false; renderPf(); window.scrollTo(0, 0); return; }
   if (t.closest("[data-pf-back]")) { const p = pfCur(); if (p && pfIsEmpty(p)) { clearTimeout(PF.timer); PF.dirty = false; PF.list = PF.list.filter((x) => x !== p); state.store.deleteProforma(p.id).catch(() => {}); } else pfSaveNow(); PF.view = "list"; renderPf(); return; }
+  if (t.closest("[data-pf-linkopen]")) { PF.link = { picks: {} }; renderPf(); return; }
+  if (t.closest("[data-pf-linkclose]")) { PF.link = null; renderPf(); return; }
+  if (t.closest("[data-pf-linkgo]")) { pfLinkGo(t.closest("[data-pf-linkgo]")); return; }
   if (t.closest("[data-pf-rates]")) { PF.view = "rates"; PF.imp = null; renderPf(); return; }
   if (t.closest("[data-pf-ratesback]")) { PF.view = "list"; renderPf(); return; }
   if (t.closest("[data-pf-impsave]")) { pfImpSave(t.closest("[data-pf-impsave]")); return; }
@@ -10771,18 +10776,54 @@ async function pdSearch(q) {
     + `<p class="pf-pdm is-foot">Pipedrive copy from ${esc(PD.meta.lastRun ? new Date(PD.meta.lastRun).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—")} · read only</p>`;
 }
 function pdApply(p, id) {
-  const d = PD.deals.find((x) => x.id === id); if (!p || !d) return; const F = d.f || {};
+  const d = PD.deals.find((x) => x.id === id); if (!p || !d) return;
+  pdFill(p, d); pfQueueSave(); pfRerender(); toast(`Filled from Pipedrive: ${p.f.client}`, "var(--s-done)");
+}
+// Fills a proposal from a deal. keep = true (linking an existing proposal): the client name, months and pricing stay as they are.
+function pdFill(p, d, keep) {
+  const F = d.f || {};
   p.f = p.f || {}; p.links = p.links || {};
   const put = (k, v) => { if (v !== undefined && v !== null && String(v).trim() !== "") p.f[k] = String(v).trim(); };
-  put("client", F.company || d.org || d.t); put("business", F.biz); put("sales", F.sales || d.owner);
+  if (!keep || !String(p.f.client || "").trim()) put("client", F.company || d.org || d.t);
+  put("business", F.biz); put("sales", F.sales || d.owner);
   if (d.person) { put("contactName", d.person); put("contact", String(d.person).trim().split(/\s+/)[0]); }
   put("contactEmail", d.email); put("contactPhone", d.phone); put("contactOrg", d.org || F.company);
   if (/^\d{4}-\d{2}-\d{2}/.test(F.start || "")) p.f.start = F.start.slice(0, 10);
-  if (pfN(F.minM) >= PF_MINMONTHS) p.f.minMonths = pfN(F.minM);
+  if (!keep && pfN(F.minM) >= PF_MINMONTHS) p.f.minMonths = pfN(F.minM);
   if (F.folder) p.links.client = F.folder;
   if (PD.meta?.domain) p.links.pipedrive = `https://${PD.meta.domain}.pipedrive.com/deal/${d.id}`;
   p.pd = { id: d.id, title: d.t, stage: d.stage, org: d.org, svc: F.svc || "", ctype: F.ctype || "", at: new Date().toISOString() };
-  pfQueueSave(); pfRerender(); toast(`Filled from Pipedrive: ${p.f.client}`, "var(--s-done)");
+}
+/* Link existing proposals to their Pipedrive deal: best match by name, confirmed in one list. Versions of a client are linked together. */
+const pdWords = (x) => String(x || "").toLowerCase().replace(/&/g, " and ").replace(/\(example\)/g, "").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w && !["llc", "inc", "co", "company", "corp", "corporation", "the", "and", "of", "ltd", "lp", "services", "service"].includes(w));
+function pdScore(name, d) {
+  const a = new Set(pdWords(name)); if (!a.size) return 0;
+  let best = 0;
+  for (const cand of [d.f?.company, d.org, d.t]) { const b = new Set(pdWords(cand)); if (!b.size) continue; const both = [...a].filter((w) => b.has(w)).length; best = Math.max(best, both / Math.max(a.size, b.size)); }
+  return best;
+}
+function pdMatches(name) { return PD.deals.map((d) => ({ d, sc: pdScore(name, d) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc || (a.d.status === "won" ? -1 : 1)).slice(0, 6); }
+function pfLinkGroups() {
+  const g = new Map(); for (const p of PF.list) { if (p.sample || p.pd?.id) continue; const k = pfGroup(p); if (!g.has(k)) g.set(k, []); g.get(k).push(p); }
+  return [...g.values()].map((arr) => ({ key: pfGroup(arr[0]), list: arr, name: String(arr[0].f?.client || "").trim() || "Untitled" })).sort((a, b) => a.name.localeCompare(b.name));
+}
+function pfLinkHtml() {
+  if (!PD.loaded) { pdLoad().then(() => { if (PF.link) pfRerender(); }); return `<section class="sd-card pf-link-p"><p class="sd-cap">Loading Pipedrive deals…</p></section>`; }
+  if (PD.err || !PD.meta) return `<section class="sd-card pf-link-p"><p class="sd-cap">${esc(PD.err || "No Pipedrive data yet. Run Actions → Pipedrive sync in GitHub first.")}</p><button type="button" class="btn btn-ghost" data-pf-linkclose>Close</button></section>`;
+  const groups = pfLinkGroups(); PF.link.picks = PF.link.picks || {};
+  const rows = groups.map((g) => { const m = pdMatches(g.name); if (!(g.key in PF.link.picks)) PF.link.picks[g.key] = m[0] && m[0].sc >= 0.5 ? m[0].d.id : ""; const pick = PF.link.picks[g.key];
+    return `<tr><td><b>${esc(g.name)}</b><small class="hb-sub">${g.list.map((p) => esc(pfMonthsLabel(p) || "—")).join(" · ")}</small></td>
+      <td><select class="pf-in" data-pf-linkpick="${esc(g.key)}"><option value="">Not in Pipedrive / skip</option>${m.map(({ d, sc }) => `<option value="${d.id}"${pick === d.id ? " selected" : ""}>${esc(d.f?.company || d.org || d.t)} · ${esc(d.stage || d.status)}${sc < 1 ? ` (${Math.round(sc * 100)}% match)` : ""}</option>`).join("")}</select></td></tr>`; }).join("");
+  const n = Object.values(PF.link.picks).filter(Boolean).length;
+  return `<section class="sd-card pf-link-p"><div class="pf-link-h"><div><h3>Link to Pipedrive</h3><p class="sd-cap">Each proposal is matched to its deal by name. Check the matches, then link. The contact, business type, sales person, start date, client folder and deal link come from Pipedrive. The client name, months and prices stay as they are.</p></div><button type="button" class="hcard-btn" data-pf-linkclose aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button></div>
+    ${groups.length ? `<table class="sd-table pf-link-t"><thead><tr><th>Proposal</th><th>Pipedrive deal</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="pf-link-a"><span class="sd-cap">${n} of ${groups.length} will be linked</span><button type="button" class="btn btn-primary" data-pf-linkgo${n ? "" : " disabled"}>Link ${n}</button></div>` : `<p class="sd-cap">Every proposal is already linked.</p>`}</section>`;
+}
+async function pfLinkGo(btn) {
+  btn.disabled = true; let done = 0;
+  for (const g of pfLinkGroups()) { const id = Number(PF.link.picks?.[g.key]); const d = id && PD.deals.find((x) => x.id === id); if (!d) continue;
+    for (const p of g.list) { pdFill(p, d, true); p.updatedAt = new Date().toISOString(); p.updatedBy = state.user?.name || ""; try { await state.store.saveProforma(p.id, JSON.parse(JSON.stringify(p))); done++; } catch (e) { console.error(e); } } }
+  PF.link = null; pfRerender(); toast(`${done} proposal${done === 1 ? "" : "s"} linked to Pipedrive`, "var(--s-done)");
 }
 document.addEventListener("click", (e) => { const box = $("#pf-pdr"); if (box && !box.hidden && !(e.target instanceof Element && e.target.closest(".pf-pd"))) box.hidden = true; });
 
