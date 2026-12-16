@@ -6077,3 +6077,7 @@ a.sd-src.is-link { text-decoration: none; color: #1F6FD1; border-color: #CFE3F7;
 .sd-sw b { font-size: 12.5px; color: #33465F; }
 .sd-warnt { color: #B45309; font-weight: 600; } .sd-clientpick .pf-in { width: 240px; }
 .sd-int { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 3px; background: #F1ECFB; color: #6941C6; font: 600 10.5px var(--body); letter-spacing: .03em; text-transform: uppercase; vertical-align: middle; }
+/* Staffing desk: real links look and feel clickable (disabled buttons keep the dashed "not yet" look) */
+a.sd-srcbtn { cursor: pointer; color: #1F6FD1; border: 1px solid #CFE3F7; background: #fff; transition: background .15s, border-color .15s; }
+a.sd-srcbtn:hover { background: #F2F8FF; border-color: #1F6FD1; }
+button.sd-srcbtn:disabled { opacity: .7; }

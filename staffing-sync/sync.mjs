@@ -127,8 +127,13 @@ try {
       }
       list.push(e); candCount++;
     }
+    // The job's page inside Workable (works for internal jobs too). The public careers link only works for published jobs.
+    const back = SUB ? `https://${SUB}.workable.com/backend` : "";
+    const fromCand = list.map((x) => String(x.l || "").match(/\/backend\/jobs\/(\d+)/)?.[1]).find(Boolean);
+    const wid = /^\d+$/.test(String(j.id || "")) ? String(j.id) : fromCand || "";
+    const wurl = back ? (wid ? `${back}/jobs/${wid}/browser/applied` : `${back}/jobs`) : "";
     out.push({ sc: j.shortcode, code: j.code || "", title: j.title || "", owner: ownerOf(j), client: clientOf(j), state: j.state || "", type: j.employment_type || "", loc: loc(j),
-      region: j.location?.region_code || "", url: j.url || "", created: j.created_at || "", closed: j.closed_at || "", cands: list });
+      region: j.location?.region_code || "", url: j.url || "", wurl, wid, created: j.created_at || "", closed: j.closed_at || "", cands: list });
   }
   console.log(`Candidates read: ${candCount} (${histories} with their step dates).`);
 
