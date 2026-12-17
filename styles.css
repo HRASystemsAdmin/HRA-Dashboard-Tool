@@ -6256,3 +6256,4 @@ button.sd-srcbtn:disabled { opacity: .7; }
 .sd-tab { margin-right: 12px; font-size: 13px; }
 .sdx-tools-r .sd-search { min-width: 0; }
 .sd-table td.sd-mono { white-space: nowrap; }
+.sd-body .sdx-met { margin: 14px 0 0; }

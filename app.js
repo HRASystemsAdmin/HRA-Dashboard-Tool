@@ -9218,7 +9218,7 @@ function sdOverview(v) {
     .flatMap((s) => [((s.start - Date.now()) / 864e5 >= -1 && (s.start - Date.now()) / 864e5 <= 45) ? { kind: "Start", d: s.start, s } : null, s.end && (s.end - Date.now()) / 864e5 >= -1 && (s.end - Date.now()) / 864e5 <= 45 ? { kind: "End", d: s.end, s } : null]).filter(Boolean).sort((a, b) => a.d - b.d);
   for (const e of sdxEndList()) { const n = sdxDays(e.end); if (n != null && n >= -1 && n <= 45 && !SD.data.starts.some((s) => s.endRec?._id === e.id)) soon.push({ kind: "End", d: e.end, s: { name: e.name, title: e.title, co: e.co, jo: e.jo }, open: "end:" + e.id }); }
   soon.sort((a, b) => a.d - b.d);
-  return `${sdxMetricsHtml()}
+  return `
     <section class="sd-kpis is-8">${kpis.map(([l, n, go], i) => `<button type="button" class="sd-kpi" data-sd-go="${go}" style="--i:${i}"><b data-sd-n="${n}">${n}</b><span>${l}</span></button>`).join("")}</section>
     <section class="sd-row3">
       <article class="sd-card"><h3>Business development</h3><p class="sd-cap">Pipedrive deals that reached each stage</p>${sdFunnel(SD_STAGES.map((s, i) => [s === "Target" ? "Targets" : s, reached(i)]), "linear-gradient(90deg,#0A1E3F,#1F3B6E)")}</article>
@@ -9239,7 +9239,8 @@ function sdOverview(v) {
       <article class="sd-card"><div class="sd-card-head"><div><h3>Starts & ends</h3><p class="sd-cap">Next 45 days</p></div><button type="button" class="sd-link" data-sd-go="starts">Calendar</button></div>
         <ul class="sd-se">${soon.map((x) => `<li><button type="button" data-sd-open="${x.open || (x.s.id ? "plc:" + x.s.id : "job:" + x.s.jo)}"><span class="sd-se-d"><b>${x.d.getDate()}</b><small>${x.d.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(x.s.name)}</b><small>${esc(x.s.title)} · ${esc(sdCo(x.s.co).name)}</small></span>${sdChip(x.kind + (x.s.pending ? " (pending)" : ""), x.kind === "Start" ? "green" : "orange")}</button></li>`).join("") || `<li class="sd-none">No starts or ends coming up.</li>`}</ul>
       </article>
-    </section>`;
+    </section>
+    ${sdxMetricsHtml()}`;
 }
 
 function sdJobTable(list, compact) {
