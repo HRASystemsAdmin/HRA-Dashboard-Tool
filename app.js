@@ -230,6 +230,7 @@ function createDemoStore() {
     async listPipedrive() { return pdDemo(); },
     async getStaffing() { let r; try { r = JSON.parse(localStorage.getItem("hra_demo_staffing") || "null") || { workable: null, pipedrive: null }; } catch { r = { workable: null, pipedrive: null }; } try { r.edits = JSON.parse(localStorage.getItem("hra_demo_staffing_edits") || "{}"); } catch { r.edits = {}; } return r; },
     async saveStaffingEdit(id, data) { const cur = JSON.parse(localStorage.getItem("hra_demo_staffing_edits") || "{}"); cur[id] = data; localStorage.setItem("hra_demo_staffing_edits", JSON.stringify(cur)); },
+    async deleteStaffingEdit(id) { const cur = JSON.parse(localStorage.getItem("hra_demo_staffing_edits") || "{}"); delete cur[id]; localStorage.setItem("hra_demo_staffing_edits", JSON.stringify(cur)); },
     // Super J settings (demo)
     watchSuperJ(cb) {
       const read = () => { try { return JSON.parse(localStorage.getItem("hra_demo_superj")) || {}; } catch { return {}; } };
@@ -544,7 +545,8 @@ async function createFirebaseStore() {
       const edits = {}; e?.forEach((d) => { edits[d.id] = d.data(); });
       return { workable: w.exists() ? w.data() : null, pipedrive: p.exists() ? p.data() : null, edits };
     },
-    saveStaffingEdit(id, data) { return fsMod.setDoc(fsMod.doc(db, "staffing_edits", id), data); },   // consent, RTR and Pipedrive copy, recorded on the desk
+    saveStaffingEdit(id, data) { return fsMod.setDoc(fsMod.doc(db, "staffing_edits", id), data); },
+    deleteStaffingEdit(id) { return fsMod.deleteDoc(fsMod.doc(db, "staffing_edits", id)); },   // consent, RTR and Pipedrive copy, recorded on the desk
     async listPipedrive() {   // read-only copy made by the Pipedrive sync (GitHub Action)
       const meta = await fsMod.getDoc(fsMod.doc(db, "pipedrive", "meta")); if (!meta.exists()) return { meta: null, deals: [] };
       const m = meta.data(); const parts = await Promise.all(Array.from({ length: m.parts || 0 }, (_, i) => fsMod.getDoc(fsMod.doc(db, "pipedrive", "part_" + i))));
@@ -8932,14 +8934,14 @@ document.addEventListener("click", (e) => {
 const SDC = CFG.staffingDesk || {};
 const STAFF = (SDC.users || []).map(lower);
 const SD_BLOCKED = (SDC.blockedStates || ["OH", "WA", "ND", "WY"]).map((s) => s.toUpperCase());
-const SD = { tab: "overview", part: "all", owner: "all", service: "all", client: "all", rec: "all", period: "month", docF: "all", q: "", subF: "all", sort: { key: "days", dir: -1 }, cal: null, data: null, stack: [], animate: true };
+const SD = { hist: [], mp: "auto", tab: "overview", part: "all", owner: "all", service: "all", client: "all", rec: "all", period: "month", docF: "all", q: "", subF: "all", sort: { key: "days", dir: -1 }, cal: null, data: null, stack: [], animate: true };
 // Same sections as the Staffing Desk Plan (page 5): pipeline, companies, job orders, candidates, submittals, interviews and offers, placements, documents, reports
-const SD_TABS = [["overview", "Overview"], ["pipeline", "Pipeline & leads"], ["companies", "Companies"], ["jobs", "Job orders"], ["cands", "Candidates"], ["subs", "Submittals"], ["ivs", "Interviews & offers"], ["starts", "Placements"], ["docs", "Documents"], ["reports", "Reports"]];
+const SD_TABS = [["overview", "Overview"], ["tips", "Hot tips"], ["pipeline", "Pipeline"], ["companies", "Companies"], ["jobs", "Job orders"], ["cands", "Candidates"], ["subs", "Submittals"], ["ivs", "Interviews"], ["starts", "Placements"], ["ends", "Ends"], ["visits", "Visits"], ["docs", "Documents"], ["reports", "Reports"]];
 // Plan page 4, readiness boundary: no contractor starts until all five are approved
 const SD_READY = [["employer", "Employer of record"], ["insurance", "Insurance / workers' comp"], ["payroll", "Payroll set up"], ["funding", "Funding approved"], ["terms", "Client terms signed"]];
 const sdIsContract = (j) => j && j.service !== "Direct" && j.service !== "RPO";
 const sdReadyN = (j) => SD_READY.filter(([k]) => j.ready?.[k]).length;
-const sdReadyOk = (j) => !sdIsContract(j) || sdReadyN(j) === SD_READY.length;
+const sdReadyOk = (j) => !sdIsContract(j) || !j.ready || sdReadyN(j) === SD_READY.length;   // desk job orders have no readiness checklist yet
 const SD_PARTS = { RPO: "HRA · RPO", RS4TW: "RS4TW", JS4TW: "JS4TW" };
 const SD_STAGES = ["Target", "Engaged", "Qualified", "Proposal", "Approved"];
 const SD_SUBST = ["Submitted", "Interview", "Offer", "Placed"];
@@ -9023,7 +9025,7 @@ async function sdLoadLive() {
   if (SDL.loaded) return; if (!SDL.loading) SDL.loading = state.store.getStaffing().then((r) => { SDL.w = r?.workable || null; SDL.p = r?.pipedrive || null; SDL.edits = r?.edits || {}; }).catch((e) => { console.warn(e); SDL.err = e?.code === "permission-denied" ? "Blocked by the database rules. Publish the latest firestore.rules." : "Couldn't load the live data."; }).finally(() => { SDL.loaded = true; });
   await SDL.loading;
 }
-const sdHasLive = () => Boolean(SDL.w?.jobs?.length || SDL.p?.deals?.length || SDL.p?.orgs?.length);
+const sdHasLive = () => Boolean(SDL.w?.jobs?.length || SDL.p?.deals?.length || SDL.p?.orgs?.length || Object.values(SDL.edits || {}).some((r) => r?.type));
 function sdLive(w, p) {
   const D = 864e5, now = Date.now(), dt = (x) => (x ? new Date(x) : null), daysSince = (x) => (x ? Math.max(0, Math.floor((now - new Date(x).getTime()) / D)) : 0);
   const first = (n) => String(n || "").trim().split(/\s+/)[0] || "";
@@ -9048,19 +9050,21 @@ function sdLive(w, p) {
     return { id: "d" + d.id, co: c.id, title: d.t, part, owner: first(owner), stage: stageOf(d), pdStage: d.stage || (d.status === "won" ? "Won" : ""), value: Number(d.value) || 0, days: daysSince(d.upd), next: d.stage || "", due: null, url: p?.domain ? `https://${p.domain}.pipedrive.com/deal/${d.id}` : "" };
   });
   const jobs = [], subs = [], starts = [], allc = [];
+  const deskBySc = sdxMerge({ jobs, co }, getCo, partOf, first, daysSince);   // job orders made on the desk, contacts
   for (const j of w?.jobs || []) {
+    const dj = deskBySc[j.sc];   // a Workable job linked to a desk job order: its candidates go there
     const parts = String(j.title || "").split(/\s[-–|]\s/); const fromTitle = parts.length > 1 ? parts.pop().trim() : ""; const title = (fromTitle ? parts.join(" - ").trim() : "") || j.title;
     const picked = SDL.edits["j_" + j.sc]?.client || "";
     const notOwner = (n) => n && !/^(ryan szymanski|john shea|staffing services)$/i.test(String(n).trim());   // an owner's department is never the client
     const client = picked || (notOwner(j.client) ? j.client : "") || fromTitle;
-    const c = getCo(client || "No client yet"); const part = partOf(j.owner); if (j.owner) c.owners[part] = c.owners[part] || first(j.owner);
-    c.status = client ? "Active customer" : "Needs a client"; if (!c.city && j.loc) { c.city = j.loc; c.state = (j.region || "").toUpperCase(); }
-    const id = j.code || j.sc; const cands = j.cands || [];
+    const c = dj ? co.find((x) => x.id === dj.co) : getCo(client || "No client yet"); const part = dj ? dj.part : partOf(j.owner); if (!dj && j.owner) c.owners[part] = c.owners[part] || first(j.owner);
+    if (!dj) { c.status = client ? "Active customer" : "Needs a client"; if (!c.city && j.loc) { c.city = j.loc; c.state = (j.region || "").toUpperCase(); } }
+    const id = dj ? dj.id : j.code || j.sc; const cands = j.cands || [];
     const placed = cands.filter((x) => x.k === "placed" && !x.dq);
     const status = j.state === "published" || j.state === "draft" ? "Open" : placed.length ? "Filled" : "Closed";   // drafts / "used internally" are live job orders too
-    const service = /contract|temp/i.test(j.type || "") ? "Contract" : "Direct";
+    const service = dj ? dj.service : /contract|temp/i.test(j.type || "") ? "Contract" : "Direct";
     const nSub = cands.filter((x) => ["submitted", "interview", "offer", "placed"].includes(x.k) || x.sub).length;
-    jobs.push({ id, sc: j.sc, co: c.id, title, service, noClient: !client, internal: j.state === "draft", clientFrom: picked ? "Picked on the desk" : j.client ? "Workable department" : fromTitle ? "Job title" : "", part, owner: first(j.owner) || "Unassigned", days: daysSince(j.created), openings: 1, status, state: (j.region || "").toUpperCase(), next: status !== "Open" ? status : nSub ? `${nSub} submitted` : "Find candidates", tone: status !== "Open" ? "gray" : nSub ? "blue" : "amber", url: SDL.edits["j_" + j.sc]?.wlink || j.wurl || "", needLink: !SDL.edits["j_" + j.sc]?.wlink && !j.wurl, live: true, pipeline: cands.length });
+    if (dj) { dj.pipeline = cands.length; dj.url = SDL.edits["j_" + j.sc]?.wlink || j.wurl || ""; dj.wTitle = j.title; } else jobs.push({ id, sc: j.sc, co: c.id, title, service, noClient: !client, internal: j.state === "draft", clientFrom: picked ? "Picked on the desk" : j.client ? "Workable department" : fromTitle ? "Job title" : "", part, owner: first(j.owner) || "Unassigned", days: daysSince(j.created), openings: 1, status, state: (j.region || "").toUpperCase(), next: status !== "Open" ? status : nSub ? `${nSub} submitted` : "Find candidates", tone: status !== "Open" ? "gray" : nSub ? "blue" : "amber", url: SDL.edits["j_" + j.sc]?.wlink || j.wurl || "", needLink: !SDL.edits["j_" + j.sc]?.wlink && !j.wurl, live: true, pipeline: cands.length });
     for (const x of cands) {
       allc.push({ id: x.id, name: x.n, em: x.em, ph: x.ph, jo: id, stage: x.st, k: x.k, dq: x.dq, u: dt(x.u || x.c), l: x.l, owner: first(j.owner) });
       const reached = ["submitted", "interview", "offer", "placed"].includes(x.k) || (x.dq && x.sub);
@@ -9069,10 +9073,11 @@ function sdLive(w, p) {
       const sent = dt(x.sub || x.u || x.c), ed = SDL.edits["w" + x.id] || null, trk = Boolean(ed) || (sent && sent >= SD_TRACK_FROM);
       subs.push({ id: "w" + x.id, jo: id, co: c.id, part, owner: first(j.owner), service, name: x.n, sent, by: x.by || j.owner || "", to: c.contacts[0]?.name || c.name, method: "Workable", status: st,
         rtr: trk ? ed?.rtr || "Missing" : "Not tracked", consent: ed?.consent ? new Date(ed.consent + "T12:00:00") : null, trk, ed, liveRec: true, feedback: dt(x.iv || x.of || x.pl) || (x.dq ? dt(x.u) : null), conf: `Moved to ${x.st || "Submittal"} in Workable`, file: null, bcc: trk ? Boolean(ed?.bcc) : null,
-        ivAt: st === "Interview" ? dt(x.iv) : null, offerAt: st === "Offer" ? dt(x.of) : null, url: x.l, em: x.em, ph: x.ph, stage: x.st, note: x.note || null });
+        ivAt: st === "Interview" ? dt(x.iv) : null, offerAt: st === "Offer" ? dt(x.of) : null, url: x.l, em: x.em, ph: x.ph, stage: x.st, note: x.note || null, ofAt: dt(x.of), plAt: dt(x.pl) });
       if (x.k === "placed" && !x.dq) starts.push({ id: "w" + x.id, name: x.n, jo: id, co: c.id, part, owner: first(j.owner), service, start: dt(x.h || x.pl), end: null, title, fee: null, gp: null });
     }
   }
+  sdxMergeAfter({ co, jobs, starts }, getCo, partOf, first);
   return { co, opps, jobs, subs, starts, allc, updated: new Date(w?.savedAt || p?.savedAt || Date.now()), live: true, syncedW: w?.savedAt || "", syncedP: p?.savedAt || "" };
 }
 
@@ -9149,9 +9154,9 @@ function renderStaffing() {
       </div>
     </div>
     <nav class="sd-tabs" role="tablist" aria-label="Staffing desk sections">
-      ${SD_TABS.map(([k, l]) => `<button type="button" role="tab" class="sd-tab${SD.tab === k ? " is-on" : ""}" data-sd-tab="${k}" aria-selected="${SD.tab === k}">${l}${k === "subs" ? `<span class="sd-tcount">${v.subs.filter((s) => sdInPeriod(s.sent)).length}</span>` : k === "jobs" ? `<span class="sd-tcount">${v.jobs.filter((j) => j.status === "Open").length}</span>` : ""}</button>`).join("")}
-    </nav>`;
-  const body = { overview: sdOverview, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, cands: sdCands, subs: sdSubs, ivs: sdIvs, starts: sdStarts, docs: sdDocs, reports: sdReports }[SD.tab](v);
+      ${SD_TABS.map(([k, l]) => `<button type="button" role="tab" class="sd-tab${SD.tab === k ? " is-on" : ""}" data-sd-tab="${k}" aria-selected="${SD.tab === k}">${l}${k === "subs" ? `<span class="sd-tcount">${v.subs.filter((s) => sdInPeriod(s.sent)).length}</span>` : k === "jobs" ? `<span class="sd-tcount">${v.jobs.filter((j) => j.status === "Open").length}</span>` : k === "tips" ? `<span class="sd-tcount">${sdxRecs("tip").filter(sdxTipOpen).length}</span>` : ""}</button>`).join("")}
+    </nav>${SD.hist.length ? `<button type="button" class="sdx-tback" data-sd-tback>${svgI('<path d="M15 6l-6 6 6 6"/>', 15)}Back to ${esc((SD_TABS.find(([k]) => k === SD.hist.at(-1)) || [, "previous"])[1])}</button>` : ""}`;
+  const body = { overview: sdOverview, tips: sdxTips, ends: sdxEnds, visits: sdxVisits, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, cands: sdCands, subs: sdSubs, ivs: sdIvs, starts: sdStarts, docs: sdDocs, reports: sdReports }[SD.tab](v);
   root.innerHTML = `<div class="sd${SD.animate ? " is-anim" : ""}">${head}<div class="sd-body" data-sd-body="${SD.tab}">${body}</div></div>`;
   if (SD.animate) sdCountUp(root);
   SD.animate = false;
@@ -9169,7 +9174,7 @@ function sdAttention(v) {
   const items = [];
   for (const s of v.subs) if (!s.consent && sdTrk(s)) items.push({ tone: "red", text: `Consent not documented: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
   for (const s of v.subs) if (s.rtr === "Missing" || s.rtr === "Sent, not signed") items.push({ tone: s.rtr === "Missing" ? "red" : "amber", text: `RTR ${s.rtr === "Missing" ? "missing" : "not signed yet"}: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
-  for (const j of v.jobs) if (j.status === "Open" && sdIsContract(j) && !sdReadyOk(j)) items.push({ tone: "red", text: `${j.id} not ready for contractor starts: ${sdReadyN(j)} of ${SD_READY.length} approved`, open: `job:${j.id}` });
+  for (const j of v.jobs) if (j.status === "Open" && sdIsContract(j) && j.ready && !sdReadyOk(j)) items.push({ tone: "red", text: `${j.id} not ready for contractor starts: ${sdReadyN(j)} of ${SD_READY.length} approved`, open: `job:${j.id}` });
   for (const s of v.subs) if (s.bcc === false) items.push({ tone: "amber", text: `Submittal email not copied to Pipedrive: ${s.name} → ${s.jo}`, open: `sub:${s.id}` });
   for (const j of v.jobs) if (j.status === "Open" && j.service !== "Direct" && j.service !== "RPO" && SD_BLOCKED.includes(j.state)) items.push({ tone: "red", text: `${j.id} is contract work in ${j.state}: no starts until state-fund coverage`, open: `job:${j.id}` });
   const waiting = v.subs.filter((s) => s.status === "Submitted" && !s.feedback && (Date.now() - s.sent) / 864e5 >= 3);
@@ -9177,6 +9182,10 @@ function sdAttention(v) {
   for (const j of v.jobs) { const n = SD.data.subs.filter((s) => s.jo === j.id).length; if (j.status === "Open" && n === 0) items.push({ tone: "amber", text: `${j.id} ${j.title}: no submittals yet`, open: `job:${j.id}` }); else if (j.status === "Open" && j.days > 14 && n < 3) items.push({ tone: "amber", text: `${j.id} open ${j.days} days · ${n} submittal${n === 1 ? "" : "s"}`, open: `job:${j.id}` }); }
   for (const j of v.jobs) if (j.noClient && j.status === "Open") items.push({ tone: "amber", text: `${j.id} ${j.title}: pick the client`, open: `job:${j.id}` });
   for (const o of v.opps) if (o.due < 0) items.push({ tone: "amber", text: `Follow-up overdue: ${sdCo(o.co).name} · ${o.next}`, open: `opp:${o.id}` });
+  for (const r of sdxRecs("tip")) if (sdxTipDue(r) && sdxWho(r.owner || r.by, SD.owner === "all" ? "all" : SD.owner)) items.push({ tone: sdxDays(sdxD(r.follow)) < 0 ? "red" : "amber", text: `Hot tip follow-up ${sdxDays(sdxD(r.follow)) < 0 ? "overdue" : "today"}: ${r.company}`, open: `tip:${r._id}` });
+  for (const r of sdxRecs("tip")) if (sdxTipOpen(r) && (r.tags || []).includes(sdxMe()) && (r.stage || "New") === "New") items.push({ tone: "blue", text: `You're tagged on a hot tip: ${r.company}`, open: `tip:${r._id}` });
+  for (const j of v.jobs) if (j.desk && j.status === "Needs update") items.push({ tone: "amber", text: `${j.id} ${j.title} needs an update`, open: `job:${j.id}` });
+  for (const e of sdxEndList()) { const n = sdxDays(e.end); if (n != null && n >= 0 && n <= 14) items.push({ tone: "amber", text: `${e.name} ends ${n === 0 ? "today" : "in " + n + "d"} at ${e.client}: call about an extension`, open: `end:${e.id}` }); }
   if (SD.part === "all" && SD.owner === "all") for (const c of SD.data.co) if (!Object.keys(c.owners).length) items.push({ tone: "blue", text: `New lead with no owner: ${c.name}`, open: `co:${c.id}` });
   const rank = { red: 0, amber: 1, blue: 2 };
   return items.sort((a, b) => rank[a.tone] - rank[b.tone]);
@@ -9194,9 +9203,12 @@ function sdOverview(v) {
   const due = v.opps.filter((o) => o.due != null && o.due <= 0).length + v.subs.filter((s) => s.status === "Submitted" && (Date.now() - s.sent) / 864e5 >= 3).length;
   const ivs = v.subs.filter((s) => s.status === "Interview").length;
   const up = v.starts.filter((s) => { const d = (s.start - Date.now()) / 864e5; return d >= -1 && d <= 30; }).length;
+  const tipsOpen = sdxRecs("tip").filter((r) => sdxTipOpen(r) && sdxWho(r.owner || r.by, SD.owner === "all" ? "all" : SD.owner));
+  const conf = v.subs.filter((s) => sdxInWk(s.ofAt || s.offerAt)).length;
+  const ends30 = sdxEndList().filter((e) => { const n = sdxDays(e.end); return n != null && n >= 0 && n <= 30 && (SD.owner === "all" || e.owner === SD.owner); }).length;
   const kpis = [
-    ["Qualified opportunities", reached(2), "pipeline"], ["Open job orders", open.length, "jobs"], ["Follow-ups due", due, "subs:waiting"],
-    ["Interviews in play", ivs, "subs:interview"], ["Upcoming starts", up, "starts"]
+    ["Hot tips & leads", tipsOpen.length, "tips"], ["Qualified opportunities", reached(2), "pipeline"], ["Open job orders", open.length, "jobs"], ["Follow-ups due", due + tipsOpen.filter(sdxTipDue).length, "subs:waiting"],
+    ["Interviews in play", ivs, "subs:interview"], ["Confirmations this week", conf, "subs:confirm"], ["Upcoming starts", up, "starts"], ["Ends · next 30 days", ends30, "ends"]
   ];
   const att = sdAttention(v);
   const buckets = [["0-2", 0, 2], ["3-5", 3, 5], ["6-10", 6, 10], ["11-15", 11, 15], ["16-30", 16, 30], ["31-60", 31, 60], ["61+", 61, 1e9]].map(([l, a, b]) => [l, open.filter((j) => j.days >= a && j.days <= b).length]);
@@ -9204,8 +9216,10 @@ function sdOverview(v) {
   const estFee = open.reduce((a, j) => a + (j.fee || 0), 0), estGp = open.reduce((a, j) => a + (j.bill ? (j.bill - j.pay) * 40 * j.openings : 0), 0);
   const soon = v.starts.filter((s) => { const d = (s.start - Date.now()) / 864e5, e = s.end ? (s.end - Date.now()) / 864e5 : null; return (d >= -1 && d <= 45) || (e != null && e >= -1 && e <= 45); })
     .flatMap((s) => [((s.start - Date.now()) / 864e5 >= -1 && (s.start - Date.now()) / 864e5 <= 45) ? { kind: "Start", d: s.start, s } : null, s.end && (s.end - Date.now()) / 864e5 >= -1 && (s.end - Date.now()) / 864e5 <= 45 ? { kind: "End", d: s.end, s } : null]).filter(Boolean).sort((a, b) => a.d - b.d);
-  return `
-    <section class="sd-kpis">${kpis.map(([l, n, go], i) => `<button type="button" class="sd-kpi" data-sd-go="${go}" style="--i:${i}"><b data-sd-n="${n}">${n}</b><span>${l}</span></button>`).join("")}</section>
+  for (const e of sdxEndList()) { const n = sdxDays(e.end); if (n != null && n >= -1 && n <= 45 && !SD.data.starts.some((s) => s.endRec?._id === e.id)) soon.push({ kind: "End", d: e.end, s: { name: e.name, title: e.title, co: e.co, jo: e.jo }, open: "end:" + e.id }); }
+  soon.sort((a, b) => a.d - b.d);
+  return `${sdxMetricsHtml()}
+    <section class="sd-kpis is-8">${kpis.map(([l, n, go], i) => `<button type="button" class="sd-kpi" data-sd-go="${go}" style="--i:${i}"><b data-sd-n="${n}">${n}</b><span>${l}</span></button>`).join("")}</section>
     <section class="sd-row3">
       <article class="sd-card"><h3>Business development</h3><p class="sd-cap">Pipedrive deals that reached each stage</p>${sdFunnel(SD_STAGES.map((s, i) => [s === "Target" ? "Targets" : s, reached(i)]), "linear-gradient(90deg,#0A1E3F,#1F3B6E)")}</article>
       <article class="sd-card"><h3>Recruiting activity</h3><p class="sd-cap">${esc(SD_PERIOD[SD.period][0])} · from submittals</p>${sdFunnel([["Submittals", ps.length], ["Interviews", ix("Interview")], ["Offers", ix("Offer")], ["Starts", ix("Placed")]], "linear-gradient(90deg,#3E6FA8,#6C9BD2)")}</article>
@@ -9223,7 +9237,7 @@ function sdOverview(v) {
         <div class="sd-aging">${buckets.map(([l, n], i) => `<div class="sd-acol"><span class="sd-abar" style="height:${n ? Math.max(10, (n / bmax) * 100) : 0}%;--c:${["#3B82C4", "#3B82C4", "#E0A800", "#E0A800", "#F26A26", "#E5484D", "#8B5CF6"][i]};animation-delay:${i * 50}ms">${n ? `<b>${n}</b>` : ""}</span><small>${l}</small></div>`).join("")}</div>
       </article>
       <article class="sd-card"><div class="sd-card-head"><div><h3>Starts & ends</h3><p class="sd-cap">Next 45 days</p></div><button type="button" class="sd-link" data-sd-go="starts">Calendar</button></div>
-        <ul class="sd-se">${soon.map((x) => `<li><button type="button" data-sd-open="job:${x.s.jo}"><span class="sd-se-d"><b>${x.d.getDate()}</b><small>${x.d.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(x.s.name)}</b><small>${esc(x.s.title)} · ${esc(sdCo(x.s.co).name)}</small></span>${sdChip(x.kind + (x.s.pending ? " (pending)" : ""), x.kind === "Start" ? "green" : "orange")}</button></li>`).join("") || `<li class="sd-none">No starts or ends coming up.</li>`}</ul>
+        <ul class="sd-se">${soon.map((x) => `<li><button type="button" data-sd-open="${x.open || (x.s.id ? "plc:" + x.s.id : "job:" + x.s.jo)}"><span class="sd-se-d"><b>${x.d.getDate()}</b><small>${x.d.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(x.s.name)}</b><small>${esc(x.s.title)} · ${esc(sdCo(x.s.co).name)}</small></span>${sdChip(x.kind + (x.s.pending ? " (pending)" : ""), x.kind === "Start" ? "green" : "orange")}</button></li>`).join("") || `<li class="sd-none">No starts or ends coming up.</li>`}</ul>
       </article>
     </section>`;
 }
@@ -9237,7 +9251,7 @@ function sdJobTable(list, compact) {
       <td class="sd-mono">${j.id.replace("JO-", "")}</td>
       <td><b>${esc(sdCo(j.co).name)}</b> · ${esc(j.title)}${j.openings > 1 ? ` <span class="sd-muted">(${j.openings})</span>` : ""}${compact && j.internal ? ` <span class="sd-int" title="Used internally in Workable: not posted on the careers page">Internal</span>` : ""}</td>
       <td>${esc(j.service)}${sdIsContract(j) && j.ready ? ` <span class="sd-rdy${sdReadyOk(j) ? " is-ok" : ""}" title="Contractor readiness: ${sdReadyN(j)} of ${SD_READY.length} approved">${sdReadyN(j)}/${SD_READY.length}</span>` : ""}</td><td>${sdPartTag(j.part)} <span class="sd-muted">${esc(j.owner)}</span></td>
-      ${compact ? "" : `<td class="sd-nowrap">${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}${j.internal ? ` <span class="sd-int" title="Used internally in Workable: not posted on the careers page">Internal</span>` : ""}</td>`}
+      ${compact ? "" : `<td class="sd-nowrap">${sdChip(j.status, SDX_JO_TONE[j.status] || "gray")}${j.internal ? ` <span class="sd-int" title="Used internally in Workable: not posted on the careers page">Internal</span>` : ""}</td>`}
       <td><span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span></td><td>${n}</td>
       ${compact ? "" : `<td class="sd-nowrap">${sdMoneyLine(j)}</td>`}
       <td>${sdChip(j.next, j.tone)}</td>
@@ -9281,14 +9295,17 @@ function sdJobs(v) {
   const val = (j, k) => ({ id: j.id, client: sdCo(j.co).name + j.title, service: j.service, owner: j.owner, status: j.status, days: j.days, subs: SD.data.subs.filter((s) => s.jo === j.id).length, money: j.fee || (j.bill ? (j.bill - j.pay) * 2080 * j.openings / 52 : 0) })[k];
   const list = v.jobs.filter((j) => !q || `${j.id} ${j.title} ${sdCo(j.co).name} ${j.owner} ${j.service} ${j.state}`.toLowerCase().includes(q))
     .sort((a, b) => { const x = val(a, SD.sort.key), y = val(b, SD.sort.key); return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * SD.sort.dir; });
-  return `<div class="sd-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search job orders, clients, owners…" value="${esc(SD.q)}" autocomplete="off" /></label><span class="sd-muted">${list.length} job order${list.length === 1 ? "" : "s"}</span></div>
-  <section class="sd-card sd-wide">${sdJobTable(list, false)}</section>`;
+  const JF = { all: ["All", () => true], Open: ["Open", (j) => j.status === "Open"], "On hold": ["On hold", (j) => j.status === "On hold"], "Needs update": ["Needs update", (j) => j.status === "Needs update"], done: ["Closed / filled", (j) => j.status === "Closed" || j.status === "Filled"] };
+  const shown = list.filter(JF[SDX.joF]?.[1] || (() => true));
+  return `<div class="sd-tools"><div class="sd-sf">${Object.entries(JF).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${SDX.joF === k ? " is-on" : ""}" data-sdx-jof="${esc(k)}">${l}<span>${list.filter(fn).length}</span></button>`).join("")}</div>
+    <div class="sdx-tools-r"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search job orders, clients, owners…" value="${esc(SD.q)}" autocomplete="off" /></label>${sdxNew("jo", "New job order")}</div></div>
+  <section class="sd-card sd-wide">${sdJobTable(shown, false)}</section>`;
 }
 
 function sdSubs(v) {
   const F = {
     all: ["All", () => true], waiting: ["Awaiting feedback", (s) => s.status === "Submitted" && !s.feedback && (Date.now() - s.sent) / 864e5 >= 3],
-    interview: ["Interviewing", (s) => s.status === "Interview" || s.status === "Offer"], gaps: ["Consent / RTR gaps", (s) => sdTrk(s) && (!s.consent || s.rtr === "Missing" || s.rtr === "Sent, not signed")]
+    interview: ["Interviewing", (s) => s.status === "Interview" || s.status === "Offer"], confirm: ["Confirmations", (s) => Boolean(s.ofAt || s.offerAt) || s.status === "Offer" || s.status === "Placed"], gaps: ["Consent / RTR gaps", (s) => sdTrk(s) && (!s.consent || s.rtr === "Missing" || s.rtr === "Sent, not signed")]
   };
   const q = SD.q.trim().toLowerCase();
   const base = v.subs.filter((s) => SD.subF !== "all" || sdInPeriod(s.sent));
@@ -9327,9 +9344,9 @@ function sdStarts(v) {
     </article>
     <article class="sd-card"><h3>This month</h3><ul class="sd-se">${month.map((x) => `<li><button type="button" data-sd-open="job:${x.s.jo}"><span class="sd-se-d"><b>${x.d.getDate()}</b><small>${x.d.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(x.s.name)}</b><small>${esc(x.s.title)} · ${esc(sdCo(x.s.co).name)} · ${x.s.gp ? `$${x.s.gp}/hr GP` : sdMoney(x.s.fee) + " fee"}</small></span>${sdChip(x.kind + (x.s.pending ? " (pending)" : ""), x.kind === "Start" ? "green" : "orange")}</button></li>`).join("") || `<li class="sd-none">Nothing this month.</li>`}</ul></article>
   </section>
-  <section class="sd-card sd-wide"><div class="sd-card-head"><div><h3>All placements</h3><p class="sd-cap">Direct hires and contractors. Contract starts wait until the job is ready (employer, insurance, payroll, funding, client terms).</p></div></div>
-    <div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Person</th><th>Job order</th><th>Service</th><th>Owner</th><th>Start</th><th>End</th><th>Value</th><th>Ready?</th></tr></thead><tbody>
-    ${v.starts.slice().sort((a, b) => a.start - b.start).map((x) => { const j = sdJob(x.jo); const ok = sdReadyOk(j); return `<tr data-sd-open="job:${x.jo}" tabindex="0"><td><b>${esc(x.name)}</b>${x.pending ? ` <span class="sd-muted">(pending)</span>` : ""}</td><td><span class="sd-mono">${x.jo}</span> <span class="sd-muted">${esc(sdCo(x.co).name)}</span></td><td>${esc(x.service)}</td><td>${sdPartTag(x.part)} <span class="sd-muted">${esc(x.owner)}</span></td><td class="sd-nowrap">${sdDay(x.start)}</td><td class="sd-nowrap">${x.end ? sdDay(x.end) : "—"}</td><td class="sd-nowrap">${x.gp ? `$${x.gp}/hr GP` : sdMoney(x.fee) + " fee"}</td><td>${sdIsContract(j) ? (ok ? sdChip("Ready", "green") : sdChip(`Hold · ${sdReadyN(j)}/${SD_READY.length}`, "red")) : sdChip("Direct", "gray")}</td></tr>`; }).join("") || `<tr><td colspan="8" class="sd-empty">No placements match these filters.</td></tr>`}
+  <section class="sd-card sd-wide"><div class="sd-card-head"><div><h3>All placements</h3><p class="sd-cap">Click a placement for its full record: rates, fee, compliance and every assignment that person has had.</p></div>${SD.data.live ? sdxNew("plc", "Add placement") : ""}</div>
+    <div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Person</th><th>Job order</th><th>Service</th><th>Owner</th><th>Start</th><th>End</th><th>Rate / fee</th><th>Ready?</th></tr></thead><tbody>
+    ${v.starts.slice().sort((a, b) => a.start - b.start).map((x) => { const j = sdJob(x.jo); const ok = sdReadyOk(j); const dt = x.det || {}; return `<tr data-sd-open="${SD.data.live ? "plc:" + x.id : "job:" + x.jo}" tabindex="0"><td><b>${esc(x.name)}</b>${x.pending ? ` <span class="sd-muted">(pending)</span>` : ""}</td><td><span class="sd-mono">${x.jo}</span> <span class="sd-muted">${esc(sdCo(x.co).name)}</span></td><td>${esc(x.service)}</td><td>${sdPartTag(x.part)} <span class="sd-muted">${esc(x.owner)}</span></td><td class="sd-nowrap">${sdDay(x.start)}</td><td class="sd-nowrap">${x.end ? sdDay(x.end) : "—"}</td><td class="sd-nowrap">${dt.pay && dt.bill ? `$${dt.pay} → $${dt.bill}/hr` : x.gp ? `$${x.gp}/hr GP` : x.fee || dt.fee ? sdMoney(x.fee || Number(dt.fee)) + " fee" : `<span class="sd-muted">Add rates</span>`}</td><td>${sdIsContract(j) ? (ok ? sdChip("Ready", "green") : sdChip(`Hold · ${sdReadyN(j)}/${SD_READY.length}`, "red")) : sdChip("Direct", "gray")}</td></tr>`; }).join("") || `<tr><td colspan="8" class="sd-empty">No placements match these filters.</td></tr>`}
     </tbody></table></div></section>`;
 }
 
@@ -9424,33 +9441,41 @@ function sdReports(v) {
   const open = v.jobs.filter((j) => j.status === "Open");
   const fee = open.reduce((a, j) => a + (j.fee || 0), 0), gp = open.reduce((a, j) => a + (j.bill ? (j.bill - j.pay) * 40 * j.openings : 0), 0);
   const waiting = v.subs.filter((s) => s.status === "Submitted" && !s.feedback);
-  return `<section class="sd-checks">${checks.map(([t, ok, txt, goal]) => `<article class="sd-card sd-check${ok ? " is-ok" : ""}"><span class="sd-check-i">${svgI(ok ? SD_I.check : '<path d="M12 7v6M12 16.5v.01"/>', 16)}</span><h3>${t}</h3><p class="sd-cap">${esc(goal)}</p><p>${esc(txt)}</p></article>`).join("")}</section>
+  return `${sdxWeeklyHtml()}<section class="sd-checks">${checks.map(([t, ok, txt, goal]) => `<article class="sd-card sd-check${ok ? " is-ok" : ""}"><span class="sd-check-i">${svgI(ok ? SD_I.check : '<path d="M12 7v6M12 16.5v.01"/>', 16)}</span><h3>${t}</h3><p class="sd-cap">${esc(goal)}</p><p>${esc(txt)}</p></article>`).join("")}</section>
   <section class="sd-row2">
     <article class="sd-card"><h3>Activity by person</h3><p class="sd-cap">${esc(SD_PERIOD[SD.period][0])}</p><div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Person</th><th>Submittals</th><th>Interviews</th><th>Offers</th><th>Starts</th></tr></thead><tbody>${act.map((a) => `<tr><td><b>${esc(a.p)}</b></td><td>${a.subs}</td><td>${a.iv}</td><td>${a.off}</td><td>${a.pl}</td></tr>`).join("")}</tbody></table></div></article>
     <article class="sd-card"><h3>Submittals to starts</h3><p class="sd-cap">By service</p>${sdFunnel(svc.map(([sv, n, pl]) => [`${sv} · ${pl} start${pl === 1 ? "" : "s"}`, n]), "linear-gradient(90deg,#3E6FA8,#6C9BD2)")}</article>
   </section>
   <section class="sd-row2">
     <article class="sd-card"><h3>Outstanding feedback</h3><p class="sd-cap">${waiting.length} submittal${waiting.length === 1 ? "" : "s"} waiting on the client</p><ul class="sd-attlist">${waiting.sort((a, b) => a.sent - b.sent).slice(0, 8).map((s) => `<li><button type="button" class="tone-${(Date.now() - s.sent) / 864e5 >= 3 ? "amber" : "blue"}" data-sd-open="sub:${s.id}">${esc(s.name)} → ${s.jo} · ${sdAgo(s.sent)}</button></li>`).join("") || `<li class="sd-none">Nothing waiting.</li>`}</ul></article>
-    <article class="sd-card"><h3>Estimated revenue</h3><p class="sd-cap">Open job orders · estimates now, actuals as we grow</p><div class="sd-est"><div><span>Direct fees</span><b>${sdMoney(fee)}</b></div><div><span>Contract GP / week</span><b>${sdMoney(gp)}</b></div><div><span>Pipeline value</span><b>${sdMoney(v.opps.reduce((a, o) => a + o.value, 0))}</b></div></div></article>
+    <article class="sd-card"><h3>Estimated revenue</h3><p class="sd-cap">Open job orders · estimates now, actuals as we grow</p><div class="sd-est"><div><span>Direct fees</span><b>${sdMoney(fee)}</b></div><div><span>Contract GP / week</span><b>${sdMoney(gp)}</b></div><div><span>Pipedrive deal value</span><b>${sdMoney(v.opps.reduce((a, o) => a + o.value, 0))}</b></div></div></article>
   </section>`;
 }
 
 /* ---------- pop-up cards ---------- */
 function sdCardHtml(key) {
-  const [kind, id] = key.split(":");
+  const [kind, id, id2] = key.split(":");
   const d = SD.data;
   const grid = (rows) => `<dl class="hcard-grid">${rows.map(([l, val]) => `<div><dt>${esc(l)}</dt><dd>${val || `<span class="muted">—</span>`}</dd></div>`).join("")}</dl>`;
   const top = (av, title, sub, tags) => `<div class="hcard-top"><div class="hcard-id"><span class="hcard-av sd-av-${kind}">${esc(av)}</span><div><h3 id="sd-card-title">${esc(title)}</h3><p>${sub}</p></div></div>
     <div class="hcard-nav">${SD.stack.length > 1 ? `<button type="button" class="hcard-btn" data-sd-back aria-label="Back" title="Back">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button>` : ""}<button type="button" class="hcard-btn" data-sd-close aria-label="Close" title="Close (Esc)">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div></div>${tags ? `<div class="hcard-tags">${tags}</div>` : ""}`;
   const srcBtns = (a, urls = {}) => `<div class="sd-srcs">${a.map((s) => urls[s] ? `<a class="sd-srcbtn" href="${esc(urls[s])}" target="_blank" rel="noopener">${svgI(SD_I.ext, 14)}Open in ${s}</a>` : `<button type="button" class="sd-srcbtn" disabled title="${d.live ? `No ${s} link for this record` : `Available once ${s} is connected`}">${svgI(SD_I.ext, 14)}Open in ${s}</button>`).join("")}</div>`;
   const contact = (c) => (c.contacts[0] ? esc([c.contacts[0].name, c.contacts[0].title].filter(Boolean).join(" · ")) : "");
+  if (kind === "form") return sdxFormCard(id, id2, top);
+  if (kind === "tip") { const r = SDL.edits[id]; return r ? sdxTipCard({ ...r, _id: id }, top, grid) : top("?", "Not found", "This hot tip was deleted.", ""); }
+  if (kind === "vis") { const r = SDL.edits[id]; return r ? sdxVisCard({ ...r, _id: id }, top, grid) : top("?", "Not found", "This visit was deleted.", ""); }
+  if (kind === "end") { const e = sdxEndList().find((x) => x.id === id); return e ? sdxEndCard(e, top, grid) : top("?", "Not found", "This end was deleted.", ""); }
+  if (kind === "plc") { const s = d.starts.find((x) => x.id === id); return s ? sdxPlcCard(s, top, grid) : top("?", "Not found", "This placement isn't on the desk anymore.", ""); }
+  if (kind === "job" && !sdJob(id)) return top("?", "Not found", "This job order isn't on the desk anymore.", "");
   if (kind === "job") {
     const j = sdJob(id), c = sdCo(j.co), subs = d.subs.filter((s) => s.jo === id);
     const groups = [...SD_SUBST, "Rejected"].map((st) => [st, subs.filter((s) => s.status === st)]);
     const blocked = j.service !== "Direct" && j.service !== "RPO" && SD_BLOCKED.includes(j.state);
+    if (j.desk) return sdxJobCard(j, c, top, grid, `<div class="sd-subgroups"><h4>Submissions on this job <span>${subs.length}</span></h4>${groups.map(([st, l]) => `<div class="sd-sg${l.length ? "" : " is-empty"}"><span class="sd-sg-h">${sdChip(st, sdStTone[st])}<small>${l.length}</small></span>${l.map((s) => `<button type="button" class="sd-sg-row" data-sd-open="sub:${s.id}"><b>${esc(s.name)}</b><span class="sd-muted">${sdWhen(s.sent)} · ${esc(s.by)}</span>${sdTrk(s) && (!s.consent || s.rtr === "Missing") ? `<span class="sd-dotwarn" title="Consent or RTR gap"></span>` : ""}</button>`).join("")}</div>`).join("")}</div>`, srcBtns);
     return top(j.id.replace("JO-", ""), `${j.id} · ${j.title}`, `${esc(c.name)} · ${esc(c.city)}`, `${sdPartTag(j.part)}${sdChip(j.status, j.status === "Open" ? "blue" : j.status === "Filled" ? "green" : "gray")}${j.internal ? sdChip("Used internally", "violet") : ""}${sdChip(j.service, "gray")}${blocked ? sdChip("Workers' comp hold", "red") : ""}`)
       + grid([["Owner", esc(j.owner)], ["Openings", String(j.openings)], ["Days open", `<span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span>`], ["Estimate", j.fee ? `${sdMoney(j.fee)} fee` : j.bill ? `Pay $${j.pay} · bill $${j.bill} · <b>$${j.bill - j.pay}/hr GP</b>` : ""], ["Hiring contact", contact(c)], ["Next step", sdChip(j.next, j.tone)], ...(j.live ? [["In Workable", `${j.pipeline} candidate${j.pipeline === 1 ? "" : "s"}`]] : [])])
       + (j.live ? sdClientPickHtml(j, c) : "")
+      + (j.live ? `<div class="sdx-actions">${sdxBtn("Duplicate as a desk job order", `data-sdx-new="jo" data-pre="${sdxPre({ client: j.noClient ? "" : c.name, title: j.title, service: j.service, wsc: "" })}"`, "ghost")}${j.status !== "Open" && j.url ? `<a class="sdx-btn is-ghost" href="${esc(j.url)}" target="_blank" rel="noopener">Reopen in Workable</a>` : ""}</div>` : "")
       + (blocked ? `<p class="sd-warn">${svgI(SD_I.warn, 16)}Contract work in ${j.state} needs state-fund workers' comp. No contractor starts until it's in place.</p>` : "")
       + (sdIsContract(j) && j.ready ? `<div class="sd-ready${sdReadyOk(j) ? " is-ok" : ""}"><h4>Ready for contractor starts? <span>${sdReadyN(j)} of ${SD_READY.length}</span></h4><ul>${SD_READY.map(([k, l]) => `<li class="${j.ready[k] ? "is-on" : ""}">${svgI(j.ready[k] ? SD_I.check : '<path d="M12 7v6M12 16.5v.01"/>', 13)}${l}</li>`).join("")}</ul><p>${sdReadyOk(j) ? "All approved. Contractors can start." : "No contractor starts until all five are approved. Direct placement can go ahead on approved terms."}</p></div>` : "")
       + (!j.bcc ? "" : `<div class="sd-bcc"><span>${svgI(SD_I.send, 14)}<b>Pipedrive Bcc for this job order</b><small>Bcc this address on every submittal email so it lands on the right deal. Pipedrive notes can be edited, so the original also stays in SharePoint.</small></span><code>${esc(j.bcc)}</code><button type="button" class="sd-link" data-sd-copy="${esc(j.bcc)}">Copy</button></div>`)
@@ -9483,13 +9508,13 @@ function sdCardHtml(key) {
       + `<ol class="sd-proof">${steps.map(([st, l, sub]) => `<li class="is-${st}"><span class="sd-pdot">${st === "done" ? svgI(SD_I.check, 12) : st === "miss" ? "!" : ""}</span><b>${esc(l)}</b>${sub ? `<small>${sub}</small>` : ""}</li>`).join("")}</ol>`
       + (s.liveRec ? sdEditHtml(s) : "")
       + (!s.liveRec && sdTrk(s) ? grid([["Resume as sent", `<span class="sd-file">${svgI(SD_I.file, 14)}${esc(s.file)}</span>`], ["Recipient", esc(s.to)], ["Method", esc(s.method)], ["Sent by", esc(s.by)]])
-        : grid([["Email", s.em ? `<a href="mailto:${esc(s.em)}">${esc(s.em)}</a>` : ""], ["Phone", s.ph ? `<a href="tel:${esc(String(s.ph).replace(/[^0-9+]/g, ""))}">${esc(s.ph)}</a>` : ""], ["Stage in Workable", esc(s.stage || "")], ["Moved by", esc(s.by)]]))
+        : grid([["Email", sdxEmailA(s.em, j.title)], ["Phone", sdxPhoneA(s.ph)], ["Stage in Workable", esc(s.stage || "")], ["Moved by", esc(s.by)]]))
       + srcBtns(s.liveRec ? ["Workable"] : ["Workable", "SharePoint"], { Workable: s.url });
   }
   if (kind === "opp") {
     const o = d.opps.find((x) => x.id === id), c = sdCo(o.co);
     return top(initials(c.name), o.title, esc(c.name), `${sdPartTag(o.part)}${sdChip(o.stage, "blue")}`)
-      + grid([["Owner", esc(o.owner)], ["Est. value", o.value ? sdMoney(o.value) : "Not set"], ["Days in stage", String(o.days)], o.due == null ? ["Pipedrive stage", esc(o.pdStage || "")] : ["Next step", `${esc(o.next)} · <span class="sd-due tone-${o.due < 0 ? "red" : o.due === 0 ? "amber" : "gray"}">${o.due < 0 ? `${-o.due}d overdue` : o.due === 0 ? "today" : `in ${o.due}d`}</span>`], ["Contact", contact(c)], ["Company status", esc(c.status)]])
+      + grid([["Owner", esc(o.owner)], ["Deal value in Pipedrive", o.value ? sdMoney(o.value) : "Not set"], ["Days in stage", String(o.days)], o.due == null ? ["Pipedrive stage", esc(o.pdStage || "")] : ["Next step", `${esc(o.next)} · <span class="sd-due tone-${o.due < 0 ? "red" : o.due === 0 ? "amber" : "gray"}">${o.due < 0 ? `${-o.due}d overdue` : o.due === 0 ? "today" : `in ${o.due}d`}</span>`], ["Contact", contact(c)], ["Company status", esc(c.status)]])
       + `<div class="sd-stagebar">${SD_STAGES.map((st, i) => `<span class="${SD_STAGES.indexOf(o.stage) >= i ? "is-on" : ""}">${st}</span>`).join("")}</div>`
       + `<p class="sd-cap"><button type="button" class="sd-link" data-sd-open="co:${c.id}">See everything at ${esc(c.name)}</button></p>` + srcBtns(["Pipedrive"], { Pipedrive: o.url });
   }
@@ -9498,10 +9523,16 @@ function sdCardHtml(key) {
     if (c.name === SD_NOCLIENT) return top("?", "Job orders without a client", `${jobs.length} job order${jobs.length === 1 ? "" : "s"} waiting for a client`, sdChip("Needs a client", "amber"))
       + `<p class="sd-cap">Choose the Pipedrive company for each job order. It then moves to that client's card with its deals and contacts.</p>`
       + `<div class="sd-nocl" data-sd-nocl>${jobs.map((j) => `<div class="sd-nocl-row" data-sd-jobsc="${esc(j.sc)}"><button type="button" class="sd-nocl-jo" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><small>${esc(j.owner)} · ${j.status}${j.internal ? " · used internally" : ""} · ${j.days}d</small></button>${sdClientSelHtml(j, c)}</div>`).join("")}</div>`;
-    return top(initials(c.name), c.name, `${esc(c.city)} · one company record for every service`, `${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}`)
+    const vis = sdxRecs("vis").filter((r) => r.client === c.name).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+    const done = vis.filter((r) => r.status === "Completed").length, plan = vis.filter((r) => r.status === "Scheduled" || r.status === "Tentative").length;
+    const grp = [["Open", (j) => j.status === "Open"], ["Needs update", (j) => j.status === "Needs update"], ["On hold", (j) => j.status === "On hold"], ["Closed / filled", (j) => j.status === "Closed" || j.status === "Filled"]].map(([l, fn]) => [l, jobs.filter(fn)]).filter(([, l]) => l.length);
+    const pre = { client: c.name };
+    return top(initials(c.name), c.name, `${esc([c.city, c.state].filter(Boolean).join(", ") || "Client")} · one company record for every service`, `${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}${done ? sdChip(`${done} visit${done === 1 ? "" : "s"}`, "green") : ""}`)
+      + `<div class="sdx-actions is-top">${sdxNew("jo", "New job order", pre)}${sdxNew("vis", "Log a visit", pre, "ghost")}${sdxNew("con", "Add contact", pre, "ghost")}</div>`
       + `<div class="sd-owners">${["RPO", "RS4TW", "JS4TW"].map((p) => `<div class="${c.owners[p] ? "" : "is-off"}">${sdPartTag(p)}<b>${esc(c.owners[p] || "No owner")}</b><small>${((n) => `${n} deal${n === 1 ? "" : "s"}`)(opps.filter((o) => o.part === p).length)} · ${((n) => `${n} job order${n === 1 ? "" : "s"}`)(jobs.filter((j) => j.part === p).length)}</small></div>`).join("")}</div>`
-      + `<div class="sd-mini"><h4>Contacts</h4>${c.contacts.map((p) => `<p><b>${esc(p.name)}</b> <span class="sd-muted">${esc(p.title)}</span></p>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
-      + `<div class="sd-mini"><h4>Job orders</h4>${jobs.map((j) => `<button type="button" class="sd-sg-row" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><span class="sd-muted">${esc(j.owner)} · ${j.status} · ${j.days}d</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
+      + `<div class="sd-mini"><h4>Contacts <span class="sd-muted">${c.contacts.length || ""}</span></h4>${c.contacts.map((p) => `<div class="sdx-ct"><span class="sd-csel-av">${esc(initials(p.name))}</span><span class="sdx-ct-t"><b>${esc(p.name)}</b><small>${esc(p.role || (p.em || p.ph ? "" : p.title) || "")}${p.src ? ` · ${esc(p.src)}` : ""}</small><span class="sdx-ct-l">${sdxEmailA(p.em, c.name)}${sdxPhoneA(p.ph)}</span></span>${sdxBtn("+ Job order", `data-sdx-new="jo" data-pre="${sdxPre({ client: c.name, contact: p.name })}"`, "ghost")}</div>`).join("") || `<p class="sd-muted">None yet. Run the Pipedrive sync, or add one.</p>`}</div>`
+      + `<div class="sd-mini"><h4>Job orders <span class="sd-muted">${jobs.length || ""}</span></h4>${grp.map(([l, list]) => `<p class="sdx-sub">${esc(l)} · ${list.length}</p>${list.map((j) => `<button type="button" class="sd-sg-row" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><span class="sd-muted">${esc(j.owner)} · ${j.status} · ${j.days}d</span></button>`).join("")}`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
+      + `<div class="sd-mini"><h4>Client visits <span class="sd-muted">${done} completed${plan ? ` · ${plan} scheduled` : ""}</span></h4>${vis.slice(0, 4).map((r) => `<button type="button" class="sd-sg-row" data-sd-open="vis:${r._id}"><b>${sdDay(sdxD(r.date))}${r.contact ? " · " + esc(r.contact) : ""}</b><span class="sd-muted">${esc(r.purpose || "")} · ${esc(r.status)}</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
       + `<div class="sd-mini"><h4>Deals</h4>${opps.map((o) => `<button type="button" class="sd-sg-row" data-sd-open="opp:${o.id}"><b>${esc(o.title)}</b><span class="sd-muted">${esc(o.owner)} · ${o.stage}${o.value ? " · " + sdMoney(o.value) : ""}</span></button>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
       + srcBtns(["Pipedrive"], { Pipedrive: c.pdUrl || opps.find((o) => o.url)?.url });
   }
@@ -9561,7 +9592,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("input", (e) => {
   const q = e.target instanceof Element && e.target.matches("[data-sd-csel-q]") ? e.target : null; if (!q) return;
   const box = q.closest(".sd-csel"), v = q.value.trim().toLowerCase(); let n = 0;
-  box.querySelectorAll(".sd-csel-opt").forEach((o) => { const hit = !v || o.dataset.q.includes(v); o.hidden = !hit; if (hit) n++; });
+  box.querySelectorAll(".sd-csel-opt[data-q]").forEach((o) => { const hit = !v || o.dataset.q.includes(v); o.hidden = !hit; if (hit) n++; });
   const none = box.querySelector("[data-sd-csel-empty]"); if (none) none.hidden = n > 0;
 });
 document.addEventListener("keydown", (e) => {
@@ -9617,7 +9648,7 @@ function sdClose() {
 function sdKey(e) { if (e.key === "Escape" && document.querySelector(".sd-csel.is-open")) { e.stopPropagation(); e.preventDefault(); sdCselClose(); return; } if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); if (SD.stack.length > 1) { SD.stack.pop(); sdOpen(SD.stack[SD.stack.length - 1], false); } else sdClose(); } }
 function sdGo(go) {
   const [tab, f] = go.split(":");
-  sdClose(); SD.tab = tab; SD.q = ""; if (tab === "subs") SD.subF = f || "all"; SD.animate = true; renderStaffing();
+  sdClose(); if (tab !== SD.tab) { SD.hist.push(SD.tab); SD.hist = SD.hist.slice(-20); } SD.tab = tab; SD.q = ""; if (tab === "subs") SD.subF = f || "all"; SD.animate = true; renderStaffing();
   window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
 }
 function sdFilter(k, val) { SD[k] = val; SD.animate = true; renderStaffing(); }
@@ -9637,7 +9668,7 @@ document.addEventListener("click", (e) => {
   const cp = t.closest("[data-sd-copy]"); if (cp) { navigator.clipboard?.writeText(cp.dataset.sdCopy).then(() => toast("Copied", "var(--s-done)"), () => {}); return; }
   const df = t.closest("[data-sd-docf]"); if (df) { SD.docF = df.dataset.sdDocf; renderStaffing(); return; }
   if (t.closest("[data-sd-csv]")) { sdCsv(); return; }
-  const tb = t.closest("[data-sd-tab]"); if (tb) { SD.tab = tb.dataset.sdTab; SD.q = ""; SD.animate = true; renderStaffing(); return; }
+  const tb = t.closest("[data-sd-tab]"); if (tb) { if (tb.dataset.sdTab !== SD.tab) { SD.hist.push(SD.tab); SD.hist = SD.hist.slice(-20); } SD.tab = tb.dataset.sdTab; SD.q = ""; SD.animate = true; renderStaffing(); return; }
   const pb = t.closest("[data-sd-part]"); if (pb) { sdFilter("part", pb.dataset.sdPart); return; }
   const sf = t.closest("[data-sd-subf]"); if (sf) { SD.subF = sf.dataset.sdSubf; renderStaffing(); return; }
   const so = t.closest("[data-sd-sort]"); if (so) { const k = so.dataset.sdSort; SD.sort = { key: k, dir: SD.sort.key === k ? -SD.sort.dir : (k === "days" || k === "subs" || k === "money" ? -1 : 1) }; renderStaffing(); return; }
@@ -9650,6 +9681,430 @@ document.addEventListener("input", (e) => {
   if (e.target.id !== "sd-q") return;
   const pos = e.target.selectionStart; SD.q = e.target.value; renderStaffing();
   const i = $("#sd-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} }
+});
+
+/* ==========================================================================
+   Staffing desk · Ryan's working tools (Dec 17 meeting). Saved on the dashboard only
+   (Firestore staffing_edits, by prefix). Nothing is written to Workable or Pipedrive.
+   tip_ hot tips · jo_ job orders made on the desk · vis_ client visits · end_ ends
+   act_ calls / emails logged · plc_ placement details · con_ contacts · goals weekly goals
+   ========================================================================== */
+const SDX_PEOPLE = SDC.people || ["Ryan Szymanski", "John Shea", "Aaron Wynn", "Kristin Cooney", "Juan Rochin"];
+const SDX_TEAM = SDC.metricPeople || ["Ryan Szymanski", "John Shea"];
+const SDX_TIP_ST = ["New", "Contacted", "Interested", "No answer", "Agreement sent", "Follow-up due", "Won", "Lost"];
+const SDX_TIP_TONE = { New: "blue", Contacted: "violet", Interested: "green", "No answer": "amber", "Agreement sent": "blue", "Follow-up due": "amber", Won: "green", Lost: "gray" };
+const SDX_LOST = ["Ghosted / no reply", "Not interested", "Went with another firm", "Other"];
+const SDX_END_R = ["Assignment completed", "Extended", "Resigned", "Took another job", "Terminated", "No-show (never started)", "Client ended early", "Other"];
+const SDX_VIS_ST = ["Scheduled", "Tentative", "Completed", "Cancelled"];
+const SDX_VIS_TONE = { Scheduled: "blue", Tentative: "amber", Completed: "green", Cancelled: "gray" };
+const SDX_JO_ST = ["Open", "On hold", "Needs update", "Filled", "Closed"];
+const SDX_JO_TONE = { Open: "blue", "On hold": "amber", "Needs update": "orange", Filled: "green", Closed: "gray" };
+const SDX_GOALS = { calls: 50, emails: 60, visits: 6, tips: 5, subs: 8, conf: 3, starts: 2 };   // placeholders until Ryan's real KPIs
+const SDX_MET = [["calls", "Phone contacts", "act:call"], ["emails", "Emails", "act:email"], ["visits", "Client visits", "vis"], ["tips", "Hot tips", "tip"], ["subs", "Submittals", ""], ["conf", "Confirmations", ""], ["starts", "Starts", ""]];
+const SDX_BCC = SDC.pipedriveBcc || "hunterrecruitmentadvisors@pipedrivemail.com";
+const SDX = { pre: null, tipF: "open", joF: "all", note: "" };
+const sdxFirst = (n) => String(n || "").trim().split(/\s+/)[0] || "";
+const sdxMe = () => state.user?.name || "";
+if (!SD.mp) SD.mp = "auto";
+const sdxPerson = () => { if (SD.mp !== "auto") return SD.mp; const f = sdxFirst(sdxMe()); return SDX_TEAM.some((p) => sdxFirst(p) === f) ? f : "all"; };
+const sdxRecs = (type) => Object.entries(SDL.edits || {}).filter(([, r]) => r && r.type === type).map(([k, r]) => ({ ...r, _id: k }));
+const sdxId = (p) => p + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const sdxD = (s) => (s ? new Date(String(s).length <= 10 ? s + "T12:00:00" : s) : null);
+const sdxToday = () => sdLocalDay(new Date());
+const sdxWk = (back = 0) => { const n = new Date(), x = new Date(n.getFullYear(), n.getMonth(), n.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7) - back * 7); return x; };
+const sdxInWk = (d, back = 0) => { if (!d) return false; const a = sdxWk(back), b = new Date(a); b.setDate(b.getDate() + 7); return d >= a && d < b; };
+const sdxWho = (by, p = sdxPerson()) => p === "all" || sdxFirst(by) === p;
+const sdxDays = (d) => (d ? Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(new Date().toDateString())) / 864e5) : null);
+const sdxMoney = (n) => (n === "" || n == null || isNaN(n) ? "" : "$" + Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+const sdxTel = (p) => String(p || "").replace(/[^0-9+]/g, "");
+const sdxMail = (em, subj) => `mailto:${em}?bcc=${SDX_BCC}${subj ? "&subject=" + encodeURIComponent(subj) : ""}`;
+const sdxEmailA = (em, subj) => (em ? `<a class="sdx-a" href="${esc(sdxMail(em, subj))}" title="Opens a new email with the Pipedrive copy (Bcc) already added">${svgI(SD_I.send, 13)}${esc(em)}</a>` : "");
+const sdxPhoneA = (ph) => (ph ? `<a class="sdx-a" href="tel:${esc(sdxTel(ph))}">${svgI('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>', 13)}${esc(ph)}</a>` : "");
+const sdxPre = (o) => esc(JSON.stringify(o || {}));
+const sdxBtn = (label, attrs, kind = "") => `<button type="button" class="sdx-btn${kind ? " is-" + kind : ""}" ${attrs}>${label}</button>`;
+const sdxNew = (type, label, pre, kind = "primary") => sdxBtn(`<span aria-hidden="true">+</span> ${esc(label)}`, `data-sdx-new="${type}" data-pre="${sdxPre(pre)}"`, kind);
+const sdxWorkSub = () => { for (const j of SDL.w?.jobs || []) { const m = /^https:\/\/([a-z0-9-]+)\.workable\.com/i.exec(j.wurl || ""); if (m) return m[1]; } return SDC.workableSubdomain || "hunter-recruitment-advisors"; };
+const sdxCoNames = () => [...new Set((SD.data?.co || []).filter((c) => c.name !== SD_NOCLIENT).map((c) => c.name))].sort((a, b) => a.localeCompare(b));
+const sdxCoByName = (n) => (SD.data?.co || []).find((c) => c.name.toLowerCase() === String(n || "").toLowerCase());
+
+/* ---------- merge into the live desk (called from sdLive) ---------- */
+function sdxMerge(D, getCo, partOf, first, daysSince) {
+  // contacts: Pipedrive people (read by the sync) + contacts added on the desk
+  for (const o of SDL.p?.orgs || []) { const c = getCo(o.name); for (const pp of o.people || []) if (!c.contacts.some((x) => x.name === pp.name)) c.contacts.push({ name: pp.name, role: pp.title || "", em: pp.email || "", ph: pp.phone || "", src: "Pipedrive", title: pp.title || "" }); }
+  for (const r of sdxRecs("con")) { const c = getCo(r.client); if (!c.contacts.some((x) => x.name === r.name)) c.contacts.push({ name: r.name, role: r.role || "", em: r.em || "", ph: r.ph || "", src: "Desk", rid: r._id, title: r.role || "" }); }
+  // job orders made on the desk (Option A: they live here; Workable is for candidates)
+  const bySc = {};
+  for (const r of sdxRecs("jo")) {
+    const c = getCo(r.client || SD_NOCLIENT), who = r.owner || r.by || "", part = partOf(who);
+    if (who) c.owners[part] = c.owners[part] || first(who);
+    if (r.status === "Open" || r.status === "Needs update") c.status = "Active customer"; else if (c.status === "New lead") c.status = "Prospect";
+    if (!c.city && r.city) { c.city = r.city; c.state = (r.st || "").toUpperCase(); }
+    const pay = Number(r.pay) || 0, bill = Number(r.bill) || 0, fee = r.feePct && r.salary ? Math.round(Number(r.salary) * Number(r.feePct) / 100) : 0;
+    const j = { id: "HRA-" + r.num, rid: r._id, desk: true, rec: r, co: c.id, title: r.title || "Untitled job order", service: r.service || "Direct", part, owner: first(who) || "Unassigned", days: daysSince(r.opened || r.created), openings: Number(r.openings) || 1, status: r.status || "Open", state: (r.st || "").toUpperCase(), next: r.status === "Open" ? "Find candidates" : r.status, tone: SDX_JO_TONE[r.status] || "blue", pay: pay || undefined, bill: bill || undefined, fee: fee || undefined, url: "", pipeline: 0, live: true, sc: r.wsc || "" };
+    D.jobs.push(j); if (r.wsc) bySc[r.wsc] = j;
+  }
+  return bySc;
+}
+function sdxMergeAfter(D, getCo, partOf, first) {
+  // placements added on the desk, details for Workable placements, and ends
+  for (const r of sdxRecs("plc")) {
+    if (r.wid) { const s = D.starts.find((x) => x.id === r.wid); if (s) Object.assign(s, { det: r, _pid: r._id }); continue; }
+    const j = D.jobs.find((x) => x.id === r.jo), c = j ? D.co.find((x) => x.id === j.co) : getCo(r.client || SD_NOCLIENT);
+    D.starts.push({ id: r._id, _pid: r._id, desk: true, det: r, name: r.cand || "Unnamed", jo: r.jo || "", co: c.id, part: j?.part || partOf(r.owner || r.by), owner: first(r.owner || r.by), service: r.service || j?.service || "Contract", start: sdxD(r.start), end: sdxD(r.end), title: r.position || j?.title || "", fee: Number(r.fee) || null, gp: r.bill && r.pay ? Number(r.bill) - Number(r.pay) : null });
+  }
+  for (const s of D.starts) { const det = s.det || {}; if (det.end && !s.end) s.end = sdxD(det.end); if (det.pay && det.bill && !s.gp) s.gp = Number(det.bill) - Number(det.pay); }
+  for (const r of sdxRecs("end")) { const s = r.plc && D.starts.find((x) => x.id === r.plc); if (s) { s.end = sdxD(r.end); s.endRec = r; } }
+}
+
+/* ---------- weekly numbers ---------- */
+function sdxGoals(p = sdxPerson()) {
+  const g = SDL.edits.goals || {}; const one = (n) => ({ ...SDX_GOALS, ...(g[n] || {}) });
+  if (p !== "all") return one(p);
+  const out = {}; for (const k of Object.keys(SDX_GOALS)) out[k] = SDX_TEAM.reduce((a, n) => a + (Number(one(sdxFirst(n))[k]) || 0), 0); return out;
+}
+function sdxCounts(back = 0, p = sdxPerson()) {
+  const d = SD.data || { subs: [], starts: [] };
+  const acts = sdxRecs("act").filter((r) => sdxInWk(sdxD(r.date), back) && sdxWho(r.who || r.by, p));
+  return {
+    calls: acts.filter((r) => r.kind === "call").reduce((a, r) => a + (Number(r.n) || 0), 0),
+    emails: acts.filter((r) => r.kind === "email").reduce((a, r) => a + (Number(r.n) || 0), 0),
+    visits: sdxRecs("vis").filter((r) => r.status === "Completed" && sdxInWk(sdxD(r.date), back) && sdxWho(r.owner || r.by, p)).length,
+    visitsPlanned: sdxRecs("vis").filter((r) => (r.status === "Scheduled" || r.status === "Tentative") && sdxInWk(sdxD(r.date), back) && sdxWho(r.owner || r.by, p)).length,
+    tips: sdxRecs("tip").filter((r) => sdxInWk(sdxD(r.created || r.at), back) && sdxWho(r.owner || r.by, p)).length,
+    subs: d.subs.filter((s) => sdxInWk(s.sent, back) && sdxWho(s.owner, p)).length,
+    conf: d.subs.filter((s) => sdxInWk(s.ofAt || s.offerAt, back) && sdxWho(s.owner, p)).length,
+    starts: d.starts.filter((s) => sdxInWk(s.start, back) && sdxWho(s.owner, p)).length
+  };
+}
+function sdxMetricsHtml() {
+  const p = sdxPerson(), c = sdxCounts(0, p), g = sdxGoals(p), a = sdxWk(), b = new Date(a); b.setDate(b.getDate() + 6);
+  const fmt = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const daysLeft = 7 - ((new Date().getDay() + 6) % 7);
+  return `<section class="sdx-met">
+    <div class="sdx-met-head"><div><h3>This week's activity</h3><p class="sd-cap">${fmt(a)} – ${fmt(b)} · ${daysLeft} day${daysLeft === 1 ? "" : "s"} left · goals are placeholders until Ryan's KPIs are in</p></div>
+      <div class="sdx-met-tools"><div class="sdx-seg" role="group" aria-label="Whose numbers">${[["all", "Everyone"], ...SDX_TEAM.map((n) => [sdxFirst(n), sdxFirst(n)])].map(([k, l]) => `<button type="button" class="${p === k ? "is-on" : ""}" data-sdx-mp="${esc(k)}">${esc(l)}</button>`).join("")}</div>${sdxBtn("Goals", `data-sdx-new="goals" data-pre="{}"`, "ghost")}</div></div>
+    <div class="sdx-met-grid">${SDX_MET.map(([k, l, add], i) => { const n = c[k] || 0, goal = Number(g[k]) || 0, pct = goal ? Math.min(100, Math.round((n / goal) * 100)) : 0, tone = pct >= 100 ? "done" : pct >= 60 ? "mid" : "low";
+      const [t, kind] = add.split(":");
+      return `<div class="sdx-tile is-${tone}" style="--i:${i}"><span class="sdx-tl">${esc(l)}</span><span class="sdx-tn"><b data-sd-n="${n}">${n}</b><small>/ ${goal}</small></span><span class="sdx-bar"><i style="width:${pct}%"></i></span>
+        <span class="sdx-tf">${k === "visits" && c.visitsPlanned ? `<small>${c.visitsPlanned} scheduled</small>` : `<small>${pct}%</small>`}${t ? `<button type="button" class="sdx-log" data-sdx-new="${t}" data-pre="${sdxPre(kind ? { kind } : {})}" title="${t === "act" ? "Log " + l.toLowerCase() : "Add"}">+ ${t === "act" ? "Log" : "Add"}</button>` : `<small class="sdx-auto" title="Counted from Workable">auto</small>`}</span></div>`; }).join("")}</div>
+  </section>`;
+}
+
+/* ---------- Hot tips ---------- */
+const sdxTipOpen = (r) => r.stage !== "Won" && r.stage !== "Lost";
+const sdxTipDue = (r) => sdxTipOpen(r) && r.follow && sdxDays(sdxD(r.follow)) <= 0;
+function sdxTips() {
+  const all = sdxRecs("tip").sort((a, b) => String(b.created || b.at).localeCompare(String(a.created || a.at)));
+  const me = sdxMe();
+  const F = { open: ["Open", sdxTipOpen], mine: ["Tagged to me", (r) => (r.tags || []).includes(me) || sdxFirst(r.owner) === sdxFirst(me)], due: ["Follow-up due", sdxTipDue], won: ["Won", (r) => r.stage === "Won"], lost: ["Lost", (r) => r.stage === "Lost"], all: ["All", () => true] };
+  const q = SD.q.trim().toLowerCase();
+  const list = all.filter(F[SDX.tipF][1]).filter((r) => !q || `${r.company} ${r.need} ${r.cname} ${r.source} ${(r.tags || []).join(" ")}`.toLowerCase().includes(q));
+  const stages = SDX_TIP_ST.map((s) => [s, all.filter((r) => r.stage === s).length]);
+  return `<div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${SDX.tipF === k ? " is-on" : ""}" data-sdx-tipf="${k}">${l}<span>${all.filter(fn).length}</span></button>`).join("")}</div>
+    <div class="sdx-tools-r"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search tips…" value="${esc(SD.q)}" autocomplete="off" /></label>${sdxNew("tip", "New hot tip")}</div></div>
+  <p class="sd-note">Hot tips and leads: a client or candidate mentions a company that's hiring, a referral, a call from John. Tag whoever should follow up, move it through the stages, and turn it into a job order when it's won.</p>
+  <section class="sdx-stages">${stages.map(([s, n]) => `<div class="tone-${SDX_TIP_TONE[s]}"><b>${n}</b><span>${esc(s)}</span></div>`).join("")}</section>
+  <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table">
+    <thead><tr><th>Company</th><th>What they need</th><th>Contact</th><th>From</th><th>Owner · tagged</th><th>Stage</th><th>Follow-up</th></tr></thead>
+    <tbody>${list.map((r) => { const fd = sdxD(r.follow), dd = sdxDays(fd); return `<tr data-sd-open="tip:${r._id}" tabindex="0">
+      <td><b>${esc(r.company || "—")}</b></td><td class="sdx-clip">${esc(r.need || "")}</td><td>${esc(r.cname || "")}${r.cphone ? `<br><span class="sd-muted">${esc(r.cphone)}</span>` : ""}</td><td><span class="sd-muted">${esc(r.source || "")}</span></td>
+      <td>${esc(sdxFirst(r.owner || r.by))}${(r.tags || []).length ? ` <span class="sd-muted">→ ${esc(r.tags.map(sdxFirst).join(", "))}</span>` : ""}</td>
+      <td>${sdChip(r.stage || "New", SDX_TIP_TONE[r.stage || "New"])}</td>
+      <td class="sd-nowrap">${fd ? `<span class="sd-due tone-${sdxTipOpen(r) && dd < 0 ? "red" : sdxTipOpen(r) && dd === 0 ? "amber" : "gray"}">${sdDay(fd)}${sdxTipOpen(r) && dd < 0 ? ` · ${-dd}d late` : dd === 0 ? " · today" : ""}</span>` : `<span class="sd-muted">—</span>`}</td></tr>`; }).join("")}</tbody></table></div>`
+    : `<div class="sdx-empty"><p>${all.length ? "No tips match this filter." : "No hot tips yet."}</p>${all.length ? "" : sdxNew("tip", "Add the first hot tip")}</div>`}</section>`;
+}
+function sdxTipCard(r, top, grid) {
+  const fd = sdxD(r.follow), dd = sdxDays(fd);
+  return top(initials(r.company || "?"), r.company || "Hot tip", `Hot tip · added ${sdAgo(sdxD(r.created || r.at))}${r.by ? " by " + esc(sdxFirst(r.by)) : ""}`, `${sdChip(r.stage || "New", SDX_TIP_TONE[r.stage || "New"])}${r.lost && r.stage === "Lost" ? sdChip(r.lost, "gray") : ""}${r.jo ? sdChip("Job order " + r.jo, "green") : ""}`)
+    + `<div class="sdx-need">${esc(r.need || "")}</div>`
+    + grid([["Contact", esc([r.cname, r.ctitle].filter(Boolean).join(" · "))], ["Phone", sdxPhoneA(r.cphone)], ["Email", sdxEmailA(r.cemail, r.company)], ["From", esc(r.source || "")], ["Owner", esc(r.owner || r.by || "")], ["Tagged", esc((r.tags || []).join(", "))], ["Follow-up", fd ? `<span class="sd-due tone-${sdxTipOpen(r) && dd < 0 ? "red" : dd === 0 ? "amber" : "gray"}">${sdDay(fd)}${sdxTipOpen(r) && dd < 0 ? ` · ${-dd}d late` : dd === 0 ? " · today" : ""}</span>` : ""]])
+    + `<div class="sdx-box"><h4>Stage</h4><div class="sdx-seg is-wrap">${SDX_TIP_ST.map((s) => `<button type="button" class="${(r.stage || "New") === s ? "is-on" : ""}" data-sdx-tipst="${esc(s)}" data-rid="${esc(r._id)}">${esc(s)}</button>`).join("")}</div>
+      ${r.stage === "Lost" ? `<div class="sdx-row"><span>Why it was lost</span><select class="pf-in is-sm" data-sdx-quick="lost" data-rid="${esc(r._id)}">${["", ...SDX_LOST].map((o) => `<option${r.lost === o ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></div>` : ""}
+      <div class="sdx-row"><span>Next follow-up</span><input type="date" class="pf-in is-sm" data-sdx-quick="follow" data-rid="${esc(r._id)}" value="${esc(r.follow || "")}" /></div></div>`
+    + sdxNotesHtml(r)
+    + `<div class="sdx-actions">${!r.jo ? sdxBtn("Turn into a job order", `data-sdx-new="jo" data-pre="${sdxPre({ client: r.company, contact: r.cname, title: (r.need || "").split(/\n/)[0].slice(0, 80), fromTip: r._id })}"`, "primary") : ""}${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Delete", `data-sdx-del="${esc(r._id)}"`, "danger")}</div>`;
+}
+function sdxNotesHtml(r) {
+  const notes = (r.notes || []).slice().reverse();
+  return `<div class="sdx-box"><h4>Notes <span class="sd-muted">${notes.length || ""}</span></h4>
+    <div class="sdx-addnote"><textarea class="pf-in" rows="2" placeholder="Add a note: who you talked to, what's next…" data-sdx-notetxt="${esc(r._id)}"></textarea>${sdxBtn("Add note", `data-sdx-note="${esc(r._id)}"`, "ghost")}</div>
+    ${notes.length ? `<ul class="sdx-notes">${notes.map((n) => `<li><p>${esc(n.t)}</p><small>${esc(sdxFirst(n.by))} · ${esc(sdWhen(new Date(n.at)))}</small></li>`).join("")}</ul>` : ""}</div>`;
+}
+
+/* ---------- Ends ---------- */
+function sdxEndList() {
+  const d = SD.data, out = [];
+  for (const r of sdxRecs("end")) { const s = r.plc && d.starts.find((x) => x.id === r.plc); const j = d.jobs.find((x) => x.id === (r.jo || s?.jo)); const c = j ? sdCo(j.co) : sdxCoByName(r.client); out.push({ r, id: r._id, name: r.cand || s?.name || "—", jo: r.jo || s?.jo || "", co: c?.id, client: c?.name || r.client || "", title: r.position || s?.title || j?.title || "", start: sdxD(r.start) || s?.start || null, end: sdxD(r.end), reason: r.reason || "", owner: sdxFirst(r.owner || r.by) }); }
+  return out.sort((a, b) => (a.end || 0) - (b.end || 0));
+}
+function sdxEnds() {
+  const list = sdxEndList().filter((e) => SD.owner === "all" || e.owner === SD.owner), q = SD.q.trim().toLowerCase();
+  const shown = list.filter((e) => !q || `${e.name} ${e.client} ${e.title} ${e.jo} ${e.reason}`.toLowerCase().includes(q));
+  const soon = list.filter((e) => { const n = sdxDays(e.end); return n != null && n >= 0 && n <= 30; }), past = list.filter((e) => { const n = sdxDays(e.end); return n != null && n < 0 && n >= -90; });
+  const byR = SDX_END_R.map((r) => [r, past.filter((e) => e.reason === r).length]).filter((x) => x[1]);
+  return `<div class="sd-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search ends…" value="${esc(SD.q)}" autocomplete="off" /></label>${sdxNew("end", "Add an end")}</div>
+  <p class="sd-note">Assignment ends and terms. Add them ahead of time (a post-dated end) or when someone resigns, takes another job or never shows. Upcoming ends are the moment to call the client about an extension.</p>
+  <section class="sd-row2">
+    <article class="sd-card"><h3>Ending in the next 30 days <span class="sd-count">${soon.length}</span></h3><ul class="sd-se">${soon.map((e) => `<li><button type="button" data-sd-open="end:${e.id}"><span class="sd-se-d"><b>${e.end.getDate()}</b><small>${e.end.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(e.name)}</b><small>${esc(e.title)} · ${esc(e.client)}</small></span>${sdChip(sdxDays(e.end) === 0 ? "Today" : `In ${sdxDays(e.end)}d`, sdxDays(e.end) <= 7 ? "orange" : "gray")}</button></li>`).join("") || `<li class="sd-none">Nothing ending in the next 30 days.</li>`}</ul></article>
+    <article class="sd-card"><h3>Why people ended</h3><p class="sd-cap">Last 90 days · for retention</p>${byR.length ? sdFunnel(byR, "linear-gradient(90deg,#C2410C,#F59E5B)") : `<p class="sd-empty">No ends in the last 90 days.</p>`}</article>
+  </section>
+  <section class="sd-card sd-wide">${shown.length ? `<div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Person</th><th>Client · position</th><th>Job order</th><th>Start</th><th>End</th><th>Reason</th><th></th></tr></thead><tbody>
+    ${shown.map((e) => { const n = sdxDays(e.end); return `<tr data-sd-open="end:${e.id}" tabindex="0"><td><b>${esc(e.name)}</b></td><td>${esc(e.client)} <span class="sd-muted">· ${esc(e.title)}</span></td><td class="sd-mono">${esc(e.jo || "—")}</td><td class="sd-nowrap">${sdDay(e.start)}</td><td class="sd-nowrap">${sdDay(e.end)}</td><td>${esc(e.reason || "—")}</td><td>${n == null ? "" : n < 0 ? sdChip("Ended", "gray") : sdChip(n === 0 ? "Today" : `In ${n}d`, n <= 7 ? "orange" : "blue")}</td></tr>`; }).join("")}
+  </tbody></table></div>` : `<div class="sdx-empty"><p>No ends recorded yet.</p>${sdxNew("end", "Add an end")}</div>`}</section>`;
+}
+function sdxEndCard(e, top, grid) {
+  const n = sdxDays(e.end), r = e.r, len = e.start && e.end ? Math.round((e.end - e.start) / 864e5) : null;
+  return top(initials(e.name), e.name, `${esc(e.title)} · ${esc(e.client)}`, `${n == null ? "" : n < 0 ? sdChip("Ended", "gray") : sdChip(n === 0 ? "Ends today" : `Ends in ${n}d`, n <= 7 ? "orange" : "blue")}${e.reason ? sdChip(e.reason, "gray") : ""}`)
+    + grid([["Job order", e.jo ? `<button type="button" class="sd-link" data-sd-open="job:${esc(e.jo)}">${esc(e.jo)}</button>` : ""], ["Client", e.co ? `<button type="button" class="sd-link" data-sd-open="co:${esc(e.co)}">${esc(e.client)}</button>` : esc(e.client)], ["Start", sdDay(e.start)], ["End", sdDay(e.end)], ["Time on assignment", len != null ? `${len} days (${(len / 30.4).toFixed(1)} months)` : ""], ["Recorded by", esc(r.by || "")]])
+    + (r.notes0 ? `<div class="sdx-box"><h4>Why</h4><p class="sdx-p">${esc(r.notes0)}</p></div>` : "") + sdxNotesHtml(r)
+    + `<div class="sdx-actions">${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Delete", `data-sdx-del="${esc(r._id)}"`, "danger")}</div>`;
+}
+
+/* ---------- Client visits ---------- */
+function sdxVisits() {
+  const all = sdxRecs("vis").filter((r) => SD.owner === "all" || sdxFirst(r.owner || r.by) === SD.owner).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const c = sdxCounts(0), g = sdxGoals();
+  const up = all.filter((r) => (r.status === "Scheduled" || r.status === "Tentative") && sdxDays(sdxD(r.date)) >= 0).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const per = {}; for (const r of all.filter((x) => x.status === "Completed")) per[r.client] = (per[r.client] || 0) + 1;
+  const top = Object.entries(per).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  return `<div class="sd-tools"><span class="sd-muted">${all.length} visit${all.length === 1 ? "" : "s"} recorded</span>${sdxNew("vis", "New client visit")}</div>
+  <section class="sd-row3">
+    <article class="sd-card sdx-big"><h3>This week</h3><p class="sd-cap">Completed visits vs goal</p><div class="sdx-bign"><b>${c.visits}</b><span>/ ${g.visits}</span></div><span class="sdx-bar is-lg"><i style="width:${g.visits ? Math.min(100, (c.visits / g.visits) * 100) : 0}%"></i></span><p class="sd-cap">${c.visitsPlanned} more scheduled this week</p></article>
+    <article class="sd-card"><h3>Coming up</h3><ul class="sd-se">${up.slice(0, 5).map((r) => { const d = sdxD(r.date); return `<li><button type="button" data-sd-open="vis:${r._id}"><span class="sd-se-d"><b>${d.getDate()}</b><small>${d.toLocaleDateString("en-US", { month: "short" })}</small></span><span class="sd-se-t"><b>${esc(r.client)}</b><small>${esc([r.time, r.contact, r.purpose].filter(Boolean).join(" · "))}</small></span>${sdChip(r.status, SDX_VIS_TONE[r.status])}</button></li>`; }).join("") || `<li class="sd-none">Nothing scheduled.</li>`}</ul></article>
+    <article class="sd-card"><h3>Visits per client</h3><p class="sd-cap">Completed, all time</p>${top.length ? sdFunnel(top, "linear-gradient(90deg,#0E9F7E,#5CC9A7)") : `<p class="sd-empty">No completed visits yet.</p>`}</article>
+  </section>
+  <section class="sd-card sd-wide">${all.length ? `<div class="sd-tablewrap"><table class="sd-table"><thead><tr><th>Date</th><th>Client</th><th>Contact</th><th>Purpose</th><th>Who</th><th>Status</th></tr></thead><tbody>
+    ${all.map((r) => `<tr data-sd-open="vis:${r._id}" tabindex="0"><td class="sd-nowrap">${sdDay(sdxD(r.date))}${r.time ? ` <span class="sd-muted">${esc(r.time)}</span>` : ""}</td><td><b>${esc(r.client)}</b></td><td>${esc(r.contact || "")}</td><td class="sdx-clip">${esc(r.purpose || "")}</td><td>${esc(sdxFirst(r.owner || r.by))}</td><td>${sdChip(r.status, SDX_VIS_TONE[r.status])}</td></tr>`).join("")}
+  </tbody></table></div>` : `<div class="sdx-empty"><p>No client visits yet.</p>${sdxNew("vis", "Add the first visit")}</div>`}</section>`;
+}
+function sdxVisCard(r, top, grid) {
+  const c = sdxCoByName(r.client);
+  return top(initials(r.client || "?"), `Visit · ${r.client || ""}`, `${sdDay(sdxD(r.date))}${r.time ? " · " + esc(r.time) : ""}${r.contact ? " · with " + esc(r.contact) : ""}`, sdChip(r.status, SDX_VIS_TONE[r.status]))
+    + grid([["Client", c ? `<button type="button" class="sd-link" data-sd-open="co:${c.id}">${esc(r.client)}</button>` : esc(r.client)], ["Who went", esc(r.owner || r.by || "")], ["Where", esc(r.where || "")], ["Purpose", esc(r.purpose || "")]])
+    + `<div class="sdx-box"><h4>Status</h4><div class="sdx-seg">${SDX_VIS_ST.map((s) => `<button type="button" class="${r.status === s ? "is-on" : ""}" data-sdx-visst="${esc(s)}" data-rid="${esc(r._id)}">${esc(s)}</button>`).join("")}</div></div>`
+    + (r.notes0 ? `<div class="sdx-box"><h4>Notes</h4><p class="sdx-p">${esc(r.notes0)}</p></div>` : "")
+    + `<div class="sdx-actions">${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Delete", `data-sdx-del="${esc(r._id)}"`, "danger")}</div>`;
+}
+
+/* ---------- Job orders made on the desk ---------- */
+function sdxJobCard(j, c, top, grid, subsHtml, srcBtns) {
+  const r = j.rec, wj = (SDL.w?.jobs || []).find((x) => x.sc === r.wsc);
+  const money = j.service === "Direct" ? [["Placement fee", r.feePct ? `${esc(r.feePct)}%${r.salary ? ` of ${sdxMoney(r.salary)} = <b>${sdxMoney(Math.round(r.salary * r.feePct / 100))}</b>` : ""}` : ""], ["Salary", sdxMoney(r.salary)]]
+    : [["Pay rate", r.pay ? sdxMoney(r.pay) + "/hr" : ""], ["Bill rate", r.bill ? sdxMoney(r.bill) + "/hr" : ""], ["Markup", r.markup ? r.markup + "%" : r.pay && r.bill ? Math.round(((r.bill - r.pay) / r.pay) * 100) + "% (from rates)" : ""], ["Gross profit", r.pay && r.bill ? `<b>${sdxMoney(r.bill - r.pay)}/hr</b>` : ""]];
+  const acts = { Open: [["On hold", "Put on hold"], ["Needs update", "Needs update"], ["Filled", "Mark filled"], ["Closed", "Close"]], "Needs update": [["Open", "Mark updated"], ["On hold", "Put on hold"], ["Closed", "Close"]], "On hold": [], Filled: [], Closed: [] }[j.status] || [];
+  const ct = c.contacts.find((x) => x.name === r.contact);
+  return top(j.id.replace("HRA-", ""), `${j.id} · ${j.title}`, `${esc(c.name)}${r.city ? " · " + esc(r.city) + (r.st ? ", " + esc(r.st) : "") : ""}`, `${sdPartTag(j.part)}${sdChip(j.status, SDX_JO_TONE[j.status])}${sdChip(j.service, "gray")}${r.holdUntil && j.status === "On hold" ? sdChip("Until " + sdDay(sdxD(r.holdUntil)), "amber") : ""}`)
+    + `<div class="sdx-actions is-top">${["On hold", "Filled", "Closed"].includes(j.status) ? sdxBtn("Reopen", `data-sdx-reopen="${esc(r._id)}"`, "primary") : ""}${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Duplicate", `data-sdx-dup="${esc(r._id)}"`, "ghost")}${acts.map(([s, l]) => sdxBtn(esc(l), `data-sdx-jost="${esc(s)}" data-rid="${esc(r._id)}"`, "ghost")).join("")}</div>`
+    + grid([["Owner", esc(j.owner)], ["Openings", String(j.openings)], ["Days open", `<span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span>`], ["Hiring contact", esc(r.contact || "") + (ct ? `<br>${sdxEmailA(ct.em, j.title)} ${sdxPhoneA(ct.ph)}` : "")], ["Work address", esc([r.addr, r.city, r.st].filter(Boolean).join(", "))], ["Candidates in Workable", wj ? `${j.pipeline}` : `<span class="sd-muted">Not linked</span>`]])
+    + `<div class="sdx-box"><h4>Money</h4>${grid(money)}</div>`
+    + `<div class="sdx-box"><h4>Invoicing</h4>${grid([["Invoices by", esc(r.invMethod || "")], ["Send invoices to", esc(r.invTo || "")], ["Remit-to address", esc(r.remit || "")], ["Payment terms", esc(r.terms || "")]])}</div>`
+    + (r.inotes || r.drug || r.bg ? `<div class="sdx-inote"><h4>${svgI(SD_I.shield, 14)}For recruiters</h4>${r.drug || r.bg ? `<p class="sdx-req">${r.drug ? `<span>Drug screen: <b>${esc(r.drug)}</b></span>` : ""}${r.bg ? `<span>Background: <b>${esc(r.bg)}</b></span>` : ""}</p>` : ""}${r.inotes ? `<p class="sdx-p">${esc(r.inotes)}</p>` : ""}</div>` : "")
+    + (r.descInt ? `<details class="sdx-desc"><summary>Internal description</summary><p class="sdx-p">${esc(r.descInt)}</p></details>` : "")
+    + (r.descExt ? `<details class="sdx-desc" open><summary>External description · to post</summary><p class="sdx-p">${esc(r.descExt)}</p>${sdxBtn("Copy to post in Workable", `data-sd-copy="${esc(r.descExt)}"`, "ghost")}</details>` : "")
+    + `<div class="sdx-box"><h4>Workable</h4>${wj ? `<p class="sdx-p">Candidates come from <b>${esc(wj.title)}</b> in Workable.</p>` : `<p class="sd-cap">Post the job in Workable to recruit on it, then link it here so its candidates show on this job order.</p>`}
+      <div class="sdx-row"><span>Linked Workable job</span><select class="pf-in is-sm" data-sdx-quick="wsc" data-rid="${esc(r._id)}"><option value="">Not linked yet</option>${(SDL.w?.jobs || []).filter((x) => x.sc === r.wsc || !sdxRecs("jo").some((o) => o.wsc === x.sc)).map((x) => `<option value="${esc(x.sc)}"${x.sc === r.wsc ? " selected" : ""}>${esc(x.title)}</option>`).join("")}</select></div>
+      ${!wj ? `<a class="sd-srcbtn" href="https://${esc(sdxWorkSub())}.workable.com/backend/jobs/new" target="_blank" rel="noopener">${svgI(SD_I.ext, 14)}Post it in Workable</a>` : ""}</div>`
+    + subsHtml
+    + ((r.log || []).length ? `<div class="sdx-box"><h4>History</h4><ul class="sdx-notes">${r.log.slice().reverse().slice(0, 6).map((n) => `<li><p>${esc(n.t)}</p><small>${esc(sdxFirst(n.by))} · ${esc(sdWhen(new Date(n.at)))}</small></li>`).join("")}</ul></div>` : "")
+    + srcBtns(["Pipedrive", "Workable"], { Workable: j.url, Pipedrive: c.pdUrl })
+    + `<div class="sdx-actions is-end">${sdxBtn("Delete job order", `data-sdx-del="${esc(r._id)}"`, "danger")}</div>`;
+}
+
+/* ---------- Placements: the full record ---------- */
+function sdxPlcCard(s, top, grid) {
+  const det = s.det || {}, j = sdJob(s.jo), c = sdCo(s.co), d = SD.data;
+  const others = d.starts.filter((x) => x !== s && x.name.toLowerCase() === s.name.toLowerCase());
+  const pay = Number(det.pay) || s.pay || 0, bill = Number(det.bill) || s.bill || 0;
+  return top(initials(s.name), s.name, `${esc(s.title)} · ${esc(c.name)}`, `${sdChip(s.service, "gray")}${sdPartTag(s.part)}${s.end && sdxDays(s.end) < 0 ? sdChip("Ended", "gray") : sdChip("On assignment", "green")}`)
+    + grid([["Job order", s.jo ? `<button type="button" class="sd-link" data-sd-open="job:${esc(s.jo)}">${esc(s.jo)}</button>` : ""], ["Client", `<button type="button" class="sd-link" data-sd-open="co:${esc(s.co)}">${esc(c.name)}</button>`], ["Start", sdDay(s.start)], ["End", s.end ? sdDay(s.end) + (s.endRec?.reason ? ` · ${esc(s.endRec.reason)}` : "") : "Open-ended"], ["Owner", esc(s.owner)], ["Recruiter", esc(det.recruiter || "")]])
+    + `<div class="sdx-box"><h4>Rates & fee</h4>${grid(s.service === "Direct" ? [["Placement fee", det.feePct ? det.feePct + "%" : ""], ["Fee", sdxMoney(det.fee || s.fee)], ["Fee status", det.feeStatus ? sdChip(det.feeStatus, det.feeStatus === "Paid" ? "green" : det.feeStatus === "Invoiced" ? "amber" : "gray") : ""], ["Salary", sdxMoney(det.salary)]]
+      : [["Pay rate", pay ? sdxMoney(pay) + "/hr" : ""], ["Bill rate", bill ? sdxMoney(bill) + "/hr" : ""], ["Markup", det.markup ? det.markup + "%" : pay && bill ? Math.round(((bill - pay) / pay) * 100) + "%" : ""], ["Gross profit", pay && bill ? `<b>${sdxMoney(bill - pay)}/hr</b>` : ""], ["Invoices", det.feeStatus ? sdChip(det.feeStatus, det.feeStatus === "Paid" ? "green" : det.feeStatus === "Invoiced" ? "amber" : "gray") : ""]])}</div>`
+    + `<div class="sdx-box"><h4>Compliance</h4>${grid([["Drug screen", det.drug ? sdChip(det.drug, det.drug === "Passed" || det.drug === "Not required" ? "green" : det.drug === "Failed" ? "red" : "amber") : ""], ["Background", det.bg ? sdChip(det.bg, det.bg === "Passed" || det.bg === "Not required" ? "green" : det.bg === "Failed" ? "red" : "amber") : ""], ["Follow-up", esc(det.follow || "")]])}</div>`
+    + (det.notes0 ? `<div class="sdx-box"><h4>Notes</h4><p class="sdx-p">${esc(det.notes0)}</p></div>` : "")
+    + `<div class="sdx-box"><h4>All assignments for ${esc(sdxFirst(s.name))} <span class="sd-muted">${others.length + 1}</span></h4>${[s, ...others].map((x) => { const dt = x.det || {}; return `<button type="button" class="sd-sg-row" data-sd-open="plc:${esc(x.id)}"><b>${esc(sdCo(x.co).name)} · ${esc(x.title)}</b><span class="sd-muted">${sdDay(x.start)} – ${x.end ? sdDay(x.end) : "now"}${dt.pay && dt.bill ? ` · $${dt.pay} → $${dt.bill}/hr` : dt.fee || x.fee ? " · " + sdxMoney(dt.fee || x.fee) + " fee" : ""}</span></button>`; }).join("")}</div>`
+    + `<div class="sdx-actions">${sdxBtn("Edit placement", s.desk ? `data-sdx-edit="${esc(s.id)}"` : `data-sdx-new="plc" data-pre="${sdxPre({ ...(s.det || {}), _id: s._pid || "", wid: s.id, cand: s.name, jo: s.jo, position: s.title, start: s.start ? sdLocalDay(s.start) : "", service: s.service })}"`, "primary")}${!s.endRec ? sdxBtn("Add end", `data-sdx-new="end" data-pre="${sdxPre({ plc: s.id, cand: s.name, jo: s.jo, client: c.name, position: s.title, start: s.start ? sdLocalDay(s.start) : "" })}"`, "ghost") : ""}${s.desk ? sdxBtn("Delete", `data-sdx-del="${esc(s.id)}"`, "danger") : ""}</div>`;
+}
+
+/* ---------- forms ---------- */
+const SDX_TITLES = { tip: "hot tip", jo: "job order", vis: "client visit", end: "end", act: "activity", plc: "placement", con: "contact", goals: "weekly goals" };
+function sdxSpec(type, r) {
+  const people = SDX_PEOPLE, team = SDX_TEAM, me = sdxMe(), meTeam = team.includes(me) ? me : team[0];
+  const jobs = (SD.data?.jobs || []).map((j) => [j.id, `${j.id} · ${j.title} · ${sdCo(j.co).name}`]);
+  if (type === "tip") return [
+    ["Company", [["company", "Company", "text", { req: 1, ph: "e.g. Urban Umbrella" }], ["source", "Where it came from", "text", { ph: "e.g. John · phone call, candidate referral" }]]],
+    ["What they need", [["need", "What they need", "area", { req: 1, full: 1, ph: "e.g. 20 warehouse workers starting January" }]]],
+    ["Contact", [["cname", "Contact name", "text"], ["ctitle", "Title", "text"], ["cphone", "Phone", "tel"], ["cemail", "Email", "email"]]],
+    ["Follow-up", [["owner", "Owner", "select", { opts: people, def: meTeam }], ["stage", "Stage", "select", { opts: SDX_TIP_ST, def: "New" }], ["follow", "Next follow-up", "date"], ["tags", "Tag people to follow up", "people", { opts: people, full: 1 }]]],
+    ...(r._id ? [] : [["Note", [["note0", "First note", "area", { full: 1, ph: "Optional" }]]]])
+  ];
+  if (type === "jo") return [
+    ["Basics", [["client", "Client", "client", { req: 1 }], ["contact", "Hiring contact", "contact"], ["title", "Position", "text", { req: 1, ph: "e.g. Senior Project Estimator" }], ["service", "Type", "select", { opts: ["Direct", "Contract", "Contract to hire"] }], ["openings", "Openings", "number", { def: 1, min: 1 }], ["owner", "Owner", "select", { opts: team, def: meTeam }], ["status", "Status", "select", { opts: SDX_JO_ST, def: "Open" }], ["holdUntil", "On hold until", "date", { help: "Only if it's on hold" }]]],
+    ["Work location", [["addr", "Work address", "text", { full: 1 }], ["city", "City", "text"], ["st", "State", "text", { ph: "MI", max: 2 }]]],
+    ["Money", [["pay", "Pay rate ($/hr)", "money"], ["bill", "Bill rate ($/hr)", "money"], ["markup", "Markup %", "number", { step: "0.1" }], ["feePct", "Direct placement fee %", "number", { step: "0.1" }], ["salary", "Salary (for the fee)", "money"]]],
+    ["Invoicing", [["invMethod", "Invoices by", "select", { opts: ["", "Email", "Mail", "Client portal"] }], ["invTo", "Send invoices to", "text", { ph: "Name or email" }], ["remit", "Remit-to address", "text", { full: 1 }], ["terms", "Payment terms", "select", { opts: ["", "Net 15", "Net 30", "Net 45", "Net 60", "Due on receipt", "Other"] }]]],
+    ["For recruiters", [["drug", "Drug screen", "select", { opts: ["", "Required", "Not required"] }], ["bg", "Background check", "select", { opts: ["", "Required", "Not required"] }], ["inotes", "Internal notes", "area", { full: 1, ph: "e.g. Only HVAC sheet-metal engineers. Recruit from Gaffari and Giffen. Signed agreement on file." }]]],
+    ["Descriptions", [["descInt", "Internal description", "area", { full: 1, rows: 4 }], ["descExt", "External description (the one you post)", "area", { full: 1, rows: 5 }]]],
+    ["Workable", [["wsc", "Linked Workable job", "select", { opts: [["", "Not linked yet"], ...(SDL.w?.jobs || []).filter((x) => x.sc === r.wsc || !sdxRecs("jo").some((o) => o.wsc === x.sc && o._id !== r._id)).map((x) => [x.sc, x.title])], full: 1, help: "Its candidates show on this job order." }]]]
+  ];
+  if (type === "vis") return [
+    ["Visit", [["client", "Client", "client", { req: 1 }], ["contact", "Meeting with", "contact"], ["date", "Date", "date", { req: 1, def: sdxToday() }], ["time", "Time", "time"], ["status", "Status", "select", { opts: SDX_VIS_ST, def: "Scheduled" }], ["owner", "Who's going", "select", { opts: people, def: meTeam }], ["where", "Where", "text", { ph: "On site, virtual…" }], ["purpose", "Purpose", "text", { ph: "e.g. Quarterly check-in" }], ["notes0", "Notes", "area", { full: 1 }]]]
+  ];
+  if (type === "end") return [
+    ["Who", [["plc", "Placement", "select", { opts: [["", "Not in the list (type it below)"], ...(SD.data?.starts || []).map((s) => [s.id, `${s.name} · ${s.title} · ${sdCo(s.co).name}`])], full: 1, change: "plc" }], ["cand", "Person", "text", { req: 1 }], ["client", "Client", "client"], ["position", "Position", "text"], ["jo", "Job order", "select", { opts: [["", "—"], ...jobs] }]]],
+    ["End", [["start", "Start date", "date"], ["end", "End date", "date", { req: 1, help: "Can be in the future" }], ["reason", "Reason", "select", { opts: SDX_END_R, req: 1 }], ["owner", "Owner", "select", { opts: team, def: meTeam }], ["notes0", "Notes", "area", { full: 1, ph: "Exit interview, client follow-up, extension chances…" }]]]
+  ];
+  if (type === "act") return [
+    ["Log", [["kind", "What", "select", { opts: [["call", "Phone contacts"], ["email", "Emails"]] }], ["n", "How many", "number", { def: 1, min: 1, req: 1 }], ["date", "Day", "date", { def: sdxToday(), req: 1 }], ["who", "Who", "select", { opts: team, def: meTeam }], ["note", "Note", "text", { full: 1, ph: "Optional" }]]]
+  ];
+  if (type === "plc") return [
+    ["Placement", [["cand", "Person", "text", { req: 1 }], ["client", "Client", "client", { req: !r.wid }], ["position", "Position", "text"], ["jo", "Job order", "select", { opts: [["", "—"], ...jobs] }], ["service", "Type", "select", { opts: ["Contract", "Direct", "Contract to hire"] }], ["owner", "Owner", "select", { opts: team, def: meTeam }], ["recruiter", "Recruiter", "text"], ["start", "Start date", "date", { req: 1 }], ["end", "Planned end", "date"]]],
+    ["Rates & fee", [["pay", "Pay rate ($/hr)", "money"], ["bill", "Bill rate ($/hr)", "money"], ["markup", "Markup %", "number", { step: "0.1" }], ["salary", "Salary (direct)", "money"], ["feePct", "Fee %", "number", { step: "0.1" }], ["fee", "Fee ($)", "money"], ["feeStatus", "Invoice / fee status", "select", { opts: ["", "Not invoiced", "Invoiced", "Paid", "Late"] }]]],
+    ["Compliance", [["drug", "Drug screen", "select", { opts: ["", "Not required", "Pending", "Passed", "Failed"] }], ["bg", "Background", "select", { opts: ["", "Not required", "Pending", "Passed", "Failed"] }], ["follow", "Follow-up needed", "text", { full: 1 }], ["notes0", "Notes", "area", { full: 1 }]]]
+  ];
+  if (type === "con") return [
+    ["Contact", [["client", "Company", "client", { req: 1 }], ["name", "Name", "text", { req: 1 }], ["role", "Title", "text"], ["em", "Email", "email"], ["ph", "Phone", "tel"], ["paste", "Paste a signature or website block", "area", { full: 1, rows: 3, help: "Paste text and the name, email and phone fill in for you.", change: "paste" }]]]
+  ];
+  if (type === "goals") return SDX_TEAM.map((n) => [sdxFirst(n) + "'s weekly goals", SDX_MET.map(([k, l]) => [sdxFirst(n) + "." + k, l, "number", { min: 0, def: SDX_GOALS[k] }])]);
+  return [];
+}
+function sdxVal(r, k) { if (k.includes(".")) { const [a, b] = k.split("."); return r[a]?.[b]; } return r[k]; }
+function sdxFieldHtml([k, l, t, o = {}], r) {
+  const v = sdxVal(r, k) ?? o.def ?? "", id = "sdxf-" + k.replace(/\W/g, "_");
+  let inp;
+  if (t === "select") inp = `<select id="${id}" class="pf-in" data-f="${esc(k)}"${o.change ? ` data-sdx-change="${o.change}"` : ""}>${o.opts.map((x) => { const [val, lab] = Array.isArray(x) ? x : [x, x || "—"]; return `<option value="${esc(val)}"${String(val) === String(v) ? " selected" : ""}>${esc(lab)}</option>`; }).join("")}</select>`;
+  else if (t === "area") inp = `<textarea id="${id}" class="pf-in" rows="${o.rows || 3}" data-f="${esc(k)}"${o.change ? ` data-sdx-change="${o.change}"` : ""} placeholder="${esc(o.ph || "")}">${esc(v)}</textarea>`;
+  else if (t === "people") inp = `<div class="sdx-chips">${o.opts.map((p) => `<label class="sdx-chk"><input type="checkbox" data-fm="${esc(k)}" value="${esc(p)}"${(r[k] || []).includes(p) ? " checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div>`;
+  else if (t === "client") inp = sdxPickHtml(k, v);
+  else if (t === "contact") { const all = [...new Set((SD.data?.co || []).flatMap((c) => c.contacts.map((x) => x.name)))]; inp = `<input id="${id}" class="pf-in" data-f="${esc(k)}" value="${esc(v)}" list="sdx-ctl" autocomplete="off" placeholder="Name" /><datalist id="sdx-ctl">${all.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>`; }
+  else inp = `<input id="${id}" class="pf-in" type="${t === "money" ? "number" : t}" data-f="${esc(k)}" value="${esc(v)}"${t === "money" ? ` step="0.01" min="0"` : ""}${o.step ? ` step="${o.step}"` : ""}${o.min != null ? ` min="${o.min}"` : ""}${o.max ? ` maxlength="${o.max}"` : ""} placeholder="${esc(o.ph || "")}" />`;
+  return `<div class="sdx-f${o.full || t === "people" ? " is-full" : ""}"><label for="${id}">${esc(l)}${o.req ? ` <i class="sdx-req-i">*</i>` : ""}</label>${inp}${o.help ? `<small>${esc(o.help)}</small>` : ""}</div>`;
+}
+function sdxPickHtml(k, v) {   // the same searchable client picker, used inside forms
+  const list = (SD.data?.co || []).filter((x) => x.name !== SD_NOCLIENT).sort((a, b) => a.name.localeCompare(b.name)), cur = list.find((x) => x.name === v);
+  const sub = (x) => [x.city, Object.values(x.owners || {})[0]].filter(Boolean).join(" · ") || "Pipedrive company";
+  return `<div class="sd-csel is-form"><input type="hidden" data-f="${esc(k)}" value="${esc(v)}" />
+    <button type="button" class="sd-csel-btn${v ? "" : " is-empty"}" aria-haspopup="listbox" aria-expanded="false" data-sd-csel-toggle>
+      <span class="sd-csel-av${v ? "" : " is-empty"}">${v ? esc(initials(v)) : "+"}</span><span class="sd-csel-txt"><b>${esc(v || "Choose a client")}</b><small>${esc(v ? (cur ? sub(cur) : "New company") : `${list.length} companies`)}</small></span>
+      <span class="sd-csel-chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
+    <div class="sd-csel-pop"><div class="sd-csel-pin"><div class="sd-csel-search">${svgI(SD_I.search, 15)}<input type="search" data-sd-csel-q placeholder="Search or type a new company" aria-label="Search companies" autocomplete="off" /></div>
+      <div class="sd-csel-list" role="listbox">${list.map((x) => `<button type="button" class="sd-csel-opt${x.name === v ? " is-on" : ""}" role="option" data-sdx-fpick="${esc(x.name)}" data-sub="${esc(sub(x))}" data-q="${esc((x.name + " " + x.city).toLowerCase())}"><span class="sd-csel-av">${esc(initials(x.name))}</span><span class="sd-csel-txt"><b>${esc(x.name)}</b><small>${esc(sub(x))}</small></span></button>`).join("")}
+      <button type="button" class="sd-csel-opt is-new" data-sdx-fnew hidden><span class="sd-csel-av is-empty">+</span><span class="sd-csel-txt"><b></b><small>Use as a new company</small></span></button>
+      <p class="sd-csel-none" data-sd-csel-empty hidden>No company matches that search.</p></div></div></div></div>`;
+}
+function sdxSetPick(box, val) {
+  if (!box || !val) return; box.querySelector("[data-f]").value = val;
+  const opt = [...box.querySelectorAll("[data-sdx-fpick]")].find((o) => o.dataset.sdxFpick === val), b = box.querySelector(".sd-csel-btn"), av = b.querySelector(".sd-csel-av");
+  b.classList.remove("is-empty"); av.className = "sd-csel-av"; av.textContent = initials(val); b.querySelector(".sd-csel-txt b").textContent = val; b.querySelector(".sd-csel-txt small").textContent = opt?.dataset.sub || "New company";
+  box.querySelectorAll(".sd-csel-opt").forEach((o) => o.classList.toggle("is-on", o.dataset.sdxFpick === val));
+}
+function sdxWeeklyHtml() {
+  const p = sdxPerson(), g = sdxGoals(p), weeks = [0, 1, 2, 3, 4, 5].map((b) => [b, sdxCounts(b, p)]);
+  const wl = (b) => { const a = sdxWk(b); return b === 0 ? "This week" : a.toLocaleDateString("en-US", { month: "short", day: "numeric" }); };
+  const acts = sdxRecs("act").filter((r) => sdxInWk(sdxD(r.date)) && sdxWho(r.who || r.by, p)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return `<section class="sd-card sd-wide"><div class="sd-card-head"><div><h3>Weekly activity (KRAs)</h3><p class="sd-cap">${p === "all" ? "Everyone" : esc(p)} · last 6 weeks against weekly goals · for EOS</p></div><div class="sdx-met-tools"><div class="sdx-seg">${[["all", "Everyone"], ...SDX_TEAM.map((n) => [sdxFirst(n), sdxFirst(n)])].map(([k, l]) => `<button type="button" class="${p === k ? "is-on" : ""}" data-sdx-mp="${esc(k)}">${esc(l)}</button>`).join("")}</div>${sdxBtn("Goals", `data-sdx-new="goals" data-pre="{}"`, "ghost")}</div></div>
+    <div class="sd-tablewrap"><table class="sd-table sdx-wk"><thead><tr><th>Activity</th><th>Goal</th>${weeks.map(([b]) => `<th>${wl(b)}</th>`).join("")}</tr></thead><tbody>
+    ${SDX_MET.map(([k, l]) => `<tr><td><b>${esc(l)}</b></td><td class="sd-muted">${g[k]}</td>${weeks.map(([b, c]) => `<td><span class="sdx-wv ${c[k] >= g[k] && g[k] ? "is-hit" : b > 0 && c[k] > 0 && c[k] < g[k] * 0.6 ? "is-low" : ""}">${c[k]}</span></td>`).join("")}</tr>`).join("")}
+    </tbody></table></div>
+    <h4 class="sdx-h4">Logged this week</h4>${acts.length ? `<ul class="sdx-acts">${acts.map((r) => `<li><span>${sdDay(sdxD(r.date))}</span><b>${r.n} ${r.kind === "call" ? "phone contact" : "email"}${r.n === 1 ? "" : "s"}</b><span class="sd-muted">${esc(sdxFirst(r.who || r.by))}${r.note ? " · " + esc(r.note) : ""}</span>${sdxBtn("Delete", `data-sdx-del="${esc(r._id)}"`, "danger")}</li>`).join("")}</ul>` : `<p class="sd-muted">Nothing logged yet this week. Use “+ Log” on the Overview.</p>`}
+  </section>`;
+}
+function sdxFormCard(type, rid, top) {
+  const base = rid && SDL.edits[rid] ? { ...SDL.edits[rid], _id: rid, ...(SDX.pre?._reopen ? SDX.pre : {}) } : { ...(SDX.pre || {}) };
+  const isNew = !(rid && SDL.edits[rid]);
+  const reopen = base._reopen;
+  const secs = sdxSpec(type, base);
+  return top(isNew ? "+" : "✎", `${isNew ? (type === "act" ? "Log" : type === "goals" ? "Edit" : "New") : reopen ? "Reopen" : "Edit"} ${SDX_TITLES[type]}`, reopen ? "Update anything that changed, then save to reopen it." : base.fromTip ? "From a hot tip. The tip moves to Won when you save." : base._dup ? "A clean copy: no candidates, no history." : "Saved on the dashboard only.", "")
+    + `<form class="sdx-form" data-sdx-form="${type}" data-rid="${esc(rid || "")}" novalidate>${secs.map(([h, fs]) => `<fieldset><legend>${esc(h)}</legend><div class="sdx-fgrid">${fs.map((f) => sdxFieldHtml(f, base)).join("")}</div></fieldset>`).join("")}
+      <div class="sdx-formbar">${sdxBtn("Cancel", `data-sdx-cancel`, "ghost")}<button type="submit" class="sdx-btn is-primary">${reopen ? "Save and reopen" : isNew && type !== "goals" ? (type === "act" ? "Log it" : "Save " + SDX_TITLES[type]) : "Save changes"}</button></div></form>`;
+}
+function sdxCollect(form) {
+  const out = {};
+  form.querySelectorAll("[data-f]").forEach((el) => { const k = el.dataset.f; let v = el.value.trim(); if (el.type === "number" && v !== "") v = Number(v); if (k.includes(".")) { const [a, b] = k.split("."); (out[a] = out[a] || {})[b] = v; } else out[k] = v; });
+  const multi = {}; form.querySelectorAll("[data-fm]").forEach((el) => { multi[el.dataset.fm] = multi[el.dataset.fm] || []; if (el.checked) multi[el.dataset.fm].push(el.value); }); Object.assign(out, multi);
+  return out;
+}
+async function sdxSubmit(form) {
+  const type = form.dataset.sdxForm, rid = form.dataset.rid, v = sdxCollect(form);
+  const specs = sdxSpec(type, SDL.edits[rid] || SDX.pre || {}).flatMap((s) => s[1]);
+  const miss = specs.filter(([k, , , o = {}]) => o.req && (v[k] === "" || v[k] == null)).map(([, l]) => l);
+  form.querySelectorAll(".sdx-f.is-bad").forEach((x) => x.classList.remove("is-bad"));
+  if (miss.length) { specs.filter(([k, , , o = {}]) => o.req && (v[k] === "" || v[k] == null)).forEach(([k]) => form.querySelector(`[data-f="${k}"]`)?.closest(".sdx-f")?.classList.add("is-bad")); toast("Fill in: " + miss.join(", "), "#E2632B"); return; }
+  const now = new Date().toISOString(), me = sdxMe(), pre = SDX.pre || {};
+  if (type === "goals") { const cur = { ...(SDL.edits.goals || {}) }; for (const n of SDX_TEAM) cur[sdxFirst(n)] = v[sdxFirst(n)]; delete cur._id; await sdxPut("goals", cur, "Goals saved", null); return; }
+  const id = rid || (type === "plc" && pre._id) || sdxId(type);
+  const old = SDL.edits[id] || {};
+  const rec = { ...old, ...v, type, by: old.by || me, at: now, upBy: me, created: old.created || now };
+  if (type === "plc" && pre.wid) rec.wid = pre.wid;
+  if (type === "con" ) delete rec.paste;
+  if ((type === "tip" || type === "end" || type === "vis" || type === "plc") && v.note0) { rec.notes = [...(old.notes || []), { t: v.note0, by: me, at: now }]; }
+  delete rec.note0;
+  if (type === "jo") {
+    if (!old.num) rec.num = Math.max(100, ...sdxRecs("jo").map((r) => Number(r.num) || 0)) + 1;
+    const log = [...(old.log || [])];
+    if (!rid) log.push({ t: pre._dup ? `Duplicated from HRA-${pre._dup}` : pre.fromTip ? "Created from a hot tip" : "Created", by: me, at: now });
+    else if (pre._reopen) { log.push({ t: `Reopened (was ${old.status})`, by: me, at: now }); rec.status = v.status === old.status ? "Open" : v.status; rec.opened = now; }
+    else if (old.status && old.status !== v.status) log.push({ t: `Status: ${old.status} → ${v.status}`, by: me, at: now });
+    rec.log = log; if (!rec.opened) rec.opened = now;
+  }
+  delete rec._id; delete rec._reopen; delete rec._dup; delete rec.fromTip;
+  const ok = await sdxPut(id, rec, `${SDX_TITLES[type][0].toUpperCase() + SDX_TITLES[type].slice(1)} saved`, type === "jo" ? "job:HRA-" + rec.num : type === "plc" ? "plc:" + (rec.wid || id) : type === "act" || type === "con" ? null : `${type === "tip" ? "tip" : type === "vis" ? "vis" : "end"}:${id}`);
+  if (ok && type === "jo" && pre.fromTip && SDL.edits[pre.fromTip]) { const t = { ...SDL.edits[pre.fromTip], stage: "Won", jo: "HRA-" + rec.num, at: now }; t.notes = [...(t.notes || []), { t: `Won · job order HRA-${rec.num} created`, by: me, at: now }]; await state.store.saveStaffingEdit(pre.fromTip, t); SDL.edits[pre.fromTip] = t; SD.data = null; renderStaffing(); }
+}
+async function sdxPut(id, rec, msg, openKey) {
+  try {
+    await state.store.saveStaffingEdit(id, rec); SDL.edits[id] = rec; SD.data = null; SDX.pre = null; renderStaffing();
+    if (openKey) { SD.stack = SD.stack.filter((k) => !k.startsWith("form:")); if (SD.stack.at(-1) === openKey) sdOpen(openKey, false); else sdOpen(openKey); }
+    else { SD.stack = SD.stack.filter((k) => !k.startsWith("form:")); if (SD.stack.length) sdOpen(SD.stack.at(-1), false); else sdClose(); }
+    toast(msg, "var(--s-done)"); return true;
+  } catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); return false; }
+}
+async function sdxPatch(id, patch, msg) {
+  const cur = { ...(SDL.edits[id] || {}), ...patch, at: new Date().toISOString(), upBy: sdxMe() };
+  try { await state.store.saveStaffingEdit(id, cur); SDL.edits[id] = cur; SD.data = null; renderStaffing(); if (SD.stack.length) sdOpen(SD.stack.at(-1), false); if (msg) toast(msg, "var(--s-done)"); }
+  catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); }
+}
+function sdxOpenForm(type, pre, rid) { SDX.pre = pre || null; sdOpen(`form:${type}:${rid || ""}`); }
+function sdxParsePaste(txt) {   // pull name, email and phone out of a pasted signature
+  const em = /[\w.+-]+@[\w-]+\.[\w.-]+/.exec(txt)?.[0] || "", ph = /(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/.exec(txt)?.[0] || "";
+  const lines = txt.split(/\n/).map((s) => s.trim()).filter((s) => s && !s.includes("@") && !/\d{3}.*\d{4}/.test(s) && !/^https?:|www\./i.test(s));
+  return { em, ph, name: lines[0] || "", role: lines[1] || "" };
+}
+
+/* ---------- events ---------- */
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t || !t.closest("#sd-root, .sd-layer")) return;
+  const nw = t.closest("[data-sdx-new]"); if (nw) { let pre = {}; try { pre = JSON.parse(nw.dataset.pre || "{}"); } catch {} sdxOpenForm(nw.dataset.sdxNew, pre, nw.dataset.sdxNew === "goals" ? "goals" : pre._id && SDL.edits[pre._id] ? pre._id : ""); return; }
+  const ed = t.closest("[data-sdx-edit]"); if (ed) { const id = ed.dataset.sdxEdit, r = SDL.edits[id]; if (r) { SDX.pre = null; sdOpen(`form:${r.type}:${id}`); } return; }
+  if (t.closest("[data-sdx-cancel]")) { SDX.pre = null; SD.stack.pop(); if (SD.stack.length) sdOpen(SD.stack.at(-1), false); else sdClose(); return; }
+  const del = t.closest("[data-sdx-del]"); if (del) {
+    if (!del.dataset.armed) { del.dataset.armed = "1"; del.textContent = "Click again to delete"; setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = "Delete"; } }, 3500); return; }
+    const id = del.dataset.sdxDel; try { await state.store.deleteStaffingEdit(id); delete SDL.edits[id]; SD.data = null; SD.stack = []; sdClose(); renderStaffing(); toast("Deleted", "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't delete.", "#E2632B"); } return;
+  }
+  const dup = t.closest("[data-sdx-dup]"); if (dup) { const r = SDL.edits[dup.dataset.sdxDup]; if (!r) return; const { num, log, created, opened, wsc, at, by, upBy, ...copy } = r; sdxOpenForm("jo", { ...copy, status: "Open", _dup: num }); return; }
+  const ro = t.closest("[data-sdx-reopen]"); if (ro) { SDX.pre = { _reopen: 1, status: "Open", holdUntil: "" }; sdOpen(`form:jo:${ro.dataset.sdxReopen}`); return; }
+  const js = t.closest("[data-sdx-jost]"); if (js) { const id = js.dataset.rid, r = SDL.edits[id], st = js.dataset.sdxJost, now = new Date().toISOString(); sdxPatch(id, { status: st, log: [...(r.log || []), { t: `Status: ${r.status} → ${st}`, by: sdxMe(), at: now }] }, `Job order: ${st.toLowerCase()}`); return; }
+  const ts = t.closest("[data-sdx-tipst]"); if (ts) { const id = ts.dataset.rid, r = SDL.edits[id], st = ts.dataset.sdxTipst; if (r.stage === st) return; sdxPatch(id, { stage: st, notes: [...(r.notes || []), { t: `Stage: ${r.stage || "New"} → ${st}`, by: sdxMe(), at: new Date().toISOString() }] }, "Stage updated"); return; }
+  const vs = t.closest("[data-sdx-visst]"); if (vs) { sdxPatch(vs.dataset.rid, { status: vs.dataset.sdxVisst }, "Visit updated"); return; }
+  const nb = t.closest("[data-sdx-note]"); if (nb) { const id = nb.dataset.sdxNote, ta = document.querySelector(`[data-sdx-notetxt="${CSS.escape(id)}"]`), txt = ta?.value.trim(); if (!txt) { ta?.focus(); return; } const r = SDL.edits[id]; sdxPatch(id, { notes: [...(r.notes || []), { t: txt, by: sdxMe(), at: new Date().toISOString() }] }, "Note added"); return; }
+  const fp = t.closest("[data-sdx-fpick], [data-sdx-fnew]"); if (fp) { sdxSetPick(fp.closest(".sd-csel"), fp.hasAttribute("data-sdx-fnew") ? fp.dataset.val : fp.dataset.sdxFpick); sdCselClose(); return; }
+  const tf = t.closest("[data-sdx-tipf]"); if (tf) { SDX.tipF = tf.dataset.sdxTipf; renderStaffing(); return; }
+  const jf = t.closest("[data-sdx-jof]"); if (jf) { SDX.joF = jf.dataset.sdxJof; renderStaffing(); return; }
+  const mp = t.closest("[data-sdx-mp]"); if (mp) { SD.mp = mp.dataset.sdxMp; SD.animate = true; renderStaffing(); return; }
+  const tb = t.closest("[data-sd-tback]"); if (tb) { const prev = SD.hist.pop(); if (prev) { SD.tab = prev; SD.q = ""; SD.animate = true; renderStaffing(); } return; }
+});
+document.addEventListener("submit", (e) => { const f = e.target; if (f instanceof HTMLFormElement && f.matches("[data-sdx-form]")) { e.preventDefault(); sdxSubmit(f); } });
+document.addEventListener("input", (e) => {   // client picker inside forms: offer "use as a new company"
+  const q = e.target instanceof Element && e.target.matches(".sd-csel.is-form [data-sd-csel-q]") ? e.target : null; if (!q) return;
+  const box = q.closest(".sd-csel"), v = q.value.trim(), nw = box.querySelector("[data-sdx-fnew]"), exact = [...box.querySelectorAll("[data-sdx-fpick]")].some((o) => o.dataset.sdxFpick.toLowerCase() === v.toLowerCase());
+  nw.hidden = !v || exact; nw.dataset.val = v; nw.querySelector("b").textContent = v; if (v && !exact) { const none = box.querySelector("[data-sd-csel-empty]"); if (none) none.hidden = true; }
+});
+document.addEventListener("change", (e) => {
+  const el = e.target instanceof Element ? e.target : null; if (!el) return;
+  const qk = el.closest("[data-sdx-quick]"); if (qk) { sdxPatch(qk.dataset.rid, { [qk.dataset.sdxQuick]: el.value }, "Saved"); return; }
+  const ch = el.dataset.sdxChange, form = el.closest(".sdx-form"); if (!ch || !form) return;
+  const set = (k, v) => { const f = form.querySelector(`[data-f="${k}"]`); if (!f || v == null || v === "") return; if (f.type === "hidden") sdxSetPick(f.closest(".sd-csel"), v); else f.value = v; };
+  if (ch === "plc") { const s = SD.data.starts.find((x) => x.id === el.value); if (s) { set("cand", s.name); set("client", sdCo(s.co).name); set("position", s.title); set("jo", s.jo); set("start", s.start ? sdLocalDay(s.start) : ""); } }
+  if (ch === "paste") { const p = sdxParsePaste(el.value); ["name", "role", "em", "ph"].forEach((k) => { const f = form.querySelector(`[data-f="${k}"]`); if (f && !f.value && p[k]) f.value = p[k]; }); }
 });
 
 /* ==========================================================================

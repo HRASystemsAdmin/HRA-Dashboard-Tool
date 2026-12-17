@@ -185,12 +185,20 @@ try {
     city: o.address_locality || "", state: o.address_admin_area_level_1 || "", addr: o.address || o.address_formatted_address || "",
     upd: String(o.update_time || o.add_time || "").slice(0, 10)
   })).sort((a, b) => a.name.localeCompare(b.name));
+  // their contacts (people at each of Ryan's and John's companies), so the desk shows who to call
+  for (const o of staffOrgs.slice(0, 60)) {
+    try {
+      const ppl = await getAll(`/organizations/${o.id}/persons`);
+      const pick = (arr) => (Array.isArray(arr) ? (arr.find((e) => e.primary) || arr[0])?.value || "" : "");
+      o.people = ppl.slice(0, 25).map((pp) => ({ name: pp.name || "", title: pp.job_title || "", email: pick(pp.email), phone: pick(pp.phone) })).filter((pp) => pp.name);
+    } catch (e) { o.people = []; console.log(`  Couldn't read contacts for ${o.name}: ${e.message}`); }
+  }
   const staffOrgIds = new Set(staffOrgs.map((o) => o.id));
   const staffRows = rows.filter((r) => isStaff(r.f?.sales) || isStaff(r.owner) || staffOrgIds.has(r.orgId));
   const sawSales = {}; for (const o of orgs.values()) { const n = ownerName(o) || "(no owner)"; sawSales[n] = (sawSales[n] || 0) + 1; }
   console.log(`Company owners seen in Pipedrive: ${Object.entries(sawSales).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n, c]) => `${n} (${c})`).join(", ")}`);
   console.log(`Staffing desk companies: ${staffOrgs.length}${staffOrgs.length ? " (" + staffOrgs.map((o) => o.name).join(", ") + ")" : ""}`);
-  for (const o of staffOrgs) { const ds = staffRows.filter((r) => r.orgId === o.id); console.log(`  ${o.name}: owner "${o.owner || "none"}", sales rep "${o.sales || "none"}", deals: ${ds.length ? ds.map((r) => r.status).join(", ") : "none"}`); }
+  for (const o of staffOrgs) { const ds = staffRows.filter((r) => r.orgId === o.id); console.log(`  ${o.name}: owner "${o.owner || "none"}", sales rep "${o.sales || "none"}", deals: ${ds.length ? ds.map((r) => r.status).join(", ") : "none"}, contacts: ${(o.people || []).length}`); }
   if (DRY) {
     console.log("Preview only: nothing was saved.");
   } else {
