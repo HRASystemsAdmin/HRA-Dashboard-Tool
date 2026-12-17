@@ -9054,7 +9054,7 @@ function sdLive(w, p) {
     const notOwner = (n) => n && !/^(ryan szymanski|john shea|staffing services)$/i.test(String(n).trim());   // an owner's department is never the client
     const client = picked || (notOwner(j.client) ? j.client : "") || fromTitle;
     const c = getCo(client || "No client yet"); const part = partOf(j.owner); if (j.owner) c.owners[part] = c.owners[part] || first(j.owner);
-    c.status = "Active customer"; if (!c.city && j.loc) { c.city = j.loc; c.state = (j.region || "").toUpperCase(); }
+    c.status = client ? "Active customer" : "Needs a client"; if (!c.city && j.loc) { c.city = j.loc; c.state = (j.region || "").toUpperCase(); }
     const id = j.code || j.sc; const cands = j.cands || [];
     const placed = cands.filter((x) => x.k === "placed" && !x.dq);
     const status = j.state === "published" || j.state === "draft" ? "Open" : placed.length ? "Filled" : "Closed";   // drafts / "used internally" are live job orders too
@@ -9495,6 +9495,9 @@ function sdCardHtml(key) {
   }
   if (kind === "co") {
     const c = sdCo(id), opps = d.opps.filter((o) => o.co === id), jobs = d.jobs.filter((j) => j.co === id);
+    if (c.name === SD_NOCLIENT) return top("?", "Job orders without a client", `${jobs.length} job order${jobs.length === 1 ? "" : "s"} waiting for a client`, sdChip("Needs a client", "amber"))
+      + `<p class="sd-cap">Choose the Pipedrive company for each job order. It then moves to that client's card with its deals and contacts.</p>`
+      + `<div class="sd-nocl" data-sd-nocl>${jobs.map((j) => `<div class="sd-nocl-row" data-sd-jobsc="${esc(j.sc)}"><button type="button" class="sd-nocl-jo" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><small>${esc(j.owner)} · ${j.status}${j.internal ? " · used internally" : ""} · ${j.days}d</small></button>${sdClientSelHtml(j, c)}</div>`).join("")}</div>`;
     return top(initials(c.name), c.name, `${esc(c.city)} · one company record for every service`, `${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}`)
       + `<div class="sd-owners">${["RPO", "RS4TW", "JS4TW"].map((p) => `<div class="${c.owners[p] ? "" : "is-off"}">${sdPartTag(p)}<b>${esc(c.owners[p] || "No owner")}</b><small>${((n) => `${n} deal${n === 1 ? "" : "s"}`)(opps.filter((o) => o.part === p).length)} · ${((n) => `${n} job order${n === 1 ? "" : "s"}`)(jobs.filter((j) => j.part === p).length)}</small></div>`).join("")}</div>`
       + `<div class="sd-mini"><h4>Contacts</h4>${c.contacts.map((p) => `<p><b>${esc(p.name)}</b> <span class="sd-muted">${esc(p.title)}</span></p>`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
@@ -9510,20 +9513,66 @@ function sdCardHtml(key) {
   return "";
 }
 /* Client of a job order: picked on the desk when Workable doesn't say it (saved in staffing_edits/j_<shortcode>). */
+const SD_NOCLIENT = "No client yet";
+function sdClientSelHtml(j, c) {   // searchable client picker, opens in place (never clipped by the card)
+  const cur = j.noClient ? null : c;
+  const list = SD.data.co.filter((x) => x.name !== SD_NOCLIENT).sort((a, b) => a.name.localeCompare(b.name));
+  const sub = (x) => [x.city, Object.values(x.owners || {})[0]].filter(Boolean).join(" · ");
+  const opt = (x) => `<button type="button" class="sd-csel-opt${cur && cur.id === x.id ? " is-on" : ""}" role="option" aria-selected="${Boolean(cur && cur.id === x.id)}" data-sd-csel-pick="${esc(x.name)}" data-q="${esc((x.name + " " + x.city).toLowerCase())}"><span class="sd-csel-av">${esc(initials(x.name))}</span><span class="sd-csel-txt"><b>${esc(x.name)}</b><small>${esc(sub(x) || "Pipedrive company")}</small></span>${cur && cur.id === x.id ? `<span class="sd-csel-ck">${svgI(SD_I.check, 15)}</span>` : ""}</button>`;
+  return `<div class="sd-csel" data-sd-csel="${esc(j.sc)}">
+    <button type="button" class="sd-csel-btn${cur ? "" : " is-empty"}" aria-haspopup="listbox" aria-expanded="false" data-sd-csel-toggle>
+      ${cur ? `<span class="sd-csel-av">${esc(initials(cur.name))}</span><span class="sd-csel-txt"><b>${esc(cur.name)}</b><small>${esc({ "Picked on the desk": "Chosen on the desk", "Job title": "Found in the job title", "Workable department": "From the Workable department" }[j.clientFrom] || "Linked")}${cur.city ? " · " + esc(cur.city) : ""}</small></span>`
+        : `<span class="sd-csel-av is-empty">+</span><span class="sd-csel-txt"><b>Choose a client</b><small>${list.length} Pipedrive compan${list.length === 1 ? "y" : "ies"} for Ryan and John</small></span>`}
+      <span class="sd-csel-chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+    </button>
+    <div class="sd-csel-pop">
+      <div class="sd-csel-pin"><div class="sd-csel-search">${svgI(SD_I.search, 15)}<input type="search" data-sd-csel-q placeholder="Search companies" aria-label="Search companies" autocomplete="off" /></div>
+      <div class="sd-csel-list" role="listbox">${list.map(opt).join("") || `<p class="sd-csel-none">No Pipedrive companies yet. Run the Pipedrive sync.</p>`}<p class="sd-csel-none" data-sd-csel-empty hidden>No company matches that search.</p></div>
+      ${cur && j.clientFrom === "Picked on the desk" ? `<button type="button" class="sd-csel-clear" data-sd-csel-pick="">Remove client</button>` : ""}</div>
+    </div>
+  </div>`;
+}
 function sdClientPickHtml(j, c) {
-  const names = [...new Set(SD.data.co.filter((x) => x.name !== "No client yet").map((x) => x.name))].sort((a, b) => a.localeCompare(b));
-  return `<div class="sd-edit sd-clientpick" data-sd-jobsc="${esc(j.sc)}"><div class="sd-edrow"><span><b>Client</b>${j.clientFrom ? ` <small class="sd-muted">· from ${esc(j.clientFrom.toLowerCase())}</small>` : ` <small class="sd-warnt">· not set</small>`}</span>
-    <span class="sd-edctl"><input class="pf-in is-sm" list="sd-colist" data-sd-jobclient value="${esc(j.noClient ? "" : c.name)}" placeholder="Pick or type the client" aria-label="Client" /><datalist id="sd-colist">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist></span></div>
-    <p class="sd-cap">Pick a Pipedrive company to link this job order to its deals, or end the job title in Workable with “- Client name”.</p>
+  return `<div class="sd-edit sd-clientpick" data-sd-jobsc="${esc(j.sc)}">
+    <div class="sd-cp-head"><h4>Client</h4>${j.noClient ? `<span class="sd-cp-pill is-warn">Not set</span>` : `<span class="sd-cp-pill">Linked</span>`}</div>
+    ${sdClientSelHtml(j, c)}
+    <p class="sd-cap">Links this job order to the client's Pipedrive company and deals. Tip: ending the job title in Workable with “- Client name” links it automatically.</p>
     ${j.needLink ? `<div class="sd-edrow"><span><b>Workable link</b> <small class="sd-warnt">· not found</small></span><span class="sd-edctl"><input class="pf-in is-sm" data-sd-joblink placeholder="Paste the job's page link from Workable" aria-label="Workable link" /></span></div><p class="sd-cap">Open the job in Workable, copy the address (…workable.com/backend/jobs/…) and paste it here once.</p>` : ""}</div>`;
 }
+function sdSaveJobEdit(sc, field, v, reopen) {
+  const id = "j_" + sc, cur = { ...(SDL.edits[id] || {}), [field]: v, by: state.user?.name || "", at: new Date().toISOString() }; if (!cur.client) delete cur.client; if (!cur.wlink) delete cur.wlink;
+  return state.store.saveStaffingEdit(id, cur).then(() => {
+    SDL.edits[id] = cur; SD.data = null; renderStaffing();
+    const jo = SD.data.jobs.find((x) => x.sc === sc);
+    if (reopen === "job" && jo) { SD.stack = []; sdOpen("job:" + jo.id); }
+    else if (reopen === "co") { const left = SD.data.co.find((x) => x.name === SD_NOCLIENT); SD.stack = []; if (left) sdOpen("co:" + left.id); else if (jo) sdOpen("co:" + jo.co); }
+    toast(field === "wlink" ? "Workable link saved" : v ? `Client set to ${v}` : "Client removed", "var(--s-done)");
+  }).catch((err) => { console.error(err); toast(err?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); });
+}
+function sdCselClose(except) { document.querySelectorAll(".sd-csel.is-open").forEach((el) => { if (el !== except) { el.classList.remove("is-open"); el.querySelector("[data-sd-csel-toggle]")?.setAttribute("aria-expanded", "false"); } }); }
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const tog = t.closest("[data-sd-csel-toggle]");
+  if (tog) { const box = tog.closest(".sd-csel"); sdCselClose(box); const open = !box.classList.contains("is-open"); box.classList.toggle("is-open", open); tog.setAttribute("aria-expanded", String(open)); if (open) setTimeout(() => box.querySelector("[data-sd-csel-q]")?.focus({ preventScroll: true }), 60); return; }
+  const pick = t.closest("[data-sd-csel-pick]");
+  if (pick) { const box = pick.closest(".sd-csel"), sc = box?.dataset.sdCsel; if (!sc) return; box.classList.add("is-saving"); sdSaveJobEdit(sc, "client", pick.dataset.sdCselPick, box.closest("[data-sd-nocl]") ? "co" : "job"); return; }
+  if (!t.closest(".sd-csel")) sdCselClose();
+});
+document.addEventListener("input", (e) => {
+  const q = e.target instanceof Element && e.target.matches("[data-sd-csel-q]") ? e.target : null; if (!q) return;
+  const box = q.closest(".sd-csel"), v = q.value.trim().toLowerCase(); let n = 0;
+  box.querySelectorAll(".sd-csel-opt").forEach((o) => { const hit = !v || o.dataset.q.includes(v); o.hidden = !hit; if (hit) n++; });
+  const none = box.querySelector("[data-sd-csel-empty]"); if (none) none.hidden = n > 0;
+});
+document.addEventListener("keydown", (e) => {
+  const q = e.target instanceof Element && e.target.matches("[data-sd-csel-q]") ? e.target : null; if (!q || e.key !== "Enter") return;
+  e.preventDefault(); q.closest(".sd-csel")?.querySelector(".sd-csel-opt:not([hidden])")?.click();
+});
 document.addEventListener("change", (e) => {
-  const el = e.target; if (!(el instanceof Element) || !el.matches("[data-sd-jobclient], [data-sd-joblink]")) return; const sc = el.closest("[data-sd-jobsc]")?.dataset.sdJobsc; if (!sc) return;
-  const isLink = el.matches("[data-sd-joblink]"), v = el.value.trim();
-  if (isLink && v && !/^https:\/\/[a-z0-9-]+\.workable\.com\/backend\/jobs\/\d+/i.test(v)) { toast("Paste the job's address from Workable (…workable.com/backend/jobs/…)", "#E2632B"); return; }
-  const id = "j_" + sc, cur = { ...(SDL.edits[id] || {}), [isLink ? "wlink" : "client"]: isLink ? v.replace(/(\/backend\/jobs\/\d+).*/, "$1/browser/applied") : v, by: state.user?.name || "", at: new Date().toISOString() }; if (!cur.client) delete cur.client; if (!cur.wlink) delete cur.wlink;
-  state.store.saveStaffingEdit(id, cur).then(() => { SDL.edits[id] = cur; SD.data = null; renderStaffing(); const jo = SD.data.jobs.find((x) => x.sc === sc); if (jo) { SD.stack = []; sdOpen("job:" + jo.id); } toast(isLink ? "Workable link saved" : "Client saved", "var(--s-done)"); })
-    .catch((err) => { console.error(err); toast(err?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); });
+  const el = e.target; if (!(el instanceof Element) || !el.matches("[data-sd-joblink]")) return; const sc = el.closest("[data-sd-jobsc]")?.dataset.sdJobsc; if (!sc) return;
+  const v = el.value.trim();
+  if (v && !/^https:\/\/[a-z0-9-]+\.workable\.com\/backend\/jobs\/\d+/i.test(v)) { toast("Paste the job's address from Workable (…workable.com/backend/jobs/…)", "#E2632B"); return; }
+  sdSaveJobEdit(sc, "wlink", v ? v.replace(/(\/backend\/jobs\/\d+).*/, "$1/browser/applied") : "", "job");
 });
 
 /* Recording the proof on the desk (Ryan prefers the dashboard to Workable). Saved in Firestore staffing_edits/<submittal id>. */
@@ -9565,7 +9614,7 @@ function sdClose() {
   SD.stack = []; document.removeEventListener("keydown", sdKey, true);
   layer.classList.remove("is-open"); setTimeout(() => layer.remove(), reduceMotion ? 0 : 220);
 }
-function sdKey(e) { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); if (SD.stack.length > 1) { SD.stack.pop(); sdOpen(SD.stack[SD.stack.length - 1], false); } else sdClose(); } }
+function sdKey(e) { if (e.key === "Escape" && document.querySelector(".sd-csel.is-open")) { e.stopPropagation(); e.preventDefault(); sdCselClose(); return; } if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); if (SD.stack.length > 1) { SD.stack.pop(); sdOpen(SD.stack[SD.stack.length - 1], false); } else sdClose(); } }
 function sdGo(go) {
   const [tab, f] = go.split(":");
   sdClose(); SD.tab = tab; SD.q = ""; if (tab === "subs") SD.subF = f || "all"; SD.animate = true; renderStaffing();
