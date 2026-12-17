@@ -6266,3 +6266,6 @@ button.sd-srcbtn:disabled { opacity: .7; }
 .sdx-pend { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 4px; background: #FFF4E5; color: #B45309; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .sdx-box.is-wait { border-color: #F3DDB4; background: #FFFAF1; }
 @media (prefers-reduced-motion: reduce) { .sdx-spin { animation-duration: 2.4s; } }
+/* captions removed: keep breathing room under card titles */
+.sd-body .sd-card > h3, .sd-body .sd-card-head h3 { margin-bottom: 12px; }
+.sd-body .sd-card-head { margin-bottom: 4px; }
