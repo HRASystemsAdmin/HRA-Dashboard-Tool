@@ -6257,3 +6257,12 @@ button.sd-srcbtn:disabled { opacity: .7; }
 .sdx-tools-r .sd-search { min-width: 0; }
 .sd-table td.sd-mono { white-space: nowrap; }
 .sd-body .sdx-met { margin: 14px 0 0; }
+/* Workable pop-up flow */
+.sdx-wait { display: flex; align-items: center; gap: 12px; margin: 6px 0 14px; padding: 12px 14px; border: 1px solid #D9E4F2; border-radius: 6px; background: #F5F8FD; }
+.sdx-wait span:last-child { display: grid; gap: 2px; } .sdx-wait b { font-size: 13.5px; color: var(--ink); } .sdx-wait small { font-size: 12.5px; color: #6B7C95; }
+.sdx-spin { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #C9D6E8; border-top-color: var(--navy, #00377F); animation: sdxSpin .8s linear infinite; }
+@keyframes sdxSpin { to { transform: rotate(360deg); } }
+.sdx-steps { margin: 0 0 4px; padding-left: 20px; display: grid; gap: 8px; font-size: 13.5px; color: #253858; line-height: 1.5; }
+.sdx-pend { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 4px; background: #FFF4E5; color: #B45309; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.sdx-box.is-wait { border-color: #F3DDB4; background: #FFFAF1; }
+@media (prefers-reduced-motion: reduce) { .sdx-spin { animation-duration: 2.4s; } }
