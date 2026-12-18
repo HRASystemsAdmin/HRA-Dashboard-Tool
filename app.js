@@ -10599,11 +10599,14 @@ function hbsTeamHtml(wk, pop) {
   const cap = [...hbsCapacity(wk).values()].sort((a, b) => (Number(b.sched > b.can) - Number(a.sched > a.can)) || a.who.localeCompare(b.who));
   const over = cap.filter((c) => c.sched > c.can).length, free = cap.reduce((a, c) => a + Math.max(0, c.free), 0);
   return `<div class="hbs-team-h"><b>Team this week</b><small>${over ? `<em class="is-bad">${over} over</em> · ` : ""}${hbH(free)} h free</small></div>
-    <div class="hbs-team-l">${cap.map((c) => { const pct = c.can ? Math.min(100, (c.sched / c.can) * 100) : 100; const bad = c.sched > c.can; const on = pop ? HBS.asg?.who === c.who : HBS.hl === c.who; return `<button type="button" class="hbs-tm${bad ? " is-bad" : ""}${on ? " is-hl" : ""}" ${pop ? "data-hbs-pickwho" : "data-hbs-hl"}="${esc(c.who)}" title="${esc(c.who)}: ${hbH(c.sched)} of ${hbH(c.can)} h planned${c.pto ? ` · off ${hbsDaysTxt(c.days)}` : ""}. ${pop ? "Click to pick them." : "Click to show their clients."}">
+    <div class="hbs-team-l">${cap.map((c) => { const on = pop ? HBS.asg?.who === c.who : HBS.hl === c.who;
+      const pv = pop && on && HBS.asg?.ck && HBS.asgH != null ? (() => { const cur = Number(hbsWeekPlan(wk)[HBS.asg.ck]?.[c.who]) || 0; return { base: Math.max(0, c.sched - cur), add: Math.max(0, Number(HBS.asgH) || 0) }; })() : null;
+      const sched = pv ? Math.round((pv.base + pv.add) * 10) / 10 : c.sched;
+      const pct = c.can ? Math.min(100, ((pv ? pv.base : c.sched) / c.can) * 100) : 100; const bad = sched > c.can; return `<button type="button" class="hbs-tm${bad ? " is-bad" : ""}${on ? " is-hl" : ""}" ${pop ? "data-hbs-pickwho" : "data-hbs-hl"}="${esc(c.who)}" title="${esc(c.who)}: ${hbH(c.sched)} of ${hbH(c.can)} h planned${c.pto ? ` · off ${hbsDaysTxt(c.days)}` : ""}. ${pop ? "Click to pick them." : "Click to show their clients."}">
       <span class="hbs-tm-n"><b>${esc(c.who)}</b>${c.pto ? `<small class="is-pto">Off ${esc(hbsDaysTxt(c.days))}</small>` : ""}</span>
-      <span class="hbs-tm-bar"><i style="width:${pct}%"></i>${c.pto ? `<s style="width:${Math.min(100, (c.pto / 40) * 100)}%"></s>` : ""}</span>
-      <span class="hbs-tm-v"><b>${hbH(c.sched)}</b>/${hbH(c.can)}</span></button>`; }).join("")}</div>
-    <p class="hbs-team-f">${pop ? "Hours planned of what they can work (40 h minus PTO). Click someone to pick them." : HBS.hl ? `Showing ${esc(hbsFirst(HBS.hl))}'s clients · <button type="button" class="pf-link" data-hbs-hl="">Show all</button>` : "Hours planned of what they can work (40 h minus PTO). Click someone to see their clients."}</p>`;
+      <span class="hbs-tm-bar"><i style="width:${pct}%"></i>${pv ? `<u class="${bad ? "is-over" : ""}" style="left:${pct}%;width:${c.can ? Math.max(0, Math.min(100 - pct, (pv.add / c.can) * 100)) : 0}%"></u>` : ""}${c.pto ? `<s style="width:${Math.min(100, (c.pto / 40) * 100)}%"></s>` : ""}</span>
+      <span class="hbs-tm-v"><b>${hbH(sched)}</b>/${hbH(c.can)}</span></button>`; }).join("")}</div>
+    ${!pop && HBS.hl ? `<p class="hbs-team-f">Showing ${esc(hbsFirst(HBS.hl))}'s clients · <button type="button" class="pf-link" data-hbs-hl="">Show all</button></p>` : ""}`;
 }
 /* --- Recruiters view: one row per person; the bar is their 40 h week split by client --- */
 function hbsPeopleView(wk) {
@@ -10691,9 +10694,10 @@ function hbsAsgInfo() {
   const freeEx = Math.round((c.can - (c.sched - cur)) * 10) / 10;   // free for this client, not counting what's already here
   const sugg = has ? cur : Math.max(0, Math.min(freeEx, r?.cl ? Math.max(0, r.before - r.planned) : freeEx));
   const w = (h) => `${Math.max(0, Math.min(100, (h / 40) * 100))}%`;
+  HBS.asgH = sugg;
   return `<div class="hbs-asg-p">
-    <div class="hbs-asg-week"><div class="hbs-asg-wt"><b>${hbH(c.sched)} of ${hbH(c.can)} h</b><span>planned this week${c.pto ? ` · ${hbH(c.pto)} h PTO` : ""}</span></div>
-      <div class="hbs-bar40">${c.by.filter((b) => b.h > 0).map((b, i) => `<i style="width:${w(b.h)};background:${b.ck === a.ck ? "#F26A26" : HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(hbsClientName(b.ck))}: ${hbH(b.h)} h"></i>`).join("")}${c.pto ? `<i class="is-pto" style="width:${w(c.pto)}"></i>` : ""}</div>
+    <div class="hbs-asg-week"><div class="hbs-asg-wt"><b id="hbs-asg-wtb">${hbH(c.sched)} of ${hbH(c.can)} h</b><span>planned this week${c.pto ? ` · ${hbH(c.pto)} h PTO` : ""}</span></div>
+      <div class="hbs-bar40" id="hbs-asg-bar">${c.by.filter((b) => b.h > 0).map((b, i) => `<i style="width:${w(b.h)};background:${b.ck === a.ck ? "#F26A26" : HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(hbsClientName(b.ck))}: ${hbH(b.h)} h"></i>`).join("")}${c.pto ? `<i class="is-pto" style="width:${w(c.pto)}"></i>` : ""}</div>
       <div class="hbs-days hbs-asg-days">${HBS_DAYS.map((d, i) => { const off = c.days.some((x) => x.i === i); return `<span class="${off ? "is-off" : ""}" title="${d}${off ? ": off" : ""}">${d[0]}</span>`; }).join("")}<small>${c.pto ? `Off ${esc(hbsDaysTxt(c.days))} · ${esc(c.days[0].type)}` : "No PTO this week"}</small></div></div>
     <ul class="hbs-asg-facts">
       <li>${has ? `<b>Already assigned</b> here this week: ${hbH(cur)} h` : team ? `<b>Works on this client</b> in the Schedule Maker (${esc(team.role)}${team.h ? `, ${hbH(team.h)} h this week` : ""})` : `<b>New to this client</b>`}</li>
@@ -10715,10 +10719,19 @@ function hbsAsgWarn(h) {
   if (h2 <= free) msgs.unshift(`<span class="is-ok">Fits: ${hbH(free - h2)} h still free</span>`);
   return msgs.join("");
 }
-function hbsAsgClose() { const l = $(".hbs-layer"); if (!l) return; document.removeEventListener("keydown", hbsAsgEsc, true); l.classList.remove("is-open"); HBS.asg = null; setTimeout(() => l.remove(), reduceMotion ? 0 : 220); }
+function hbsAsgClose() { HBS.asgH = null; const l = $(".hbs-layer"); if (!l) return; document.removeEventListener("keydown", hbsAsgEsc, true); l.classList.remove("is-open"); HBS.asg = null; setTimeout(() => l.remove(), reduceMotion ? 0 : 220); }
 function hbsAsgEsc(e) { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); hbsAsgClose(); } }
 document.addEventListener("change", (e) => { if (e.target.id === "hbs-asg-who" && HBS.asg) { HBS.asg.who = e.target.value; $("#hbs-asg-info").innerHTML = hbsAsgInfo(); const tp = $("#hbs-team-pop"); if (tp) tp.innerHTML = hbsTeamHtml(HBS.week, true); if (HBS.asg.who) { const i = $("#hbs-asg-h"); i?.focus(); i?.select(); } } });
-document.addEventListener("input", (e) => { if (e.target.id === "hbs-asg-h") { const w = $("#hbs-asg-warn"); if (w) w.innerHTML = hbsAsgWarn(e.target.value); } });
+function hbsAsgPreview(h) {   // as hours are typed: the person's bar here and in the team list move with them
+  const a = HBS.asg; if (!a?.who) return; HBS.asgH = Math.max(0, Number(h) || 0);
+  const wk = HBS.week, plan = hbsWeekPlan(wk), c = hbsCapacity(wk).get(a.who) || { sched: 0, can: 40, pto: 0, by: [] }, cur = Number(plan[a.ck]?.[a.who]) || 0;
+  const sched = Math.round((c.sched - cur + HBS.asgH) * 10) / 10, w = (x) => `${Math.max(0, Math.min(100, (x / 40) * 100))}%`;
+  const wt = $("#hbs-asg-wtb"); if (wt) { wt.textContent = `${hbH(sched)} of ${hbH(c.can)} h`; wt.classList.toggle("is-bad", sched > c.can); }
+  const bar = $("#hbs-asg-bar"); if (bar) { const segs = c.by.filter((b) => b.h > 0 && b.ck !== a.ck).map((b) => ({ ...b })); segs.push({ ck: a.ck, h: HBS.asgH });
+    bar.innerHTML = segs.filter((b) => b.h > 0).map((b, i) => `<i style="width:${w(b.h)};background:${b.ck === a.ck ? (sched > c.can ? "#E5484D" : "#F26A26") : HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(hbsClientName(b.ck))}: ${hbH(b.h)} h"></i>`).join("") + (c.pto ? `<i class="is-pto" style="width:${w(c.pto)}"></i>` : ""); }
+  const tp = $("#hbs-team-pop"); if (tp) { const l = tp.querySelector(".hbs-team-l"), st = l ? l.scrollTop : 0; tp.innerHTML = hbsTeamHtml(wk, true); const l2 = tp.querySelector(".hbs-team-l"); if (l2) l2.scrollTop = st; }
+}
+document.addEventListener("input", (e) => { if (e.target.id === "hbs-asg-h") { const w = $("#hbs-asg-warn"); if (w) w.innerHTML = hbsAsgWarn(e.target.value); hbsAsgPreview(e.target.value); } });
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "hbs-asg-h") { e.preventDefault(); $("[data-hbs-asgok]")?.click(); } });
 document.addEventListener("click", (e) => {
   const t = e.target; if (!(t instanceof Element)) return;

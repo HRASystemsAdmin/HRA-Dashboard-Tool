@@ -6272,3 +6272,9 @@ button.sd-srcbtn:disabled { opacity: .7; }
 /* explanatory notes hidden across the dashboard (Dec 18): keep it clean */
 .cols-hint, .wm-hint, .prof-hint, .tp-panel-note, .ta-foot-note { display: none !important; }
 .ct-note { display: none !important; }
+/* Assign: preview of the hours being typed */
+.hbs-tm-bar u { position: absolute; top: 0; bottom: 0; left: var(--pv-l, auto); background: #F26A26; border-radius: 0 3px 3px 0; transition: width .2s ease; }
+.hbs-tm-bar u.is-over { background: repeating-linear-gradient(45deg, #E5484D 0 4px, #F0868A 4px 8px); }
+.hbs-team-pop .hbs-tm.is-hl .hbs-tm-bar i { background: #2B4A7A; }
+#hbs-asg-wtb.is-bad { color: #C9302C; }
+#hbs-asg-bar i { transition: width .2s ease; }
