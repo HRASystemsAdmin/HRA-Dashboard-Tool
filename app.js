@@ -9232,7 +9232,7 @@ function sdOverview(v) {
     .flatMap((s) => [((s.start - Date.now()) / 864e5 >= -1 && (s.start - Date.now()) / 864e5 <= 45) ? { kind: "Start", d: s.start, s } : null, s.end && (s.end - Date.now()) / 864e5 >= -1 && (s.end - Date.now()) / 864e5 <= 45 ? { kind: "End", d: s.end, s } : null]).filter(Boolean).sort((a, b) => a.d - b.d);
   for (const e of sdxEndList()) { const n = sdxDays(e.end); if (n != null && n >= -1 && n <= 45 && !SD.data.starts.some((s) => s.endRec?._id === e.id)) soon.push({ kind: "End", d: e.end, s: { name: e.name, title: e.title, co: e.co, jo: e.jo }, open: "end:" + e.id }); }
   soon.sort((a, b) => a.d - b.d);
-  return `
+  return `<section class="sdx-ov-tips"><h3 class="sdx-ov-h">Hot tips &amp; leads</h3>${sdxTips(true)}</section>
     <section class="sd-kpis is-8">${kpis.map(([l, n, go], i) => `<button type="button" class="sd-kpi" data-sd-go="${go}" style="--i:${i}"><b data-sd-n="${n}">${n}</b><span>${l}</span></button>`).join("")}</section>
     <section class="sd-row3">
       <article class="sd-card"><h3>Business development</h3>${sdFunnel(SD_STAGES.map((s, i) => [s === "Target" ? "Targets" : s, reached(i)]), "linear-gradient(90deg,#0A1E3F,#1F3B6E)")}</article>
@@ -9837,12 +9837,13 @@ function sdxMetricsHtml() {
 /* ---------- Hot tips ---------- */
 const sdxTipOpen = (r) => r.stage !== "Won" && r.stage !== "Lost";
 const sdxTipDue = (r) => sdxTipOpen(r) && r.follow && sdxDays(sdxD(r.follow)) <= 0;
-function sdxTips() {
+function sdxTips(compact) {   // the Hot tips tab, and (compact) the top of the Overview, where Ryan starts his day
   const all = sdxRecs("tip").sort((a, b) => String(b.created || b.at).localeCompare(String(a.created || a.at)));
   const me = sdxMe();
   const F = { open: ["Open", sdxTipOpen], mine: ["Tagged to me", (r) => (r.tags || []).includes(me) || sdxFirst(r.owner) === sdxFirst(me)], due: ["Follow-up due", sdxTipDue], won: ["Won", (r) => r.stage === "Won"], lost: ["Lost", (r) => r.stage === "Lost"], all: ["All", () => true] };
   const q = SD.q.trim().toLowerCase();
-  const list = all.filter(F[SDX.tipF][1]).filter((r) => !q || `${r.company} ${r.need} ${r.cname} ${r.source} ${(r.tags || []).join(" ")}`.toLowerCase().includes(q));
+  const found = all.filter(F[SDX.tipF][1]).filter((r) => !q || `${r.company} ${r.need} ${r.cname} ${r.source} ${(r.tags || []).join(" ")}`.toLowerCase().includes(q));
+  const list = compact ? found.slice(0, 5) : found;
   const stages = SDX_TIP_ST.map((s) => [s, all.filter((r) => r.stage === s).length]);
   return `<div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${SDX.tipF === k ? " is-on" : ""}" data-sdx-tipf="${k}">${l}<span>${all.filter(fn).length}</span></button>`).join("")}</div>
     <div class="sdx-tools-r"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search tips…" value="${esc(SD.q)}" autocomplete="off" /></label>${sdxNew("tip", "New hot tip")}</div></div>
@@ -9856,7 +9857,7 @@ function sdxTips() {
       <td>${esc(sdxFirst(r.owner || r.by))}${(r.tags || []).length ? ` <span class="sd-muted">→ ${esc(r.tags.map(sdxFirst).join(", "))}</span>` : ""}</td>
       <td>${sdChip(r.stage || "New", SDX_TIP_TONE[r.stage || "New"])}</td>
       <td class="sd-nowrap">${fd ? `<span class="sd-due tone-${sdxTipOpen(r) && dd < 0 ? "red" : sdxTipOpen(r) && dd === 0 ? "amber" : "gray"}">${sdDay(fd)}${sdxTipOpen(r) && dd < 0 ? ` · ${-dd}d late` : dd === 0 ? " · today" : ""}</span>` : `<span class="sd-muted">—</span>`}</td></tr>`; }).join("")}</tbody></table></div>`
-    : `<div class="sdx-empty"><p>${all.length ? "No tips match this filter." : "No hot tips yet."}</p>${all.length ? "" : sdxNew("tip", "Add the first hot tip")}</div>`}</section>`;
+    : `<div class="sdx-empty"><p>${all.length ? "No tips match this filter." : "No hot tips yet."}</p>${all.length ? "" : sdxNew("tip", "Add the first hot tip")}</div>`}${compact && found.length > list.length ? `<div class="sdx-seeall"><button type="button" class="sd-link" data-sd-go="tips">See all ${found.length} tips</button></div>` : ""}</section>`;
 }
 /* ---------- Suggested leads: federal contract awards (USAspending.gov, read by awards-sync) ---------- */
 const sdxCoName = (s) => { const t = String(s || "").trim(); if (t !== t.toUpperCase()) return t; return t.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\b(Llc|Lp|Llp|Pc|Pllc|Usa|Hvac|Jv|Ii|Iii)\b/g, (m) => m.toUpperCase()).replace(/\bCo\b/g, "Co."); };

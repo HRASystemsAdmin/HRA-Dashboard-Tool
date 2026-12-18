@@ -6310,3 +6310,10 @@ button.sd-srcbtn:disabled { opacity: .7; }
 .sdx-look a { display: inline-flex; align-items: center; gap: 3px; color: var(--navy, #00377F); font-weight: 600; text-decoration: none; }
 .sdx-look a:hover { color: #F26A26; text-decoration: underline; text-underline-offset: 2px; }
 .sdx-look a svg { opacity: .55; }
+/* Overview: Hot tips first (Ryan starts his day here) */
+.sdx-ov-tips { margin: 0 0 18px; }
+.sdx-ov-h { margin: 0 0 10px; font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink); }
+.sdx-ov-tips .sd-card.sd-wide { margin-bottom: 0; }
+.sdx-seeall { display: flex; justify-content: flex-end; padding: 10px 14px 4px; }
+.sd-tools + .sdx-aw, .sd-tools + .sdx-stages { margin-top: 12px; }
+.sdx-ov-tips .sdx-empty { padding: 18px 16px; gap: 10px; }
