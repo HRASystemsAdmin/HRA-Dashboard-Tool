@@ -936,7 +936,7 @@ function boardPanelHTML(b) {
   return `<div class="panel" data-panel="${b.id}">
     <div class="hero hero-compact">
       <h1 class="hero-title">${esc(b.label)}</h1>
-      <p class="hero-sub">${esc(b.blurb)}</p>
+      
     </div>
     <div class="meters">
       <button class="meter" data-filter="open"><span class="meter-num" data-count="open">0</span><span class="meter-label">Submitted</span><span class="meter-bar s-open"></span></button>
@@ -2717,7 +2717,7 @@ function renderSuper() {
       </section>` : "";
   root.innerHTML = `
     <div class="su">
-      <header class="su-head"><h1 class="hero-title">Super admin</h1><p class="hero-sub">${state.isOwner ? `${esc(whoElse)} can see this page too, except what you hide below.` : "Only super admins can see this page."}</p></header>
+      <header class="su-head"><h1 class="hero-title">Super admin</h1></header>
       ${sjCard}
 
       ${H("present") ? "" : `<section class="su-present">
@@ -2743,7 +2743,7 @@ function renderSuper() {
             <span class="su-person-text"><strong>${esc(p.name)}</strong><small>${esc(p.email)}</small></span>
             ${p.hasProfile ? "" : `<span class="su-hint">No profile yet</span>`}
             <span class="su-role is-${p.role}">${ROLE[p.role]}</span></div>`).join("")}</div>
-        <p class="su-note">To add someone or change an access type, update the lists in <code>config.js</code> and <code>firestore.rules</code> (then publish the rules), and add their login in Firebase → Authentication.</p>
+        
       </section>`}
 
       ${H("archive") ? "" : `<section class="su-card">
@@ -4287,7 +4287,7 @@ function renderInsights() {
     <div class="in-hero">
       <div class="in-hero-text">
         <h1 class="hero-title">Insights</h1>
-        <p class="hero-sub">How every client, account manager and recruiter is performing. Pick a period and drill in.</p>
+        
       </div>
       <div class="in-hero-actions">
         <span class="sync-chip in-asof"><i></i><span>${PL.meta?.test ? "Test data" : PL.meta?.demo ? "Demo data" : "Data"} as of ${esc(ago(freshness() || new Date().toISOString()))}</span></span>
@@ -4726,7 +4726,7 @@ function renderContacts() {
     root.innerHTML = `
       <div class="ct-hero">
         <h1 class="hero-title">Who to contact</h1>
-        <p class="hero-sub">Find the right person in seconds. Search, or pick someone below to see how to reach them.</p>
+        
         <label class="ct-search">
           <span class="ct-search-ico">${CT_ICONS.search}</span>
           <input type="search" id="ct-q" autocomplete="off" placeholder="What do you need help with?" aria-label="What do you need help with?" />
@@ -5039,7 +5039,7 @@ function settingsHTML() {
     </ul>
     <button type="button" class="btn btn-ghost np-test" data-np-test>Send me a test</button>
     ${NP.mode === "windows" && ds === "granted" ? `<p class="np-note"><strong>Not seeing the test?</strong> Open Windows Settings → System → Notifications. Make sure your browser is turned on and Do not disturb is off.</p>` : ""}
-    <p class="np-note">Notifications arrive while the dashboard is open in a browser tab, even minimized or behind other windows. Anything you miss is saved here in the notification list.</p>`;
+    `;
 }
 function renderNotifPanel() { const p = $("#notif-pop"); if (p) p.innerHTML = notifPanelHTML(); }
 
@@ -5825,7 +5825,7 @@ function renderTraining() {
   const openQ = TRS.openQ.length;
   root.innerHTML = `
     <div class="tr-hero">
-      <div><h1 class="hero-title">Training</h1><p class="hero-sub">Go at your own pace. Your progress saves automatically.</p></div>
+      <div><h1 class="hero-title">Training</h1></div>
       <div class="tr-hero-side">
         ${state.isAdmin ? `<button type="button" class="tr-assign-btn" data-ta-open>${svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M19 8v6M16 11h6"/>', 17)}Assign courses</button>` : ""}
         ${isTrainerMe() ? `<div class="seg tr-seg"><button class="seg-btn is-active" data-tr-view="home">My training</button><button class="seg-btn" data-tr-view="team">Team progress${openQ ? `<span class="tab-count">${openQ}</span>` : ""}</button><span class="seg-indicator"></span></div>` : ""}
@@ -6583,7 +6583,7 @@ function orgBranch(n, T) {
 function renderOrg() {
   const root = $("#org-root"); if (!root || !state.isAdmin) return;
   const d = ORG.data;
-  const head = (sub) => `<div class="hero oc-hero"><div><h1 class="hero-title">Org chart</h1><p class="hero-sub">${sub}</p></div>
+  const head = (sub) => `<div class="hero oc-hero"><div><h1 class="hero-title">Org chart</h1>${sub && /Loading/.test(sub) ? `<p class="hero-sub">${sub}</p>` : ""}</div>
     <div class="oc-actions">${state.isSuper ? `<button type="button" class="btn btn-ghost" data-oc-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 16)}${d ? "Update from Excel" : "Import Excel"}</button><input type="file" id="oc-file" accept=".xlsx" hidden />` : ""}</div></div>`;
   if (!d?.people?.length) {
     root.innerHTML = `${head("Admins only. Build it from the employee list in Excel.")}
@@ -6813,7 +6813,7 @@ function renderTech() {
   // above 100 Mbps a browser test only proves "100+"; the measured value is in the tooltip
   const sp = (v, min) => `<span class="tc-sp${v < min ? " is-low" : ""}"${v >= 100 ? ` title="Measured ${esc(String(v))} Mbps (single-connection browser test)"` : ""}>${v >= 100 ? "100+" : esc(String(v))}</span>`;
   root.innerHTML = `
-    <div class="hero tc-hero"><div><h1 class="hero-title">Tech checks</h1><p class="hero-sub">Candidates' internet speed and computer, against HRA's minimum requirements.</p></div>
+    <div class="hero tc-hero"><div><h1 class="hero-title">Tech checks</h1></div>
       <div class="tc-actions"><button type="button" class="btn btn-ghost" data-tc-open>Open test page</button><button type="button" class="btn btn-primary" data-tc-copy>${svgI('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>', 16)}Copy candidate link</button>${state.isAdmin ? `<button type="button" class="tc-clean" data-tc-clean title="Clear old screenshots" aria-label="Clear old specification screenshots"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="11" height="9" rx="2"/><circle cx="6.3" cy="7.4" r="1.1"/><path d="M13.5 11l-3-3-5 5"/><path d="M14 14.5h7.5M16 14.5v-1.3a1 1 0 0 1 1-1h1.5a1 1 0 0 1 1 1v1.3M15.2 14.5l.6 6.2a1 1 0 0 0 1 .8h2.4a1 1 0 0 0 1-.8l.6-6.2"/></svg></button>` : ""}</div></div>
     <div class="tc-reqs"><span><b>Internet</b> 10 Mbps down · 10 Mbps up</span><span><b>OS</b> Windows 11</span><span><b>CPU</b> i5 / Ryzen or similar (recommended)</span><span><b>RAM</b> 16 GB+</span><span class="no"><b>No</b> Chromebooks</span></div>
     <div class="tc-bar">
@@ -7832,7 +7832,7 @@ function renderMeetings() {
   const root = $("#mt-root"); if (!root) return;
   const s = MT.status, configured = MT_URL() || state.store.demo;
   const head = `<header class="mt-head"><span class="mt-badge">${svgI(MT_I.spark, 14)}New</span><h1 class="hero-title">Meeting assistant</h1>
-    <p class="hero-sub">Ask about your own Zoom meetings, or set up a new one. Answers are read from Zoom when you ask; nothing is saved.</p></header>`;
+    </header>`;
   let body = "";
   if (!configured) {
     body = `<section class="mt-card mt-empty"><span class="mt-hero-ico">${svgI(MT_I.zoom, 30)}</span><h2>Almost ready</h2>
@@ -8082,7 +8082,7 @@ function naRender(dir) {
   if (NA.flash) { const row = $(`[data-na-row="${NA.flash}"]`); if (row) { row.classList.add("is-flash"); setTimeout(() => row.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" }), 120); } NA.flash = null; }
 }
 function naListHtml() {
-  const head = `<header class="na-phead"><div><h1 class="hero-title">Needs assessment</h1><p class="hero-sub">Type what you heard, score it, and the list ranks itself.</p></div>${NA.items.length && !NA.loading ? `<div class="na-actions"><button type="button" class="btn btn-ghost" data-na-xlsx><span class="btn-text">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Excel</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div>` : ""}</header>`;
+  const head = `<header class="na-phead"><div><h1 class="hero-title">Needs assessment</h1></div>${NA.items.length && !NA.loading ? `<div class="na-actions"><button type="button" class="btn btn-ghost" data-na-xlsx><span class="btn-text">${svgI('<path d="M12 4v12M7.5 11.5L12 16l4.5-4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Excel</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-primary" data-na-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add a need</button></div>` : ""}</header>`;
   if (NA.loading) return head + `<div class="na-empty"><span class="spinner na-spin"></span></div>`;
   if (NA.error) return head + `<div class="na-empty"><p>${esc(NA.error)}</p></div>`;
   if (!NA.items.length) return head + `<div class="na-empty">
@@ -9135,7 +9135,7 @@ function renderStaffing() {
     <header class="sd-head">
       <div>
         <h1 class="hero-title">Staffing desk</h1>
-        <p class="hero-sub">Pipeline, job orders, submittals and starts in one place.</p>
+        
       </div>
       ${SD.data.live ? `<div class="sd-sample is-live" title="Read only. Pipedrive: Ryan's and John's deals. Workable: Staffing Services jobs and candidates."><span class="sd-pulse"></span>Live <small>Pipedrive ${esc(SD.data.syncedP ? hbAgo(SD.data.syncedP) : "not synced")} · Workable ${esc(SD.data.syncedW ? hbAgo(SD.data.syncedW) : "not synced")}</small>${state.isOwner ? `<button type="button" class="pf-link" data-sd-src="sample">Show sample</button>` : ""}</div>`
         : `<div class="sd-sample" title="These are made-up records to show the layout."><span class="sd-pulse"></span>Sample data <small>${sdHasLive() ? "Live data is ready" : SDL.err ? esc(SDL.err) : "Run the Staffing desk sync and Pipedrive sync to see live data"}</small>${sdHasLive() ? `<button type="button" class="pf-link" data-sd-src="live">Show live</button>` : ""}</div>`}
@@ -10275,7 +10275,7 @@ async function hbOpenPage() {
 function renderHours() {
   const root = $("#hb-root"); if (!root) return;
   const D = HB.data;
-  const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1><p class="hero-sub">Hours sold, used and left for every client, from the Schedule Maker.</p></div>
+  const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1></div>
     ${D && !HB.imp ? `<div class="hb-headr"><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
   if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
   if (HB.liveSetup && !state.isOwner) HB.liveSetup = false;   // the setup (IDs and link) is for the Super J admin only
@@ -10302,7 +10302,7 @@ function hbImportHtml() {
   return `<section class="sd-card hb-import">
     <h3>${HB.data ? "Update from spreadsheets" : "Bring in the Schedule Maker"}</h3>
     <div class="hb-livecta"><span>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<b>Read it straight from Jaqueline's live Excel</b> · one click, read only</span><span class="hb-livecta-b">${HB.live?.clientId && state.isOwner ? `<button type="button" class="pf-link" data-hb-livesetup>Settings</button>` : ""}<button type="button" class="btn btn-primary" data-hb-sync><span class="btn-text">Sync from the live file</span><span class="spinner" aria-hidden="true"></span></button></span></div>
-    <p class="sd-cap">Or pick the files from your computer. Only the numbers are saved, privately in the dashboard's database (never on GitHub).</p>
+    
     <div class="hb-drops">${slot("sched", "Schedule Maker", "The .xlsm with the “Pro Forma Hours” tab", true)}${slot("ops", "Operations Updates", "Adds start dates, how each client is billed and notes", false)}</div>
     ${s ? `<div class="hb-prev"><div><b>${s.clients.length}</b><span>clients</span></div><div><b>${s.clients.filter((c) => c.active).length}</b><span>active</span></div><div><b>${esc(s.weekLabel)}</b><span>current week</span></div><div><b>${im.ops?.ok ? matched : "—"}</b><span>matched with Operations</span></div></div>` : ""}
     <div class="hb-imp-act">${HB.data ? `<button type="button" class="btn btn-ghost" data-hb-cancel>Cancel</button>` : ""}<button type="button" class="btn btn-primary" data-hb-save${s ? "" : " disabled"}><span class="btn-text">Save to the hours bank</span><span class="spinner" aria-hidden="true"></span></button></div>
@@ -10642,7 +10642,7 @@ function hbsHtml() {
     <button type="button" class="hb-sec-h" data-hb-sec="sched" aria-expanded="${HB.open.sched ? "true" : "false"}"><span><b>Scheduler <span class="hbs-demo">Demo</span></b><small>${sum}</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 18)}</button>
     <div class="hb-sec-b"><div class="hb-sec-in">
     <div class="hbs-head"><div class="hbs-viewsw" role="tablist" aria-label="View"><button type="button" role="tab" class="${HBS.view === "clients" ? "is-on" : ""}" data-hbs-view="clients" aria-selected="${HBS.view === "clients"}">Clients</button><button type="button" role="tab" class="${HBS.view === "people" ? "is-on" : ""}" data-hbs-view="people" aria-selected="${HBS.view === "people"}">Recruiters</button></div>
-      <p class="sd-cap">${HBS.view === "clients" ? "Each client's hours left this week. Click a client to see who's on it, or Assign to add someone." : "Each person's week, split by client. Click a name to change their hours."} PTO is already counted. <span class="hbs-srcinl">Example PTO · will come from QuickBooks</span></p>
+      
       <div class="hbs-week"><button type="button" class="hcard-btn" data-hbs-wk="-7" aria-label="Previous week">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button><span><small>Week of</small><b>${esc(fmtWk(wk))}</b></span><button type="button" class="hcard-btn" data-hbs-wk="7" aria-label="Next week">${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</button></div></div>
     <div class="hbs-strip" aria-label="PTO in the next 8 weeks">${fc.map((x) => `<button type="button" class="${x.w === wk ? "is-cur" : ""}${x.h ? " has-pto" : ""}" data-hbs-goto="${esc(x.w)}" title="${esc(fmtWk(x.w))}: ${hbH(x.h)} h PTO"><small>${esc(shortDay(x.w))}</small><span><i style="width:${x.h ? Math.max(8, (x.h / fmax) * 100) : 0}%"></i></span><b>${x.h ? `${hbH(x.h)} h PTO` : "No PTO"}</b></button>`).join("")}</div>
     <div id="hbs-banner">${hbsBannerHtml(rows)}</div>
@@ -11040,7 +11040,7 @@ function pfListHtml() {
   const waiting = rows.filter((r) => pfNeedsApproval(r.p));
   const tabs = `<div class="pf-vtabs"><button type="button" class="${PF.lv !== "approve" ? "is-on" : ""}" data-pf-lv="all">All proposals</button><button type="button" class="${PF.lv === "approve" ? "is-on" : ""}" data-pf-lv="approve">Approvals${waiting.length ? ` <em>${waiting.length}</em>` : ""}</button></div>`;
   if (PF.lv === "approve") return pfApprovalsHtml(waiting, tabs);
-  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Proposal Pro Forma</h1><p class="hero-sub">Price a client, get it approved, send the contract and keep everyone on the same page.</p></div>
+  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Proposal Pro Forma</h1></div>
       <div class="hb-headr">${PF.list.some((p) => !p.sample && !p.pd?.id) ? `<button type="button" class="btn btn-ghost" data-pf-linkopen>${svgI('<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>', 16)}Link to Pipedrive</button>` : ""}${state.isSuper ? `<button type="button" class="btn btn-ghost" data-pf-rates>${svgI('<path d="M4 6h16M4 12h10M4 18h6"/>', 16)}Rates</button>` : ""}<button type="button" class="btn btn-primary" data-pf-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}New proposal</button></div></header>
     ${PF.link ? pfLinkHtml() : ""}
     <section class="sd-kpis">${kpi(rows.filter((r) => ["submitted", "director"].includes(r.st)).length, "Waiting for approval")}${kpi(rows.filter((r) => ["ceo", "contract"].includes(r.st)).length, "Contracts to send or out")}${kpi(rows.filter((r) => r.st === "active").length, "Active agreements")}${kpi(ending.length, "Ending in 30 days")}${kpi(invDue.length, "Invoices due this week")}</section>
@@ -11052,7 +11052,7 @@ function pfListHtml() {
         <td class="hb-r ${c.gpPct !== null && c.gpPct < PF_TARGET.gp ? "is-neg" : ""}">${pfPct(c.gpPct)}</td><td class="hb-r ${c.niPct !== null && c.niPct < PF_TARGET.ni ? "is-neg" : ""}">${pfPct(c.niPct)}</td>
         <td>${sdChip(PF_ST[st][0], PF_ST[st][1])}${p.creq ? ` <button type="button" class="pf-flag is-btn" data-pf-creqid="${esc(p.id)}" title="Contract requested by ${esc(p.creq.by || "")} · ${esc(pfDate(p.creq.at))}. Click to undo.">${svgI('<path d="M5 21V4h11l-1.5 4L16 12H5"/>', 12)}${pfMoney(c.feeMonth, 0)}/mo</button>` : PF_CREQ_OK.includes(st) ? ` <button type="button" class="pf-creq" data-pf-creqid="${esc(p.id)}">${svgI('<path d="M5 21V4h11l-1.5 4L16 12H5"/>', 12)}Contract Request</button>` : ""}${st === "draft" && !ck.canSubmit ? `<small class="hb-sub">${ck.miss.length} required missing</small>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`
       : `<div class="pf-empty"><p>${PF.list.length ? "Nothing here." : "No proposals yet."}</p><button type="button" class="btn btn-primary" data-pf-new>Start the first one</button>${state.isOwner ? `<button type="button" class="btn btn-ghost" data-pf-rates>Import from the Excel template</button>` : ""}</div>`}</section>
-    ${multi.length ? `<section class="sd-card pf-agr"><h3>Clients with more than one agreement</h3><p class="sd-cap">Each agreement keeps its own hours and months, so nobody has to dig through email to know what was sold.</p>${multi.map(([cl, a]) => `<div class="pf-agr-r"><b>${esc(cl)}</b><span>${a.map((r) => `<button type="button" data-pf-open="${esc(r.p.id)}">${hbH(r.c.hpw)} h/wk × ${r.c.months} mo · from ${esc(pfDate(r.p.f?.start))}</button>`).join("")}</span></div>`).join("")}</section>` : ""}`;
+    ${multi.length ? `<section class="sd-card pf-agr"><h3>Clients with more than one agreement</h3>${multi.map(([cl, a]) => `<div class="pf-agr-r"><b>${esc(cl)}</b><span>${a.map((r) => `<button type="button" data-pf-open="${esc(r.p.id)}">${hbH(r.c.hpw)} h/wk × ${r.c.months} mo · from ${esc(pfDate(r.p.f?.start))}</button>`).join("")}</span></div>`).join("")}</section>` : ""}`;
 }
 
 // Example pro forma waiting for approval (to test Aaron's view). Clearly marked; delete it like any other.
@@ -11088,7 +11088,7 @@ function pfApprovalsHtml(waiting, tabs) {
       ${bad.length ? `<ul class="pf-checks">${bad.map((x) => `<li class="is-warn">${svgI('<path d="M12 7v6M12 16.5v.01"/>', 14)}<span>${esc(x.t)}</span></li>`).join("")}</ul>` : `<p class="pf-ap-ok">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}Meets every rule</p>`}
       <div class="pf-ap-a"><button type="button" class="pf-link" data-pf-open="${esc(p.id)}">See everything</button>${me ? `<span class="pf-ap-back" hidden><input class="pf-in" type="text" placeholder="What should change?" data-pf-backnote /><button type="button" class="btn btn-ghost" data-pf-backok="${esc(p.id)}">Send back</button></span><button type="button" class="btn btn-ghost" data-pf-backopen>Send back</button><button type="button" class="btn btn-primary" data-pf-approveid="${esc(p.id)}">Approve</button>` : `<span class="pf-wait">Only Aaron can approve</span>`}</div>
     </article>`; };
-  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Approvals</h1><p class="hero-sub">${me ? "Proposals waiting for your OK. Everything you need is on each card." : "Proposals waiting for Aaron."}</p></div>${state.isOwner ? `<div class="hb-headr"><button type="button" class="btn btn-ghost" data-pf-sample>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add an example</button></div>` : ""}</header>
+  return `${tabs}<header class="sd-head"><div><h1 class="hero-title">Approvals</h1></div>${state.isOwner ? `<div class="hb-headr"><button type="button" class="btn btn-ghost" data-pf-sample>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add an example</button></div>` : ""}</header>
     ${waiting.length ? `<div class="pf-aps">${waiting.map(card).join("")}</div>` : `<div class="sd-card pf-empty"><p>Nothing is waiting for approval.</p></div>`}`;
 }
 
@@ -11114,7 +11114,7 @@ function pfEditHtml(p) {
       ${field("Type of business", pfSel("f.business", f.business, PF_DD.business, { req: 1 }), { req: 1 })}
       ${field("Type of service", pfSel("f.service", f.service, PF_DD.service, { req: 1 }), { req: 1 })}
       ${field("Start date", pfIn("f.start", f.start, { type: "date", req: 1 }), { req: 1 })}
-      ${field("Minimum months", pfIn("f.minMonths", f.minMonths, { req: 1, ph: "3", min: PF_MINMONTHS, label: "Minimum months" }), { req: 1, hint: "3 or more" })}
+      ${field("Minimum months", pfIn("f.minMonths", f.minMonths, { req: 1, ph: "3", min: PF_MINMONTHS, label: "Minimum months" }), { req: 1 })}
       ${field("Sales person", pfSel("f.sales", f.sales, PF_DD.sales, { req: 1 }), { req: 1 })}
     </div>
     ${pfContactHtml(p)}
@@ -11145,7 +11145,7 @@ function pfEditHtml(p) {
   const mIn = (path, val) => `<input class="pf-in is-xs" type="number" step="any" data-pf="${path}" value="${esc(val ?? "")}" placeholder="${esc(String(c.months || ""))}" aria-label="Months" title="Empty = contract months" />`;
   const techTotal = (k) => (k === "indeed" ? "sourcing" : "t_" + k);
   const price = `<div class="pf-price">
-      <div class="pf-price-in">${field("Rate per hour", `<span class="pf-money-in"><em>$</em>${pfIn("rev.rate", v.rate, { ph: "125" })}</span>`, { req: 1, hint: "Usually $125 or $98" })}
+      <div class="pf-price-in">${field("Rate per hour", `<span class="pf-money-in"><em>$</em>${pfIn("rev.rate", v.rate, { ph: "125" })}</span>`, { req: 1 })}
         <div class="pf-hrs-o"><span>Per month</span><b>${pfOut("feeMonth")}</b><small>rate × hours per month</small></div>
         <div class="pf-hrs-o"><span>Billed for</span>${showMonths ? `<span class="pf-moin">${pfIn("rev.months", v.months ?? "", { cls: "is-sm", ph: String(f.minMonths || ""), label: "Months billed" })} months</span>` : `<b>${c.months || "—"} months</b><button type="button" class="pf-link" data-pf-moremonths>different?</button>`}</div>
         <div class="pf-hrs-o"><span>Management fee</span><b>${pfOut("fee")}</b></div></div>
@@ -11163,19 +11163,19 @@ function pfEditHtml(p) {
         <tr class="pf-tot is-big"><td>Net income</td><td class="hb-r">${pfOut("ni")} · <b data-pfo-cls="niPct">${pfOut("niPct")}</b></td></tr>
       </tbody></table></div>`;
   // Returning / continuing client: its own section (where "Emails to send" was), only when the box is checked
-  const ret = `<div class="pf-grid pf-grid-3">${field("Returning client · select type", pfSel("ret.type", p.ret?.type, PF_DD.returnType), { hint: "Email notification, addendum or contract" })}${field("Date of last contract", pfIn("ret.last", p.ret?.last, { type: "date" }))}${field("Additional services", pfIn("ret.extra", p.ret?.extra, { type: "text", ph: "Optional" }))}</div>
+  const ret = `<div class="pf-grid pf-grid-3">${field("Returning client · select type", pfSel("ret.type", p.ret?.type, PF_DD.returnType))}${field("Date of last contract", pfIn("ret.last", p.ret?.last, { type: "date" }))}${field("Additional services", pfIn("ret.extra", p.ret?.extra, { type: "text" }))}</div>
       <div class="pf-lang"><div class="pf-lang-h"><span>Language for returning clients <small>To be completed by VP Operations · months and dollars spelled out so the client can't say they didn't agree</small></span><span><button type="button" class="btn btn-ghost" data-pf-langgen>Write it for me</button><button type="button" class="btn btn-ghost" data-pf-copy>Copy</button></span></div>
       <textarea class="pf-in pf-ta" rows="8" data-pf="ret.text" placeholder="Choose the type, then “Write it for me”. Edit anything before sending.">${esc(p.ret?.text || "")}</textarea></div>`;
   // Months: hours to schedule + invoices in one table
   const inv = pfInvoices(p), today = pfToday();
-  const months = inv.length ? `<p class="sd-cap">Put one month at a time in the scheduler. Invoices go out on the start date and the same day each month, due in 14 days. Minimum term ends ${esc(pfDate(pfEnd(p)) || "—")}.</p>
+  const months = inv.length ? `<p class="sd-cap">Minimum term ends ${esc(pfDate(pfEnd(p)) || "—")}</p>
     <table class="pf-t pf-mo"><thead><tr><th>Month</th><th class="hb-r">Hours</th><th>Invoice</th><th class="hb-r pf-money">Amount</th><th>Sent</th><th>Paid</th></tr></thead><tbody>${inv.map((m) => `<tr class="${m.d <= today && pfAddMonths(m.d, 1) > today ? "is-cur" : ""}${!m.sent && m.d <= today ? " is-late" : ""}"><td><b>${m.i + 1}</b> <small>${esc(pfDate(m.d))}</small></td><td class="hb-r">${hbH(c.hpm)} <small>${hbH(c.hpw)}/wk</small></td><td><small>due ${esc(pfDate(m.due))}</small></td><td class="hb-r pf-money">${pfMoney(m.amt)}</td>
       <td><button type="button" class="pf-chk${m.sent ? " is-on" : ""}" data-pf-inv="${m.d}:sent">${m.sent ? `✓ ${esc(pfDate(m.sent).replace(/, \d{4}$/, ""))}` : "Sent?"}</button></td><td><button type="button" class="pf-chk${m.paid ? " is-on" : ""}" data-pf-inv="${m.d}:paid">${m.paid ? `✓ ${esc(pfDate(m.paid).replace(/, \d{4}$/, ""))}` : "Paid?"}</button></td></tr>`).join("")}</tbody></table>`
-    : `<p class="sd-cap">Add the start date, months and hours per week to see each month.</p>`;
+    : ``;
   // Emails as tabs
   const tab = PF.mail || "team";
   const mail = `<div class="pf-mtabs"><button type="button" class="${tab === "team" ? "is-on" : ""}" data-pf-mtab="team">For everyone</button><button type="button" class="${tab === "dir" ? "is-on" : ""}" data-pf-mtab="dir" data-pfv="full dir">Pricing · directors only</button><button type="button" class="btn btn-ghost" data-pf-copymail="${tab}">Copy</button></div>
-    <p class="sd-cap">${tab === "team" ? "Holly, Jeff, account managers, recruiters and Jacqueline." : "Directors and the contract request group. Aaron doesn't want this shared with account managers."}</p><pre class="pf-pre" id="pf-mail-${tab}">${esc(tab === "team" ? pfMailTeam(p, c) : pfMailDir(p, c))}</pre>`;
+    <pre class="pf-pre" id="pf-mail-${tab}">${esc(tab === "team" ? pfMailTeam(p, c) : pfMailDir(p, c))}</pre>`;
   const retSec = `${ret}<h4 class="pf-subh">Emails to send</h4>${mail}`;
   const openA = (u) => (/^https?:\/\//.test(u || "") ? ` <a class="pf-open" href="${esc(u)}" target="_blank" rel="noopener">Open</a>` : "");
   const links = `<div class="pf-grid pf-grid-2">${field(`Client folder${openA(p.links?.client)}`, pfIn("links.client", p.links?.client, { type: "text", ph: "Filled from Pipedrive" }))}${field(`Pipedrive deal${openA(p.links?.pipedrive)}`, pfIn("links.pipedrive", p.links?.pipedrive, { type: "text", ph: "Filled from Pipedrive" }))}</div>
@@ -11274,7 +11274,7 @@ function pfRatesHtml() {
   const im = PF.imp || {};
   const hasRates = Boolean(S.labor);
   const rateIn = (k, label, step) => `<label class="pf-f"><span>${label}</span><input class="pf-in" type="number" step="${step || "any"}" data-pfr="rates.${k}" value="${esc(R[k] ?? "")}" /></label>`;
-  return `<header class="sd-head"><div><h1 class="hero-title">Proposal Pro Forma rates</h1><p class="hero-sub">Labor data, technology rates, overhead and profit targets. Super admins only. Saved in the database, never on GitHub.</p></div>
+  return `<header class="sd-head"><div><h1 class="hero-title">Proposal Pro Forma rates</h1></div>
       ${hasRates ? `<div class="hb-headr"><button type="button" class="btn btn-ghost" data-pf-ratesback>${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}Back to proposals</button></div>` : ""}</header>
     <section class="sd-card hb-import"><h3>${hasRates ? "Update from the Excel template" : "Start by importing the Excel template"}</h3>
       <p class="sd-cap">Pick “Template_Proforma_Pricing_Models.xlsx”. This reads the Labor Data tab and the rates from “Original Make Copy From”. You can also bring in the filled-in tabs (like the George Plumb examples) as pro formas.</p>
@@ -11282,11 +11282,11 @@ function pfRatesHtml() {
       ${im.ok ? `<div class="pf-impl"><p><b>${Object.keys(im.parsed.labor).length}</b> labor rows · <b>${Object.keys(im.parsed.rates).length}</b> rates found.</p>${im.parsed.sheets.length ? `<p class="sd-cap">Filled-in tabs found. Tick the ones to bring in as pro formas:</p>${im.parsed.sheets.map((s, i) => `<label class="pf-tog"><input type="checkbox" data-pf-impsheet="${i}"${s.pick ? " checked" : ""} /><span>${esc(s.tab)} <small>· ${esc(s.p.f.client)}</small></span></label>`).join("")}` : ""}
         <div class="hb-imp-act"><button type="button" class="btn btn-primary" data-pf-impsave><span class="btn-text">Save</span><span class="spinner" aria-hidden="true"></span></button></div></div>` : ""}
     </section>
-    ${hasRates ? `<section class="sd-card pf-rates"><h3>Labor data</h3><p class="sd-cap">Per month = salary × (1 + bonus %) × (1 + burden), ÷ 12. Holly and Jeff can't see this in the spreadsheet either.</p>
+    ${hasRates ? `<section class="sd-card pf-rates"><h3>Labor data</h3>
       <table class="pf-t"><thead><tr><th>Role</th><th class="hb-r">Salary</th><th class="hb-r">Bonus %</th><th class="hb-r">Burden</th><th class="hb-r">Per month</th></tr></thead><tbody>
       ${PF_LD.map(([k, n]) => { const r = LD[k] || {}; return `<tr><td>${esc(r.name || n)}</td><td class="hb-r"><input class="pf-in is-sm" type="number" step="any" data-pfr="labor.${k}.salary" value="${esc(r.salary ?? "")}" /></td><td class="hb-r"><input class="pf-in is-xs" type="number" step="any" data-pfr="labor.${k}.bonus" value="${esc(r.bonus ?? "")}" /></td><td class="hb-r"><input class="pf-in is-xs" type="number" step="any" data-pfr="labor.${k}.burden" value="${esc(r.burden ?? "")}" /></td><td class="hb-r"><b data-pfr-out="${k}">${pfMoney(pfLaborMonth(r))}</b></td></tr>`; }).join("")}</tbody></table>
       <h3>Technology, sourcing & overhead</h3><div class="pf-grid pf-grid-4">${rateIn("jeanie", "Jeanie · per call")}${rateIn("geo", "Geofencing · per month")}${rateIn("jazz", "JazzHR · per month")}${rateIn("assess", "Assessments · each")}${rateIn("phone", "Phone lists · each")}${rateIn("indeed", "Indeed · per day")}${rateIn("overhead", "Overhead · % of revenue (0.35 = 35%)")}${rateIn("rebate", "Rebates default (0.06 = 6%)")}${rateIn("gpTarget", "Gross profit target (0.50 = 50%)")}${rateIn("niTarget", "Net income target (0.155 = 15.5%)")}</div>
-      <h3>Role names</h3><p class="sd-cap">Kristin: the PHP recruiter names should become levels that don't need to change. Rename them here once Holly and Jeff decide.</p>
+      <h3>Role names</h3>
       <div class="pf-grid pf-grid-3">${PF_LAB.map(([k, l]) => `<label class="pf-f"><span>${esc(l)}</span><input class="pf-in" type="text" data-pfr="labels.${k}" value="${esc((S.labels || {})[k] || "")}" placeholder="${esc(l)}" /></label>`).join("")}</div>
       <div class="hb-imp-act"><button type="button" class="btn btn-primary" data-pf-ratessave><span class="btn-text">Save rates</span><span class="spinner" aria-hidden="true"></span></button></div></section>` : ""}`;
 }
@@ -11592,7 +11592,7 @@ function pfLinkHtml() {
     return `<tr><td><b>${esc(g.name)}</b><small class="hb-sub">${g.list.map((p) => esc(pfMonthsLabel(p) || "—")).join(" · ")}</small></td>
       <td><select class="pf-in" data-pf-linkpick="${esc(g.key)}"><option value="">Not in Pipedrive / skip</option>${m.map(({ d, sc }) => `<option value="${d.id}"${pick === d.id ? " selected" : ""}>${esc(d.f?.company || d.org || d.t)} · ${esc(d.stage || d.status)}${sc < 1 ? ` (${Math.round(sc * 100)}% match)` : ""}</option>`).join("")}</select></td></tr>`; }).join("");
   const n = Object.values(PF.link.picks).filter(Boolean).length;
-  return `<section class="sd-card pf-link-p"><div class="pf-link-h"><div><h3>Link to Pipedrive</h3><p class="sd-cap">Each proposal is matched to its deal by name. Check the matches, then link. The contact, business type, sales person, start date, client folder and deal link come from Pipedrive. The client name, months and prices stay as they are.</p></div><button type="button" class="hcard-btn" data-pf-linkclose aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button></div>
+  return `<section class="sd-card pf-link-p"><div class="pf-link-h"><div><h3>Link to Pipedrive</h3></div><button type="button" class="hcard-btn" data-pf-linkclose aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button></div>
     ${groups.length ? `<table class="sd-table pf-link-t"><thead><tr><th>Proposal</th><th>Pipedrive deal</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="pf-link-a"><span class="sd-cap">${n} of ${groups.length} will be linked</span><button type="button" class="btn btn-primary" data-pf-linkgo${n ? "" : " disabled"}>Link ${n}</button></div>` : `<p class="sd-cap">Every proposal is already linked.</p>`}</section>`;
 }
@@ -11859,7 +11859,6 @@ function renderVideoCall() {
   if (VC.view === "lobby") {
     root.innerHTML = `<div class="sd vc"><div class="vc-lobby">
       <h1 class="hero-title">Help call</h1>
-      <p class="vc-sub">Talk and share your screen · 1-on-1</p>
       <button type="button" class="btn btn-primary vc-big" data-vc-start>${svgI(vcIcon.screen, 18)}Start a help call</button>
       <div class="vc-or"><span>or join</span></div>
       <form class="vc-join" data-vc-joinform><input id="vc-code" maxlength="6" placeholder="CODE" autocomplete="off" value="${esc(VC.prefill || "")}" aria-label="Call code" /><button type="submit" class="btn btn-ghost">Join</button></form>
