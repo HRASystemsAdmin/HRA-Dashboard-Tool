@@ -6278,3 +6278,23 @@ button.sd-srcbtn:disabled { opacity: .7; }
 .hbs-team-pop .hbs-tm.is-hl .hbs-tm-bar i { background: #2B4A7A; }
 #hbs-asg-wtb.is-bad { color: #C9302C; }
 #hbs-asg-bar i { transition: width .2s ease; }
+.sd-colink { border: 0; background: none; padding: 0; font: inherit; color: var(--navy, #00377F); font-weight: 600; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(0,55,127,.25); text-underline-offset: 3px; transition: text-decoration-color .15s, color .15s; }
+.sd-colink:hover { color: #F26A26; text-decoration-color: currentColor; }
+/* Hot tips · suggested leads from federal contract awards */
+.sdx-aw { margin: 0 0 14px; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: var(--r-md, 10px); background: #fff; box-shadow: var(--shadow-1); }
+.sdx-aw-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.sdx-aw-h h3 { margin: 0; font: 700 14px var(--body); color: var(--ink); display: flex; gap: 8px; align-items: center; }
+.sdx-aw-src { font-size: 12px; color: #6B7C95; }
+.sdx-aw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.sdx-awc { display: grid; gap: 6px; align-content: start; padding: 12px 12px 10px; border: 1px solid #E3E9F1; border-left: 3px solid #0E9F7E; border-radius: 6px; background: #FBFDFC; animation: sdxUp .3s var(--ease-out, ease) both; animation-delay: calc(var(--i) * 40ms); }
+.sdx-awc-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.sdx-awc-top b { font-size: 13.5px; color: var(--ink); line-height: 1.3; }
+.sdx-awc-amt { flex: none; font: 700 14px var(--display); color: #0B7A5E; }
+.sdx-awc-d { margin: 0; font-size: 12.5px; color: #33465F; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sdx-awc-m { margin: 0; font-size: 11.5px; color: #7A8BA3; }
+.sdx-awc-new { font-style: normal; margin-left: 4px; padding: 1px 6px; border-radius: 4px; background: #E7F6F0; color: #0B7A5E; font-weight: 700; font-size: 10.5px; }
+.sdx-awc-a { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.sdx-awc-a .sdx-btn { height: 28px; padding: 0 10px; font-size: 12px; }
+.sdx-awx { margin-left: auto; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid transparent; border-radius: 5px; background: none; color: #8091A8; cursor: pointer; transition: background .15s, color .15s; }
+.sdx-awx:hover { background: #F1F4F8; color: #B42318; }
+.sdx-aw-more { margin-top: 10px; }

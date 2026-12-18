@@ -1,0 +1,10 @@
+{
+  "name": "hra-awards-sync",
+  "private": true,
+  "type": "module",
+  "description": "Reads recent federal contract awards from USAspending.gov (public, free, read only) and saves them as suggested leads for the Staffing desk.",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "firebase-admin": "12.7.0"
+  }
+}
