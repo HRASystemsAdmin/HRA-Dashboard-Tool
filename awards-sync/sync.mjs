@@ -26,8 +26,9 @@ const STATES = (process.env.AWARDS_STATES || "MI,OH").split(",").map((s) => s.tr
 const MIN = Number(process.env.AWARDS_MIN || 1_000_000) || 1_000_000;
 const DAYS = Number(process.env.AWARDS_DAYS || 30) || 30;
 const MAX_NEW = Number(process.env.AWARDS_MAX || 25) || 25;
-const NAICS = (process.env.AWARDS_NAICS || "23,332,333,5413,493,4885").split(",").map((s) => s.trim()).filter(Boolean);
-const NAICS_NAMES = { "23": "Construction", "332": "Metal fabrication", "333": "Machinery & HVAC equipment", "5413": "Engineering & architecture", "493": "Warehousing", "4885": "Freight & logistics" };
+// USAspending only accepts industry (NAICS) codes that are 2, 4 or 6 digits long.
+const NAICS = (process.env.AWARDS_NAICS || "23,3323,3328,3332,3334,3339,5413,4931,4885").split(",").map((s) => s.trim()).filter((c) => /^(\d{2}|\d{4}|\d{6})$/.test(c));
+const NAICS_NAMES = { "23": "Construction", "3323": "Structural metal", "3328": "Metal coating & finishing", "3332": "Industrial machinery", "3334": "HVAC equipment", "3339": "Other machinery", "5413": "Engineering & architecture", "4931": "Warehousing", "4885": "Freight & logistics" };
 const KEEP_DAYS = 60, MAX_CALLS = 40;
 
 function fail(msg) { console.error("✖ " + msg); process.exit(1); }
@@ -89,6 +90,7 @@ const t0 = Date.now();
 try {
   const now = new Date(), from = new Date(now.getTime() - DAYS * 864e5);
   console.log(`Looking for contract awards over $${MIN.toLocaleString("en-US")} in ${STATES.join(", ")} (last ${DAYS} days)`);
+  if (!NAICS.length) fail("No valid industry codes. Each one must be 2, 4 or 6 digits long.");
   console.log(`Industries: ${NAICS.map((c) => NAICS_NAMES[c] || c).join(", ")}`);
   const found = new Map();
   for (const st of STATES) {
