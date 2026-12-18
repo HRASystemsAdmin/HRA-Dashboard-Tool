@@ -11,9 +11,9 @@
    Environment:  FIREBASE_SERVICE_ACCOUNT (the same secret the other syncs use)
    Optional:     AWARDS_STATES  (default "MI,OH")
                  AWARDS_MIN     (default 1000000 = $1M)
-                 AWARDS_DAYS    (default 30: awards with activity in the last 30 days)
+                 AWARDS_MONTHS  (default 4: this month and the 3 before it, e.g. Sep–Dec when run in December)
                  AWARDS_NAICS   (default construction, metal & machinery manufacturing, engineering, warehousing & freight)
-                 AWARDS_MAX     (default 25 new suggestions per run)
+                 AWARDS_MAX     (default 200 suggestions kept)
 
    Modes:  node awards-sync/sync.mjs             read and save
            node awards-sync/sync.mjs --dry-run   read and print what it found, save nothing
@@ -24,12 +24,12 @@ const DRY = process.argv.includes("--dry-run");
 const BASE = (process.env.AWARDS_API_BASE || "https://api.usaspending.gov/api/v2").replace(/\/$/, "");   // override only for local testing
 const STATES = (process.env.AWARDS_STATES || "MI,OH").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 const MIN = Number(process.env.AWARDS_MIN || 1_000_000) || 1_000_000;
-const DAYS = Number(process.env.AWARDS_DAYS || 30) || 30;
-const MAX_NEW = Number(process.env.AWARDS_MAX || 25) || 25;
+const MONTHS = Math.min(12, Math.max(1, Number(process.env.AWARDS_MONTHS || 4) || 4));
+const MAX_KEEP = Number(process.env.AWARDS_MAX || 200) || 200;
 // USAspending only accepts industry (NAICS) codes that are 2, 4 or 6 digits long.
 const NAICS = (process.env.AWARDS_NAICS || "23,3323,3328,3332,3334,3339,5413,4931,4885").split(",").map((s) => s.trim()).filter((c) => /^(\d{2}|\d{4}|\d{6})$/.test(c));
 const NAICS_NAMES = { "23": "Construction", "3323": "Structural metal", "3328": "Metal coating & finishing", "3332": "Industrial machinery", "3334": "HVAC equipment", "3339": "Other machinery", "5413": "Engineering & architecture", "4931": "Warehousing", "4885": "Freight & logistics" };
-const KEEP_DAYS = 60, MAX_CALLS = 40;
+const MAX_CALLS = 60;
 
 function fail(msg) { console.error("✖ " + msg); process.exit(1); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -65,7 +65,7 @@ async function search(state, start, end) {
   for (const [naicsFmt, fields] of [["object", FIELDS_FULL], ["object", FIELDS_MIN], ["array", FIELDS_MIN]]) {
     try {
       const rows = [];
-      for (let page = 1; page <= 3; page++) {
+      for (let page = 1; page <= 5; page++) {
         const r = await post("/search/spending_by_award/", { filters: filters(naicsFmt), fields, sort: "Award Amount", order: "desc", limit: 100, page, subawards: false });
         rows.push(...(r?.results || []));
         if (!r?.page_metadata?.hasNext) break;
@@ -88,8 +88,9 @@ async function firestore() {
 
 const t0 = Date.now();
 try {
-  const now = new Date(), from = new Date(now.getTime() - DAYS * 864e5);
-  console.log(`Looking for contract awards over $${MIN.toLocaleString("en-US")} in ${STATES.join(", ")} (last ${DAYS} days)`);
+  const now = new Date(), from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (MONTHS - 1), 1));   // first day of the oldest month
+  const monthName = (d) => d.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+  console.log(`Looking for contract awards over $${MIN.toLocaleString("en-US")} in ${STATES.join(", ")} (${monthName(from)} – ${monthName(now)})`);
   if (!NAICS.length) fail("No valid industry codes. Each one must be 2, 4 or 6 digits long.");
   console.log(`Industries: ${NAICS.map((c) => NAICS_NAMES[c] || c).join(", ")}`);
   const found = new Map();
@@ -100,29 +101,29 @@ try {
       const gid = r.generated_internal_id || r.internal_id || "", aid = r["Award ID"] || "";
       const id = String(gid || aid).replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 120); if (!id || found.has(id)) continue;
       const base = r["Base Obligation Date"] || "", startD = r["Start Date"] || "";
-      if (base && base < day(new Date(from.getTime() - 7 * 864e5))) continue;   // an old contract that only got a change: not a new award
+      if (base && base < day(from)) continue;   // an old contract that only got a change: not a new award
       const naics = r.NAICS && typeof r.NAICS === "object" ? r.NAICS : { code: r.naics_code || r.NAICS || "", description: r.naics_description || "" };
       found.set(id, { id, aid, co: String(r["Recipient Name"] || "").trim(), amt: Number(r["Award Amount"]) || 0, desc: String(r.Description || "").trim().slice(0, 300),
         agency: r["Awarding Agency"] || "", sub: r["Awarding Sub Agency"] || "", st, city: r["Place of Performance City Code"] || "",
-        start: startD, end: r["End Date"] || "", base, naics: naics.code ? `${naics.code}${naics.description ? " · " + naics.description : ""}` : "",
+        start: startD, end: r["End Date"] || "", base, dt: (base || startD || "").slice(0, 10), naics: naics.code ? `${naics.code}${naics.description ? " · " + naics.description : ""}` : "",
         url: gid ? `https://www.usaspending.gov/award/${encodeURIComponent(gid)}` : "" });
       n++;
     }
     console.log(`  ${st}: ${rows.length} awards read, ${n} kept`);
   }
 
-  // Keep what was found before (for ${KEEP_DAYS} days) so suggestions don't vanish; add up to MAX_NEW new ones, biggest first.
+  // Everything in the window, newest first. Remember when each one was first seen (for the "New" tag).
   const db = DRY ? null : await firestore(); const ref = db?.collection("staffing").doc("awards");
   const old = db ? (await ref.get()).data() : null;
-  const keepAfter = day(new Date(now.getTime() - KEEP_DAYS * 864e5));
-  const prev = (old?.items || []).filter((x) => (x.seen || "") >= keepAfter);
-  const prevIds = new Set(prev.map((x) => x.id));
-  const fresh = [...found.values()].filter((x) => x.co && !prevIds.has(x.id)).sort((a, b) => b.amt - a.amt).slice(0, MAX_NEW).map((x) => ({ ...x, seen: day(now) }));
-  const items = [...fresh, ...prev].slice(0, 150);
-  console.log(`New suggestions: ${fresh.length} · kept from earlier runs: ${prev.length}`);
-  if (DRY) { for (const x of fresh.slice(0, 15)) console.log(`  $${Math.round(x.amt).toLocaleString("en-US")} · ${x.co} · ${x.st} · ${x.agency}`); console.log("Preview only: nothing was saved."); }
+  const seenBefore = new Map((old?.items || []).map((x) => [x.id, x.seen]));
+  const items = [...found.values()].filter((x) => x.co).map((x) => ({ ...x, seen: seenBefore.get(x.id) || day(now) }))
+    .sort((a, b) => String(b.dt).localeCompare(String(a.dt)) || b.amt - a.amt).slice(0, MAX_KEEP);
+  const byMonth = {}; for (const x of items) { const m = (x.dt || "").slice(0, 7) || "unknown"; byMonth[m] = (byMonth[m] || 0) + 1; }
+  console.log(`Awards by month: ${Object.entries(byMonth).sort((a, b) => b[0].localeCompare(a[0])).map(([m, n]) => `${m} ${n}`).join(" · ") || "none"}`);
+  console.log(`New since the last run: ${items.filter((x) => !seenBefore.has(x.id)).length}`);
+  if (DRY) { for (const x of items.slice(0, 20)) console.log(`  ${x.dt} · $${Math.round(x.amt).toLocaleString("en-US")} · ${x.co} · ${x.st} · ${x.agency}`); console.log("Preview only: nothing was saved."); }
   else {
-    const doc = { items, states: STATES, min: MIN, naics: NAICS.map((c) => NAICS_NAMES[c] || c), savedAt: now.toISOString() };
+    const doc = { items, states: STATES, min: MIN, months: MONTHS, from: day(from), naics: NAICS.map((c) => NAICS_NAMES[c] || c), savedAt: now.toISOString() };
     const hash = crypto.createHash("sha1").update(JSON.stringify(items)).digest("hex");
     if (old?.hash === hash) { await ref.set({ checkedAt: doc.savedAt }, { merge: true }); console.log("Nothing new since the last run (no data written)."); }
     else { await ref.set({ ...doc, hash, checkedAt: doc.savedAt }); console.log("Saved to the Staffing desk (Hot tips → Suggested leads)."); }

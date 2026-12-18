@@ -2693,6 +2693,20 @@ function peopleList() {
     return { email: e, name: p?.name || nameFromEmail(e), uid: p?.uid, role: OWNERS.includes(e) && SUPERS.includes(e) && ADMINS.includes(e) && state.isOwner ? "owner" : SUPERS.includes(e) && ADMINS.includes(e) ? "super" : ADMINS.includes(e) ? "admin" : "member", hasProfile: Boolean(p) };
   }).sort((a, b) => ({ super: 0, admin: 1, member: 2 }[a.role] - { super: 0, admin: 1, member: 2 }[b.role]) || a.name.localeCompare(b.name));
 }
+function sjAwardsRow() {   // Staffing desk → Hot tips → Suggested leads (federal contract awards): only you, or shared with Ryan
+  if (!SDL.loaded) { sdLoadLive().then(() => { if (currentTool === "super") renderSuper(); }); return ""; }
+  const on = SDL.edits.awards_share?.on === true;
+  return `<div class="su-tool"><span class="su-tool-ico">${svgI('<path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6"/>')}</span>
+    <span class="su-tool-text"><strong>Suggested leads (contract awards)</strong><small>Show = Ryan sees them in Hot tips too. Locked in the database too.</small></span>
+    <div class="su-seg" role="radiogroup" aria-label="Suggested leads for Ryan"><button type="button" role="radio" aria-checked="${on}" class="${on ? "is-on" : ""} m-all" data-sjaw="on">Show</button><button type="button" role="radio" aria-checked="${!on}" class="${!on ? "is-on" : ""} m-off" data-sjaw="off">Hide</button></div></div>`;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target instanceof Element ? e.target.closest("[data-sjaw]") : null; if (!b || !state.isOwner) return;
+  const on = b.dataset.sjaw === "on"; if ((SDL.edits.awards_share?.on === true) === on) return;
+  const rec = { on, by: state.user?.name || "", at: new Date().toISOString() };
+  try { await state.store.saveStaffingEdit("awards_share", rec); SDL.edits.awards_share = rec; SD.data = null; renderSuper(); toast(on ? "Suggested leads: Ryan can see them" : "Suggested leads: only you", "var(--s-done)"); }
+  catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); }
+});
 function renderSuper() {
   const root = $("#super-root"); if (!root || !state.isSuper) return;
   const people = peopleList();
@@ -2708,7 +2722,7 @@ function renderSuper() {
         <div class="su-card-head"><h2><span class="su-sj-badge">J</span>Super J admin</h2><p>Only you see this. Choose what ${esc(whoElse)} can see as super admin${otherSupers.length === 1 ? "" : "s"}. You always see everything.</p></div>
         <div class="sj-viewas"><span><strong>View as</strong><small>See the dashboard the way others do. A bar at the bottom lets you switch or exit anytime.</small></span>
           <div class="sj-va-btns">${VIEWAS.map(([k, l, d]) => `<button type="button" data-viewas="${k}" title="${esc(d)}"><b>${esc(l)}</b><small>${esc(d)}</small></button>`).join("")}</div></div>
-        <div class="su-tools">${SJ_ITEMS.map(([k, label, hint]) => { const hid = Boolean(SJ.hide[k]); return `
+        <div class="su-tools">${sjAwardsRow()}${SJ_ITEMS.map(([k, label, hint]) => { const hid = Boolean(SJ.hide[k]); return `
           <div class="su-tool">
             <span class="su-tool-ico">${svgI(hid ? '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.5 9.5 6-.5.8-1.6 2.2-3.1 3.5M6.6 7.6C4.7 8.9 3.2 10.8 2.5 12c1 1.5 4.5 6 9.5 6 1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>' : '<path d="M2.5 12c1-1.5 4.5-6 9.5-6s8.5 4.5 9.5 6c-1 1.5-4.5 6-9.5 6s-8.5-4.5-9.5-6z"/><circle cx="12" cy="12" r="3"/>', 19)}</span>
             <span class="su-tool-text"><strong>${esc(label)}</strong><small>${esc(hint)}</small></span>
@@ -9845,20 +9859,32 @@ function sdxTips() {
     : `<div class="sdx-empty"><p>${all.length ? "No tips match this filter." : "No hot tips yet."}</p>${all.length ? "" : sdxNew("tip", "Add the first hot tip")}</div>`}</section>`;
 }
 /* ---------- Suggested leads: federal contract awards (USAspending.gov, read by awards-sync) ---------- */
-const sdxCoName = (s) => { const t = String(s || "").trim(); if (t !== t.toUpperCase()) return t; return t.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\b(Llc|Inc|Lp|Llp|Pc|Pllc|Usa|Us|Hvac|Jv|Ii|Iii)\b/g, (m) => m.toUpperCase()).replace(/\bCo\b/g, "Co."); };
+const sdxCoName = (s) => { const t = String(s || "").trim(); if (t !== t.toUpperCase()) return t; return t.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\b(Llc|Lp|Llp|Pc|Pllc|Usa|Hvac|Jv|Ii|Iii)\b/g, (m) => m.toUpperCase()).replace(/\bCo\b/g, "Co."); };
 const sdxMoneyShort = (n) => (n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : `$${Math.round(n / 1e3)}K`);
-function sdxAwards() { const done = (x) => SDL.edits["aw_" + x.id]; return (SDL.a?.items || []).filter((x) => !done(x)).sort((a, b) => String(b.seen).localeCompare(String(a.seen)) || b.amt - a.amt); }
-function sdxAwardsHtml() {
-  if (!state.isOwner) return "";   // Super J admin only (the data itself is also locked to Super J in firestore.rules)
-  const list = sdxAwards(); if (!list.length) return "";
-  const show = SDX.awAll ? list : list.slice(0, 4), wk = sdLocalDay(new Date(Date.now() - 7 * 864e5));
-  return `<section class="sdx-aw"><div class="sdx-aw-h"><h3>Suggested leads <span class="sd-count">${list.length}</span></h3><span class="sdx-aw-src">Federal contract awards · ${esc((SDL.a.states || []).join(", "))} · over ${sdxMoneyShort(SDL.a.min || 1e6)}</span></div>
-    <div class="sdx-aw-grid">${show.map((x, i) => `<article class="sdx-awc" style="--i:${i}">
+const sdxAwOn = () => state.isOwner || SDL.edits.awards_share?.on === true;   // Super J admin, or shared with Ryan from Super admin
+const sdxAwMonth = (x) => String(x.dt || x.base || x.start || x.seen || "").slice(0, 7);
+const sdxMonthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+function sdxAwards() { const done = (x) => SDL.edits["aw_" + x.id]; return (SDL.a?.items || []).filter((x) => !done(x)).sort((a, b) => String(b.dt || "").localeCompare(String(a.dt || "")) || b.amt - a.amt); }
+function sdxAwCard(x, i, dismissed) {
+  return `<article class="sdx-awc${dismissed ? " is-dis" : ""}" style="--i:${i}">
       <div class="sdx-awc-top"><b>${esc(sdxCoName(x.co))}</b><span class="sdx-awc-amt">${sdxMoneyShort(x.amt)}</span></div>
       <p class="sdx-awc-d">${esc(x.desc ? x.desc.charAt(0) + x.desc.slice(1).toLowerCase() : "")}</p>
-      <p class="sdx-awc-m">${esc([x.sub || x.agency, x.st, x.start ? "starts " + sdDay(sdxD(x.start)) : ""].filter(Boolean).join(" · "))}${x.seen >= wk ? ` <em class="sdx-awc-new">New</em>` : ""}</p>
-      <div class="sdx-awc-a">${sdxBtn("Add as hot tip", `data-sdx-awadd="${esc(x.id)}"`, "primary")}${x.url ? `<a class="sdx-btn is-ghost" href="${esc(x.url)}" target="_blank" rel="noopener">Award record</a>` : ""}<button type="button" class="sdx-awx" data-sdx-awdis="${esc(x.id)}" aria-label="Dismiss ${esc(sdxCoName(x.co))}" title="Dismiss">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button></div>
-    </article>`).join("")}</div>
+      <p class="sdx-awc-m">${esc([x.sub || x.agency, x.st, x.dt ? "awarded " + sdDay(sdxD(x.dt)) : x.start ? "starts " + sdDay(sdxD(x.start)) : ""].filter(Boolean).join(" · "))}${!dismissed && x.seen >= sdLocalDay(new Date(Date.now() - 7 * 864e5)) ? ` <em class="sdx-awc-new">New</em>` : ""}</p>
+      <div class="sdx-awc-a">${dismissed ? sdxBtn("Restore", `data-sdx-awres="${esc(x.id)}"`, "ghost") : sdxBtn("Add as hot tip", `data-sdx-awadd="${esc(x.id)}"`, "primary")}${x.url ? `<a class="sdx-btn is-ghost" href="${esc(x.url)}" target="_blank" rel="noopener">Award record</a>` : ""}${dismissed ? "" : `<button type="button" class="sdx-awx" data-sdx-awdis="${esc(x.id)}" aria-label="Dismiss ${esc(sdxCoName(x.co))}" title="Dismiss">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</div>
+    </article>`;
+}
+function sdxAwardsHtml() {
+  if (!sdxAwOn() || !SDL.a) return "";
+  const all = sdxAwards(), dis = (SDL.a.items || []).filter((x) => SDL.edits["aw_" + x.id]?.status === "dismissed");
+  const now = new Date(), cur = sdxMonthKey(now), n = SDL.a.months || 4;
+  const months = Array.from({ length: n }, (_, i) => sdxMonthKey(new Date(now.getFullYear(), now.getMonth() - i, 1)));
+  if (!months.includes(SDX.awM)) SDX.awM = cur;
+  const mName = (k) => new Date(k + "-15T12:00").toLocaleDateString("en-US", { month: "long" });
+  const list = SDX.awDis ? dis : all.filter((x) => sdxAwMonth(x) === SDX.awM), show = SDX.awAll ? list : list.slice(0, 4);
+  return `<section class="sdx-aw"><div class="sdx-aw-h"><h3>Suggested leads <span class="sd-count">${all.length}</span></h3><span class="sdx-aw-src">Federal contract awards · ${esc((SDL.a.states || []).join(", "))} · over ${sdxMoneyShort(SDL.a.min || 1e6)}${state.isOwner ? ` · ${SDL.edits.awards_share?.on ? "shared with Ryan" : "only you"}` : ""}</span></div>
+    <div class="sdx-aw-bar"><div class="sdx-seg" role="tablist" aria-label="Month">${months.map((k) => { const c = all.filter((x) => sdxAwMonth(x) === k).length; return `<button type="button" role="tab" aria-selected="${!SDX.awDis && SDX.awM === k}" class="${!SDX.awDis && SDX.awM === k ? "is-on" : ""}${k === cur ? " is-hot" : ""}" data-sdx-awm="${k}">${mName(k)}${k === cur ? ` <em>Hot</em>` : ""} <span>${c}</span></button>`; }).join("")}</div>
+      ${dis.length || SDX.awDis ? `<button type="button" class="sd-link" data-sdx-awdisv>${SDX.awDis ? "Back to suggestions" : `Show dismissed (${dis.length})`}</button>` : ""}</div>
+    ${list.length ? `<div class="sdx-aw-grid">${show.map((x, i) => sdxAwCard(x, i, SDX.awDis)).join("")}</div>` : `<p class="sdx-aw-none">${SDX.awDis ? "Nothing dismissed." : `No new awards in ${mName(SDX.awM)} yet.`}</p>`}
     ${list.length > 4 ? `<button type="button" class="sd-link sdx-aw-more" data-sdx-awall>${SDX.awAll ? "Show fewer" : `Show all ${list.length}`}</button>` : ""}</section>`;
 }
 function sdxTipCard(r, top, grid) {
@@ -10147,7 +10173,10 @@ document.addEventListener("click", async (e) => {
   const vs = t.closest("[data-sdx-visst]"); if (vs) { sdxPatch(vs.dataset.rid, { status: vs.dataset.sdxVisst }, "Visit updated"); return; }
   const nb = t.closest("[data-sdx-note]"); if (nb) { const id = nb.dataset.sdxNote, ta = document.querySelector(`[data-sdx-notetxt="${CSS.escape(id)}"]`), txt = ta?.value.trim(); if (!txt) { ta?.focus(); return; } const r = SDL.edits[id]; sdxPatch(id, { notes: [...(r.notes || []), { t: txt, by: sdxMe(), at: new Date().toISOString() }] }, "Note added"); return; }
   const fp = t.closest("[data-sdx-fpick], [data-sdx-fnew]"); if (fp) { sdxSetPick(fp.closest(".sd-csel"), fp.hasAttribute("data-sdx-fnew") ? fp.dataset.val : fp.dataset.sdxFpick); sdCselClose(); return; }
-  const aa = state.isOwner && t.closest("[data-sdx-awadd]"); if (aa) { const x = (SDL.a?.items || []).find((y) => y.id === aa.dataset.sdxAwadd); if (!x) return; sdxOpenForm("tip", { company: sdxCoName(x.co), need: `Won a ${sdxMoneyShort(x.amt)} federal contract${x.desc ? ": " + x.desc.charAt(0) + x.desc.slice(1).toLowerCase() : ""}${x.start ? ` (starts ${sdDay(sdxD(x.start))})` : ""}`, source: `Contract award · ${x.sub || x.agency}`, owner: SDX_TEAM.find((n) => sdxFirst(n) === sdxFirst(sdxMe())) || SDX_TEAM[0], stage: "New", note0: x.url ? `Award record: ${x.url}` : "", _award: x.id }); return; }
+  const am = t.closest("[data-sdx-awm]"); if (am) { SDX.awM = am.dataset.sdxAwm; SDX.awDis = false; SDX.awAll = false; renderStaffing(); return; }
+  if (t.closest("[data-sdx-awdisv]")) { SDX.awDis = !SDX.awDis; SDX.awAll = false; renderStaffing(); return; }
+  const ar = t.closest("[data-sdx-awres]"); if (ar) { const id = "aw_" + ar.dataset.sdxAwres; try { await state.store.deleteStaffingEdit(id); delete SDL.edits[id]; if (!(SDL.a?.items || []).some((x) => SDL.edits["aw_" + x.id]?.status === "dismissed")) SDX.awDis = false; SD.data = null; renderStaffing(); toast("Restored", "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); } return; }
+  const aa = sdxAwOn() && t.closest("[data-sdx-awadd]"); if (aa) { const x = (SDL.a?.items || []).find((y) => y.id === aa.dataset.sdxAwadd); if (!x) return; sdxOpenForm("tip", { company: sdxCoName(x.co), need: `Won a ${sdxMoneyShort(x.amt)} federal contract${x.desc ? ": " + x.desc.charAt(0) + x.desc.slice(1).toLowerCase() : ""}${x.start ? ` (starts ${sdDay(sdxD(x.start))})` : ""}`, source: `Contract award · ${x.sub || x.agency}`, owner: SDX_TEAM.find((n) => sdxFirst(n) === sdxFirst(sdxMe())) || SDX_TEAM[0], stage: "New", note0: x.url ? `Award record: ${x.url}` : "", _award: x.id }); return; }
   const ad = t.closest("[data-sdx-awdis]"); if (ad) { const id = "aw_" + ad.dataset.sdxAwdis, rec = { type: "awd", status: "dismissed", by: sdxMe(), at: new Date().toISOString() }; try { await state.store.saveStaffingEdit(id, rec); SDL.edits[id] = rec; SD.data = null; renderStaffing(); toast("Dismissed", "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); } return; }
   if (t.closest("[data-sdx-awall]")) { SDX.awAll = !SDX.awAll; renderStaffing(); return; }
   const tf = t.closest("[data-sdx-tipf]"); if (tf) { SDX.tipF = tf.dataset.sdxTipf; renderStaffing(); return; }
