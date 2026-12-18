@@ -9170,7 +9170,7 @@ function renderStaffing() {
     <nav class="sd-tabs" role="tablist" aria-label="Staffing desk sections">
       ${SD_TABS.map(([k, l]) => `<button type="button" role="tab" class="sd-tab${SD.tab === k ? " is-on" : ""}" data-sd-tab="${k}" aria-selected="${SD.tab === k}">${l}${k === "subs" ? `<span class="sd-tcount">${v.subs.filter((s) => sdInPeriod(s.sent)).length}</span>` : k === "jobs" ? `<span class="sd-tcount">${v.jobs.filter((j) => j.status === "Open").length}</span>` : k === "tips" ? `<span class="sd-tcount">${sdxRecs("tip").filter(sdxTipOpen).length}</span>` : ""}</button>`).join("")}
     </nav>${SD.hist.length ? `<button type="button" class="sdx-tback" data-sd-tback>${svgI('<path d="M15 6l-6 6 6 6"/>', 15)}Back to ${esc((SD_TABS.find(([k]) => k === SD.hist.at(-1)) || [, "previous"])[1])}</button>` : ""}`;
-  const body = { overview: sdOverview, tips: sdxTips, ends: sdxEnds, visits: sdxVisits, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, cands: sdCands, subs: sdSubs, ivs: sdIvs, starts: sdStarts, docs: sdDocs, reports: sdReports }[SD.tab](v);
+  const body = { overview: sdOverview, tips: () => sdxTips(false), ends: sdxEnds, visits: sdxVisits, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, cands: sdCands, subs: sdSubs, ivs: sdIvs, starts: sdStarts, docs: sdDocs, reports: sdReports }[SD.tab](v);
   root.innerHTML = `<div class="sd${SD.animate ? " is-anim" : ""}">${head}<div class="sd-body" data-sd-body="${SD.tab}">${body}</div></div>`;
   if (SD.animate) sdCountUp(root);
   SD.animate = false;
@@ -9837,7 +9837,8 @@ function sdxMetricsHtml() {
 /* ---------- Hot tips ---------- */
 const sdxTipOpen = (r) => r.stage !== "Won" && r.stage !== "Lost";
 const sdxTipDue = (r) => sdxTipOpen(r) && r.follow && sdxDays(sdxD(r.follow)) <= 0;
-function sdxTips(compact) {   // the Hot tips tab, and (compact) the top of the Overview, where Ryan starts his day
+function sdxTips(compact) {   // compact must be exactly true
+  compact = compact === true;   // the Hot tips tab, and (compact) the top of the Overview, where Ryan starts his day
   const all = sdxRecs("tip").sort((a, b) => String(b.created || b.at).localeCompare(String(a.created || a.at)));
   const me = sdxMe();
   const F = { open: ["Open", sdxTipOpen], mine: ["Tagged to me", (r) => (r.tags || []).includes(me) || sdxFirst(r.owner) === sdxFirst(me)], due: ["Follow-up due", sdxTipDue], won: ["Won", (r) => r.stage === "Won"], lost: ["Lost", (r) => r.stage === "Lost"], all: ["All", () => true] };
@@ -9845,19 +9846,19 @@ function sdxTips(compact) {   // the Hot tips tab, and (compact) the top of the 
   const found = all.filter(F[SDX.tipF][1]).filter((r) => !q || `${r.company} ${r.need} ${r.cname} ${r.source} ${(r.tags || []).join(" ")}`.toLowerCase().includes(q));
   const list = compact ? found.slice(0, 5) : found;
   const stages = SDX_TIP_ST.map((s) => [s, all.filter((r) => r.stage === s).length]);
-  return `<div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${SDX.tipF === k ? " is-on" : ""}" data-sdx-tipf="${k}">${l}<span>${all.filter(fn).length}</span></button>`).join("")}</div>
-    <div class="sdx-tools-r"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="sd-q" type="search" placeholder="Search tips…" value="${esc(SD.q)}" autocomplete="off" /></label>${sdxNew("tip", "New hot tip")}</div></div>
+  return `<div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${!compact && SDX.tipF === k ? " is-on" : ""}" data-sdx-tipf="${k}"${compact ? ` data-sdx-tipgo` : ""}>${l}<span>${all.filter(fn).length}</span></button>`).join("")}</div>
+    <div class="sdx-tools-r"><label class="sd-search">${svgI(SD_I.search, 16)}<input ${compact ? `data-sdx-tipsearch` : `id="sd-q"`} type="search" placeholder="Search tips…" value="${compact ? "" : esc(SD.q)}" autocomplete="off" /></label>${sdxNew("tip", "New hot tip")}</div></div>
   
   ${sdxAwardsHtml()}
   <section class="sdx-stages">${stages.map(([s, n]) => `<div class="tone-${SDX_TIP_TONE[s]}"><b>${n}</b><span>${esc(s)}</span></div>`).join("")}</section>
-  <section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table">
+  ${compact ? "" : `<section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table">
     <thead><tr><th>Company</th><th>What they need</th><th>Contact</th><th>From</th><th>Owner · tagged</th><th>Stage</th><th>Follow-up</th></tr></thead>
     <tbody>${list.map((r) => { const fd = sdxD(r.follow), dd = sdxDays(fd); return `<tr data-sd-open="tip:${r._id}" tabindex="0">
       <td><b>${esc(r.company || "—")}</b></td><td class="sdx-clip">${esc(r.need || "")}</td><td>${esc(r.cname || "")}${r.cphone ? `<br><span class="sd-muted">${esc(r.cphone)}</span>` : ""}</td><td><span class="sd-muted">${esc(r.source || "")}</span></td>
       <td>${esc(sdxFirst(r.owner || r.by))}${(r.tags || []).length ? ` <span class="sd-muted">→ ${esc(r.tags.map(sdxFirst).join(", "))}</span>` : ""}</td>
       <td>${sdChip(r.stage || "New", SDX_TIP_TONE[r.stage || "New"])}</td>
       <td class="sd-nowrap">${fd ? `<span class="sd-due tone-${sdxTipOpen(r) && dd < 0 ? "red" : sdxTipOpen(r) && dd === 0 ? "amber" : "gray"}">${sdDay(fd)}${sdxTipOpen(r) && dd < 0 ? ` · ${-dd}d late` : dd === 0 ? " · today" : ""}</span>` : `<span class="sd-muted">—</span>`}</td></tr>`; }).join("")}</tbody></table></div>`
-    : `<div class="sdx-empty"><p>${all.length ? "No tips match this filter." : "No hot tips yet."}</p>${all.length ? "" : sdxNew("tip", "Add the first hot tip")}</div>`}${compact && found.length > list.length ? `<div class="sdx-seeall"><button type="button" class="sd-link" data-sd-go="tips">See all ${found.length} tips</button></div>` : ""}</section>`;
+    : `<div class="sdx-empty"><p>${all.length ? "No tips match this filter." : "No hot tips yet."}</p>${all.length ? "" : sdxNew("tip", "Add the first hot tip")}</div>`}</section>`}`;
 }
 /* ---------- Suggested leads: federal contract awards (USAspending.gov, read by awards-sync) ---------- */
 const sdxCoName = (s) => { const t = String(s || "").trim(); if (t !== t.toUpperCase()) return t; return t.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\b(Llc|Lp|Llp|Pc|Pllc|Usa|Hvac|Jv|Ii|Iii)\b/g, (m) => m.toUpperCase()).replace(/\bCo\b/g, "Co."); };
@@ -10194,10 +10195,15 @@ document.addEventListener("click", async (e) => {
   const aa = sdxAwOn() && t.closest("[data-sdx-awadd]"); if (aa) { const x = (SDL.a?.items || []).find((y) => y.id === aa.dataset.sdxAwadd); if (!x) return; sdxOpenForm("tip", { company: sdxCoName(x.co), need: `Won a ${sdxMoneyShort(x.amt)} federal contract${x.desc ? ": " + x.desc.charAt(0) + x.desc.slice(1).toLowerCase() : ""}${x.start ? ` (starts ${sdDay(sdxD(x.start))})` : ""}`, source: `Contract award · ${x.sub || x.agency}`, owner: SDX_TEAM.find((n) => sdxFirst(n) === sdxFirst(sdxMe())) || SDX_TEAM[0], stage: "New", note0: x.url ? `Award record: ${x.url}` : "", _award: x.id }); return; }
   const ad = t.closest("[data-sdx-awdis]"); if (ad) { const id = "aw_" + ad.dataset.sdxAwdis, rec = { type: "awd", status: "dismissed", by: sdxMe(), at: new Date().toISOString() }; try { await state.store.saveStaffingEdit(id, rec); SDL.edits[id] = rec; SD.data = null; renderStaffing(); toast("Dismissed", "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); } return; }
   if (t.closest("[data-sdx-awall]")) { SDX.awAll = !SDX.awAll; renderStaffing(); return; }
-  const tf = t.closest("[data-sdx-tipf]"); if (tf) { SDX.tipF = tf.dataset.sdxTipf; renderStaffing(); return; }
+  const tf = t.closest("[data-sdx-tipf]"); if (tf) { SDX.tipF = tf.dataset.sdxTipf; if (tf.hasAttribute("data-sdx-tipgo")) { sdGo("tips"); return; } renderStaffing(); return; }
   const jf = t.closest("[data-sdx-jof]"); if (jf) { SDX.joF = jf.dataset.sdxJof; renderStaffing(); return; }
   const mp = t.closest("[data-sdx-mp]"); if (mp) { SD.mp = mp.dataset.sdxMp; SD.animate = true; renderStaffing(); return; }
   const tb = t.closest("[data-sd-tback]"); if (tb) { const prev = SD.hist.pop(); if (prev) { SD.tab = prev; SD.q = ""; SD.animate = true; renderStaffing(); } return; }
+});
+document.addEventListener("input", (e) => {   // Overview search: jump to the Hot tips tab and keep typing there
+  const el = e.target instanceof Element && e.target.matches("[data-sdx-tipsearch]") ? e.target : null; if (!el) return;
+  const v = el.value; sdGo("tips"); SD.q = v; renderStaffing();
+  const q = document.getElementById("sd-q"); if (q) { q.focus(); q.setSelectionRange(v.length, v.length); }
 });
 document.addEventListener("submit", (e) => { const f = e.target; if (f instanceof HTMLFormElement && f.matches("[data-sdx-form]")) { e.preventDefault(); sdxSubmit(f); } });
 document.addEventListener("input", (e) => {   // client picker inside forms: offer "use as a new company"
