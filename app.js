@@ -9544,7 +9544,7 @@ function sdCardHtml(key) {
     const grp = [["Open", (j) => j.status === "Open"], ["Needs update", (j) => j.status === "Needs update"], ["On hold", (j) => j.status === "On hold"], ["Closed / filled", (j) => j.status === "Closed" || j.status === "Filled"]].map(([l, fn]) => [l, jobs.filter(fn)]).filter(([, l]) => l.length);
     const pre = { client: c.name };
     return top(initials(c.name), c.name, `${esc([c.city, c.state].filter(Boolean).join(", ") || "Client")} · one company record for every service`, `${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}${done ? sdChip(`${done} visit${done === 1 ? "" : "s"}`, "green") : ""}`)
-      + `<div class="sdx-actions is-top">${sdxNewJo("New job order", pre)}${sdxNew("vis", "Log a visit", pre, "ghost")}${sdxNew("con", "Add contact", pre, "ghost")}</div>`
+      + `<div class="sdx-actions is-top">${sdxNewJo("New job order", pre)}${sdxNew("vis", "Log a visit", pre, "ghost")}${sdxNew("con", "Add contact", pre, "ghost")}</div>` + sdxLookHtml(c.name, [c.city, c.state].filter(Boolean).join(", "))
       + `<div class="sd-owners">${["RPO", "RS4TW", "JS4TW"].map((p) => `<div class="${c.owners[p] ? "" : "is-off"}">${sdPartTag(p)}<b>${esc(c.owners[p] || "No owner")}</b><small>${((n) => `${n} deal${n === 1 ? "" : "s"}`)(opps.filter((o) => o.part === p).length)} · ${((n) => `${n} job order${n === 1 ? "" : "s"}`)(jobs.filter((j) => j.part === p).length)}</small></div>`).join("")}</div>`
       + `<div class="sd-mini"><h4>Contacts <span class="sd-muted">${c.contacts.length || ""}</span></h4>${c.contacts.map((p) => `<div class="sdx-ct"><span class="sd-csel-av">${esc(initials(p.name))}</span><span class="sdx-ct-t"><b>${esc(p.name)}</b><small>${esc(p.role || (p.em || p.ph ? "" : p.title) || "")}${p.src ? ` · ${esc(p.src)}` : ""}</small><span class="sdx-ct-l">${sdxEmailA(p.em, c.name)}${sdxPhoneA(p.ph)}</span></span>${sdxBtn("+ Job order", `data-sdx-wnew data-pre="${sdxPre({ client: c.name, contact: p.name })}"`, "ghost")}</div>`).join("") || `<p class="sd-muted">None yet. Run the Pipedrive sync, or add one.</p>`}</div>`
       + `<div class="sd-mini"><h4>Job orders <span class="sd-muted">${jobs.length || ""}</span></h4>${grp.map(([l, list]) => `<p class="sdx-sub">${esc(l)} · ${list.length}</p>${list.map((j) => `<button type="button" class="sd-sg-row" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><span class="sd-muted">${esc(j.owner)} · ${j.status} · ${j.days}d</span></button>`).join("")}`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
@@ -9865,11 +9865,25 @@ const sdxAwOn = () => state.isOwner || SDL.edits.awards_share?.on === true;   //
 const sdxAwMonth = (x) => String(x.dt || x.base || x.start || x.seen || "").slice(0, 7);
 const sdxMonthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 function sdxAwards() { const done = (x) => SDL.edits["aw_" + x.id]; return (SDL.a?.items || []).filter((x) => !done(x)).sort((a, b) => String(b.dt || "").localeCompare(String(a.dt || "")) || b.amt - a.amt); }
+/* "Look up" links: open public search pages in a new tab. Nothing is read or collected automatically. */
+const sdxCoQ = (n) => String(n || "").replace(/,?\s+\b(llc|l\.l\.c\.|inc\.?|incorporated|co\.?|corp\.?|corporation|company|ltd\.?|lp|llp|pllc|pc)\b\.?/gi, "").replace(/\s+/g, " ").trim();
+function sdxLookHtml(name, where) {
+  const q = sdxCoQ(name); if (!q) return "";
+  const enc = encodeURIComponent, loc = String(where || "").trim();
+  const links = [
+    ["Indeed", `https://www.indeed.com/jobs?q=${enc(`"${q}"`)}${loc ? `&l=${enc(loc)}` : ""}`],
+    ["LinkedIn jobs", `https://www.linkedin.com/jobs/search/?keywords=${enc(q)}`],
+    ["Google jobs", `https://www.google.com/search?q=${enc(`${q} jobs`)}`],
+    ["Website & phone", `https://www.google.com/search?q=${enc(`${q}${loc ? " " + loc : ""}`)}`]
+  ];
+  return `<div class="sdx-look"><span>Look up</span>${links.map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(l)}${svgI(SD_I.ext, 11)}</a>`).join("")}</div>`;
+}
 function sdxAwCard(x, i, dismissed) {
   return `<article class="sdx-awc${dismissed ? " is-dis" : ""}" style="--i:${i}">
       <div class="sdx-awc-top"><b>${esc(sdxCoName(x.co))}</b><span class="sdx-awc-amt">${sdxMoneyShort(x.amt)}</span></div>
       <p class="sdx-awc-d">${esc(x.desc ? x.desc.charAt(0) + x.desc.slice(1).toLowerCase() : "")}</p>
       <p class="sdx-awc-m">${esc([x.sub || x.agency, x.st, x.dt ? "awarded " + sdDay(sdxD(x.dt)) : x.start ? "starts " + sdDay(sdxD(x.start)) : ""].filter(Boolean).join(" · "))}${!dismissed && x.seen >= sdLocalDay(new Date(Date.now() - 7 * 864e5)) ? ` <em class="sdx-awc-new">New</em>` : ""}</p>
+      ${dismissed ? "" : sdxLookHtml(x.co, x.st)}
       <div class="sdx-awc-a">${dismissed ? sdxBtn("Restore", `data-sdx-awres="${esc(x.id)}"`, "ghost") : sdxBtn("Add as hot tip", `data-sdx-awadd="${esc(x.id)}"`, "primary")}${x.url ? `<a class="sdx-btn is-ghost" href="${esc(x.url)}" target="_blank" rel="noopener">Award record</a>` : ""}${dismissed ? "" : `<button type="button" class="sdx-awx" data-sdx-awdis="${esc(x.id)}" aria-label="Dismiss ${esc(sdxCoName(x.co))}" title="Dismiss">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</div>
     </article>`;
 }
@@ -9890,7 +9904,7 @@ function sdxAwardsHtml() {
 function sdxTipCard(r, top, grid) {
   const fd = sdxD(r.follow), dd = sdxDays(fd);
   return top(initials(r.company || "?"), r.company || "Hot tip", `Hot tip · added ${sdAgo(sdxD(r.created || r.at))}${r.by ? " by " + esc(sdxFirst(r.by)) : ""}`, `${sdChip(r.stage || "New", SDX_TIP_TONE[r.stage || "New"])}${r.lost && r.stage === "Lost" ? sdChip(r.lost, "gray") : ""}${r.jo ? sdChip("Job order " + r.jo, "green") : ""}`)
-    + `<div class="sdx-need">${esc(r.need || "")}</div>`
+    + `<div class="sdx-need">${esc(r.need || "")}</div>` + sdxLookHtml(r.company, "")
     + grid([["Contact", esc([r.cname, r.ctitle].filter(Boolean).join(" · "))], ["Phone", sdxPhoneA(r.cphone)], ["Email", sdxEmailA(r.cemail, r.company)], ["From", esc(r.source || "")], ["Owner", esc(r.owner || r.by || "")], ["Tagged", esc((r.tags || []).join(", "))], ["Follow-up", fd ? `<span class="sd-due tone-${sdxTipOpen(r) && dd < 0 ? "red" : dd === 0 ? "amber" : "gray"}">${sdDay(fd)}${sdxTipOpen(r) && dd < 0 ? ` · ${-dd}d late` : dd === 0 ? " · today" : ""}</span>` : ""]])
     + `<div class="sdx-box"><h4>Stage</h4><div class="sdx-seg is-wrap">${SDX_TIP_ST.map((s) => `<button type="button" class="${(r.stage || "New") === s ? "is-on" : ""}" data-sdx-tipst="${esc(s)}" data-rid="${esc(r._id)}">${esc(s)}</button>`).join("")}</div>
       ${r.stage === "Lost" ? `<div class="sdx-row"><span>Why it was lost</span><select class="pf-in is-sm" data-sdx-quick="lost" data-rid="${esc(r._id)}">${["", ...SDX_LOST].map((o) => `<option${r.lost === o ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></div>` : ""}
