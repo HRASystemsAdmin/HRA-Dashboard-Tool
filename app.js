@@ -12668,15 +12668,45 @@ function svMyPod(pods) {
 }
 
 /* ---------- contract + hours (HRA Scheduler summary) ---------- */
+// The client's pro forma (dashboard Pro forma tool): the furthest along wins (active → signed → contract → approved…), then the newest.
+const SV_PF_RANK = { active: 7, signed: 6, contract: 5, ceo: 4, director: 3, submitted: 2, draft: 1, ended: 0 };
+async function svLoadPfs() {
+  if (SV.pfs || SV.pfLoading || !pfCanSee()) return;
+  SV.pfLoading = true;
+  try { SV.pfs = PF.loaded ? PF.list : ((await state.store.listProformas()) || []); } catch (e) { console.warn("proformas", e?.code || e); SV.pfs = []; }
+  SV.pfLoading = false; svCList = null;
+}
+function svPfFor(name) {
+  const list = (PF.loaded ? PF.list : SV.pfs) || []; if (!list.length) return null;
+  const a = hbTokens(name), k = hbKey(name), hits = [];
+  for (const p of list) {
+    const cn = String(p.f?.client || "").replace(/\(example\)/i, "").trim(); if (!cn) continue;
+    const b = hbTokens(cn), ov = a.filter((w) => b.includes(w)).length;
+    const exact = hbKey(cn) === k; if (!exact && (!ov || (a[0] !== b[0] && ov < 2))) continue;
+    hits.push({ p, s: (exact ? 100 : ov * 2 + (a[0] === b[0] ? 1 : 0)) * 10 + (SV_PF_RANK[pfStatus(p)] ?? 1), t: String(p.updatedAt || p.createdAt || "") });
+  }
+  hits.sort((x, y) => y.s - x.s || y.t.localeCompare(x.t));
+  return hits[0]?.p || null;
+}
 function svContractsFromHB() {
   const D = HB.data; if (!D?.clients) return null;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10), num = (x) => Number(String(x ?? "").replace(/[^0-9.]/g, "")) || 0;
   return { week: D.week || "", updatedAt: new Date().toISOString(), source: D.importedAt || "", clients: D.clients.map((cl) => {
-    const v = hbView(cl), wk = (cl.weeks || []).filter((w) => w.w && w.w <= today);
-    const since = v.start ? wk.filter((w) => w.w >= v.start) : [];
-    return { name: cl.name, key: cl.key, active: Boolean(cl.active), paused: cl.paused || "", status: v.status, start: v.start, until: v.until, minM: v.minM, daysToEnd: v.daysToEnd,
+    const v = hbView(cl), m = HB.manual[cl.key] || {}, pf = svPfFor(cl.name), pfF = pf?.f || {};
+    const mm = String(cl.months || "").match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);   // Schedule Maker "Months Used/Minimum Months", e.g. 2/3
+    // start: typed in the Scheduler → pro forma → Operations sheet
+    const start = m.start || pfF.start || cl.ops?.start || "", startSrc = m.start ? "Scheduler" : pfF.start ? "pro forma" : start ? "Operations" : "";
+    // minimum months: typed in the Scheduler → pro forma → Schedule Maker (Months Used/Minimum Months)
+    const minM = num(m.minMonths) || num(pfF.minMonths) || (mm ? Number(mm[2]) : 0), minSrc = num(m.minMonths) ? "Scheduler" : num(pfF.minMonths) ? "pro forma" : mm ? "Schedule Maker" : "";
+    let until = ""; if (start && minM) { const d = new Date(start + "T12:00"); d.setMonth(d.getMonth() + Math.round(minM)); until = hbIso(d); }
+    const daysToEnd = until ? Math.round((new Date(until + "T12:00") - new Date()) / 864e5) : null;
+    // hours per week allotted: pro forma → Schedule Maker weekly average → hours sold ÷ minimum weeks
+    const hpw = num(pf?.hpw), weekly = hpw || (cl.weeklyAvg || 0) || (cl.sold && minM ? cl.sold / (minM * 4.33) : 0), hrsSrc = hpw ? "pro forma" : cl.weeklyAvg ? "Schedule Maker" : weekly ? "hours sold" : "";
+    const wk = (cl.weeks || []).filter((w) => w.w && w.w <= today), since = start ? wk.filter((w) => w.w >= start) : [];
+    return { name: cl.name, key: cl.key, active: Boolean(cl.active), paused: cl.paused || "", status: v.status, start, until, minM, daysToEnd, startSrc, minSrc, hrsSrc,
+      pf: pf ? { client: pfF.client || "", service: pfF.service || "", status: pfStatus(pf) } : null, used: mm ? Number(mm[1]) : null,
       billing: cl.billing || cl.ops?.billed || "", loc: cl.ops?.loc || "", rec: cl.ops?.rec || "", am: cl.ops?.am || "", roles: cl.ops?.roles || "",
-      weekly: Math.round((cl.weeklyAvg || 0) * 10) / 10, thisWeek: cl.thisWeek || 0, sold: cl.sold || 0, used: cl.used || 0, left: cl.left || 0,
+      weekly: Math.round(weekly * 10) / 10, thisWeek: cl.thisWeek || 0, sold: cl.sold || 0, usedH: cl.used || 0, left: cl.left || 0,
       sinceH: Math.round(since.reduce((a, w) => a + (w.h || 0), 0) * 10) / 10, sinceW: since.length, weeks: wk.slice(-10) };
   }) };
 }
@@ -12684,6 +12714,7 @@ function svPublishSoon() {   // super admins keep pods/contracts fresh whenever 
   if (!hbCanSee() || !HB.data) return;
   clearTimeout(SV.pubT);
   SV.pubT = setTimeout(async () => {
+    await svLoadPfs();
     const c = svContractsFromHB(); if (!c) return;
     const sig = JSON.stringify(c.clients); if (sig === SV.lastPub) return;
     try { await state.store.savePodContracts(c); SV.lastPub = sig; SV.contracts = c; } catch (e) { console.warn("pods/contracts", e?.code || e); }
@@ -12724,6 +12755,7 @@ async function svOpen() {
     SV.loading = true; svRender();
     try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.contracts = d?.contracts || null; } catch (e) { console.warn("pods", e?.code || e); }
     if (hbCanSee() && !HB.loaded && !HB.loading) { try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.live = d?.live || {}; HB.loaded = true; } catch {} }
+    await svLoadPfs();
     SV.loaded = true; SV.loading = false; svPublishSoon();
   }
   if (!PL.started) { SV.startedPl = true; startPipeline(); }
@@ -12830,9 +12862,19 @@ function svContractCard(k, color) {
         <div><dt>Minimum ends</dt><dd>${k.until ? esc(svDate(k.until, true)) : "—"}</dd></div>
         <div><dt>Minimum term</dt><dd>${k.minM ? `${k.minM} month${k.minM === 1 ? "" : "s"}` : "—"}</dd></div>
         <div><dt>Billing</dt><dd>${esc(k.billing || "—")}</dd></div>
+        ${k.pf?.service ? `<div><dt>Service</dt><dd>${esc(k.pf.service)}</dd></div>` : ""}
+        ${k.used != null && k.minM ? `<div><dt>Months used</dt><dd>${k.used} of ${k.minM}</dd></div>` : ""}
       </dl></div>
     ${has ? `<div class="sv-prog"><span style="--w:${Math.min(100, Math.max(0, pct * 100))}%;background:${color}"></span></div><p class="sv-foot">${Math.round(Math.min(1, Math.max(0, pct)) * 100)}% of the minimum term gone${k.paused ? ` · <b>Paused</b>` : ""}</p>` : k.paused ? `<p class="sv-foot"><b>Paused</b> · ${esc(k.paused)}</p>` : ""}
+    ${svSrcLine(k)}
   </article>`;
+}
+function svSrcLine(k) {   // where the terms came from
+  const parts = [];
+  if (k.pf) parts.push(`Terms from pro forma (${esc(k.pf.client)})`);
+  else if (k.minSrc) parts.push(`Minimum from ${esc(k.minSrc)}`);
+  if (k.startSrc && k.startSrc !== "pro forma") parts.push(`start date from ${esc(k.startSrc)}`);
+  return parts.length ? `<p class="sv-src">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>', 13)}${parts.join(" · ")}</p>` : "";
 }
 function svHoursCard(k, color) {
   if (!k) return `<article class="sv-card is-empty"><h3>Hours</h3><p>No hours from the HRA Scheduler yet.</p></article>`;
@@ -12847,6 +12889,7 @@ function svHoursCard(k, color) {
         <div><dt>Since start</dt><dd>${k.sinceH || 0} hrs${k.sinceW ? ` · ${k.sinceW} wks` : ""}</dd></div>
         <div><dt>Hours left</dt><dd>${Math.round((k.left || 0) * 10) / 10}</dd></div>
       </dl></div>
+    ${k.hrsSrc && k.hrsSrc !== "Schedule Maker" ? `<p class="sv-src">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>', 13)}Allotment from ${esc(k.hrsSrc)}</p>` : ""}
     ${wk.length ? `<svg class="sv-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Hours scheduled per week">
       ${k.weekly ? `<line x1="0" x2="${W}" y1="${y(k.weekly)}" y2="${y(k.weekly)}" class="sv-allot"/><text x="${W - 2}" y="${y(k.weekly) - 5}" text-anchor="end" class="sv-allot-t">${k.weekly} allotted</text>` : ""}
       ${wk.map((w, i) => { const x = gap + i * (bw + gap), h = Math.max(2, H - 18 - y(w.h || 0)); return `<rect x="${x}" y="${y(w.h || 0)}" width="${bw}" height="${h}" rx="3" fill="${color}" class="sv-b" style="--i:${i}"><title>${esc(svDate(w.w))}: ${w.h || 0} hrs</title></rect><text x="${x + bw / 2}" y="${H - 4}" text-anchor="middle" class="sv-ax">${esc(svDate(w.w))}</text>`; }).join("")}

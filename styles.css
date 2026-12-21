@@ -6680,3 +6680,4 @@ body.sv-lock { overflow: hidden; }
 @media (max-width: 1100px) { .sv-kpis { grid-template-columns: repeat(4, minmax(80px, 1fr)); } }
 @media (max-width: 760px) { .sv-shell { inset: 0; border-radius: 0; } .sv-hero, .sv-stage { padding-left: 16px; padding-right: 16px; } .sv-tabs { padding: 10px 16px; } .sv-kpis { grid-template-columns: repeat(3, 1fr); } .sv-cards { grid-template-columns: 1fr; } .sv-tr { grid-template-columns: minmax(140px, 2fr) repeat(7, minmax(44px, 1fr)); } .sv-f2 { grid-template-columns: 1fr; } .sv-brand b { display: none; } }
 @media (prefers-reduced-motion: reduce) { .sv *, .sv { animation: none !important; transition: none !important; } .sv-ring-fg { stroke-dashoffset: var(--off); } }
+.sv-src { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; font-size: 12px; color: #8A99AF; } .sv-src svg { flex: none; }
