@@ -50,7 +50,7 @@ window.HRA_CONFIG = {
   // "New client company" on the Staffing desk creates the company in Pipedrive through a Cloudflare helper
   // (see pipedrive-helper/SETUP.md). Paste the helper's address between the quotes, e.g. "https://hra-pipedrive.yourname.workers.dev".
   pipedriveHelper: {
-    url: ""
+    url: "https://hra-pipedrive.hrasystemsadmin.workers.dev"
   },
   // Super admins (must also be in admins): get the Super admin page to turn tools on/off,
   // see everyone's access and erase archived requests. Keep in sync with firestore.rules → superAdminEmails().
