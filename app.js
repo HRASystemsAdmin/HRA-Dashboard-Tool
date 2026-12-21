@@ -10093,7 +10093,11 @@ function sdxPlcCard(s, top, grid) {
 /* ---------- New client company → created in Pipedrive through the Cloudflare helper (pipedrive-helper/) ---------- */
 const PD_HELPER = String(CFG.pipedriveHelper?.url || "").replace(/\/+$/, "");
 const SDX_OWNER_EMAILS = { "Ryan Szymanski": "rszymanski@hunterrecruitment.net", ...(SDC.ownerEmails || {}) };   // Pipedrive owner → their Pipedrive sign-in email
-const sdxCanNco = () => state.isOwner || (SDX_TEAM.includes(sdxMe()) && SDL.edits.nco_share?.on === true);   // experimental: Super J admin only until shared from Super J admin
+const sdxOwnerMe = () => {   // the Pipedrive owner this person is (by email, so it doesn't depend on how the name is written)
+  const em = String(state.user?.email || "").toLowerCase(), hit = Object.entries(SDX_OWNER_EMAILS).find(([, e]) => e && e.toLowerCase() === em);
+  return hit ? hit[0] : SDX_TEAM.includes(sdxMe()) ? sdxMe() : "";
+};
+const sdxCanNco = () => state.isOwner || (SDL.edits.nco_share?.on === true && (Boolean(sdxOwnerMe()) || (state.realOwner && VIEW_AS === "staff")));   // experimental: Super J admin only until shared from Super J admin
 async function sdxNcoSubmit(form, v) {
   if (!sdxCanNco()) return;
   if (!PD_HELPER) { toast("The Pipedrive helper isn't set up yet (config.js → pipedriveHelper).", "#E2632B"); return; }
@@ -10156,9 +10160,9 @@ function sdxSpec(type, r) {
     ["Rates & fee", [["pay", "Pay rate ($/hr)", "money"], ["bill", "Bill rate ($/hr)", "money"], ["markup", "Markup %", "number", { step: "0.1" }], ["salary", "Salary (direct)", "money"], ["feePct", "Fee %", "number", { step: "0.1" }], ["fee", "Fee ($)", "money"], ["feeStatus", "Invoice / fee status", "select", { opts: ["", "Not invoiced", "Invoiced", "Paid", "Late"] }]]],
     ["Compliance", [["drug", "Drug screen", "select", { opts: ["", "Not required", "Pending", "Passed", "Failed"] }], ["bg", "Background", "select", { opts: ["", "Not required", "Pending", "Passed", "Failed"] }], ["follow", "Follow-up needed", "text", { full: 1 }], ["notes0", "Notes", "area", { full: 1 }]]]
   ];
-  if (type === "nco") { const owners = SDX_TEAM.map((n) => [n, n]), mine = SDX_TEAM.includes(me); return [
+  if (type === "nco") { const owners = SDX_TEAM.map((n) => [n, n]), om = sdxOwnerMe(), mine = Boolean(om); return [
     ["Company", [["name", "Company name", "text", { req: 1, full: 1 }], ["address", "Street address", "text", { full: 1 }], ["city", "City", "text"], ["state", "State", "text", { max: 2 }], ["phone", "Main phone", "tel"], ["website", "Website", "text"],
-      mine ? ["owner", "Owner in Pipedrive", "select", { opts: [[me, me]], def: me }] : ["owner", "Owner in Pipedrive", "select", { opts: owners, def: owners[0]?.[0], req: 1 }]]],
+      mine ? ["owner", "Owner in Pipedrive", "select", { opts: [[om, om]], def: om }] : ["owner", "Owner in Pipedrive", "select", { opts: owners, def: owners[0]?.[0], req: 1 }]]],
     ...[1, 2, 3].map((n) => [n === 1 ? "Contact" : `Contact ${n}`, [[`c${n}.name`, "Name", "text"], [`c${n}.title`, "Title", "text"], [`c${n}.email`, "Email", "email"], [`c${n}.phone`, "Phone", "tel"]]]),
     ["Notes", [["notes", "Notes", "area", { full: 1 }]]]
   ]; }
