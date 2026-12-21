@@ -62,8 +62,10 @@ async function createCompany(b, user, isSuper, env) {
   // don't make a second copy of a company that's already in Pipedrive
   if (!b.force) {
     const found = ((await pd(env, "GET", `/organizations/search?term=${encodeURIComponent(name)}&fields=name&limit=5`)).data?.items || []).map((x) => x.item).filter(Boolean);
-    const key = (s) => String(s || "").toLowerCase().replace(/\b(inc|llc|co|corp|corporation|company|ltd)\b\.?/g, "").replace(/[^a-z0-9]+/g, "");
-    const same = found.filter((o) => key(o.name) === key(name) || key(o.name).includes(key(name)) || key(name).includes(key(o.name)));
+    // whole words only: "HM White" = "HM White Inc", "LB Steel" ⊂ "LB Steel Fabrication", but "Utech" ≠ "Butech Bliss"
+    const words = (s) => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w && !["inc", "llc", "co", "corp", "corporation", "company", "ltd", "the"].includes(w));
+    const a = words(name);
+    const same = found.filter((o) => { const b = words(o.name); if (!a.length || !b.length) return false; const [sm, lg] = a.length <= b.length ? [a, b] : [b, a]; return sm.every((w) => lg.includes(w)); });
     if (same.length) return { dupes: same.map((o) => ({ id: o.id, name: o.name, owner: o.owner?.name || "", address: o.address || "" })) };
   }
   const address = [b.address, b.city, b.state].map((x) => clean(x, 200)).filter(Boolean).join(", ");

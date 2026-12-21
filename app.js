@@ -226,6 +226,9 @@ function createDemoStore() {
     async saveProforma(id, data) { const m = JSON.parse(localStorage.getItem("hra_demo_pf") || "{}"); m[id] = data; localStorage.setItem("hra_demo_pf", JSON.stringify(m)); },
     async deleteProforma(id) { const m = JSON.parse(localStorage.getItem("hra_demo_pf") || "{}"); delete m[id]; localStorage.setItem("hra_demo_pf", JSON.stringify(m)); },
     async getPfSettings() { try { return JSON.parse(localStorage.getItem("hra_demo_pf_set") || "null"); } catch { return null; } },
+    async getPods() { try { return { setup: JSON.parse(localStorage.getItem("hra_demo_pods") || "null"), contracts: JSON.parse(localStorage.getItem("hra_demo_pod_contracts") || "null") }; } catch { return {}; } },
+    async savePodSetup(d) { localStorage.setItem("hra_demo_pods", JSON.stringify(d)); },
+    async savePodContracts(d) { localStorage.setItem("hra_demo_pod_contracts", JSON.stringify(d)); },
     async getCalc() { try { return JSON.parse(localStorage.getItem("hra_demo_calc") || "null"); } catch { return null; } },
     async saveCalc(d) { localStorage.setItem("hra_demo_calc", JSON.stringify(d)); },
     async savePfSettings(d) { localStorage.setItem("hra_demo_pf_set", JSON.stringify(d)); },
@@ -542,6 +545,10 @@ async function createFirebaseStore() {
     deleteProforma(id) { return fsMod.deleteDoc(fsMod.doc(db, "proformas", id)); },
     async getPfSettings() { const d = await fsMod.getDoc(fsMod.doc(db, "proforma_settings", "main")); return d.exists() ? d.data() : null; },
     // Margin calculator rate tables (state taxes, workers' comp, margins): calc/data, loaded from the workbook by the Super J admin
+    // Simple view: pods/setup (Holly, Jeff, Super J admin) and pods/contracts (short HRA Scheduler summary, written by super admins)
+    async getPods() { const [a, b] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "pods", "setup")), fsMod.getDoc(fsMod.doc(db, "pods", "contracts")).catch(() => null)]); return { setup: a.exists() ? a.data() : null, contracts: b?.exists() ? b.data() : null }; },
+    savePodSetup(d) { return fsMod.setDoc(fsMod.doc(db, "pods", "setup"), d); },
+    savePodContracts(d) { return fsMod.setDoc(fsMod.doc(db, "pods", "contracts"), d); },
     async getCalc() { const d = await fsMod.getDoc(fsMod.doc(db, "calc", "data")); if (!d.exists()) return null; const x = d.data(); try { return typeof x.json === "string" ? JSON.parse(x.json) : x; } catch { return null; } },
     saveCalc(d) { return fsMod.setDoc(fsMod.doc(db, "calc", "data"), { json: JSON.stringify(d), at: fsMod.serverTimestamp() }); },   // stored as text: the database can't hold tables inside tables
     savePfSettings(d) { return fsMod.setDoc(fsMod.doc(db, "proforma_settings", "main"), d); },
@@ -10446,7 +10453,7 @@ function calcDirect(D, d) {
    they live in Firestore calc/data, loaded from the workbook by the Super J admin ("Update rates").
    ========================================================================== */
 const CALC_USERS = (CFG.calc?.users || ["rszymanski@hunterrecruitment.net"]).map((e) => e.toLowerCase());
-const calcCanSee = () => Boolean(state.user) && (state.isOwner || CALC_USERS.includes(String(state.user.email || "").toLowerCase()) || (state.isSuper && !state.staffOnly && !sjHidden("calc")));
+const calcCanSee = () => Boolean(state.user) && (state.isOwner || CALC_USERS.includes(String(state.user.email || "").toLowerCase()) || (state.realOwner && VIEW_AS === "staff") || (state.isSuper && !state.staffOnly && !sjHidden("calc")));
 const CALC_KEY = "hra_calc_v1";
 const CALC_DEF = { state: "Michigan", role: "Engineering / Professional", title: "Controls Engineer", client: "", pay: 40, reg: 40, ot: 0, weeks: 13, other: 0, vms: 0, method: "State build", broker: "", proposed: "", startCost: "", payDays: 15, ladder: [0.2, 0.25, 0.3, 0.35, 0.4] };
 const CALC_DH_DEF = { position: "Controls Engineer", payType: "Salary", base: 115000, fee: 0.2, window: 30, offer: 105000, hours: 600, r1: "", r2: "" };
@@ -10832,6 +10839,7 @@ async function hbOpenPage() {
   renderHours();
 }
 function renderHours() {
+  svPublishSoon();
   const root = $("#hb-root"); if (!root) return;
   const D = HB.data;
   const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1></div>
@@ -12613,3 +12621,335 @@ document.addEventListener("click", (e) => {
   if (SDX.awStOpen && !t.closest(".sdx-ms")) { SDX.awStOpen = false; $(".sdx-ms")?.classList.remove("is-open"); $("[data-sdx-ms]")?.setAttribute("aria-expanded", "false"); }
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && SDX.awStOpen) { SDX.awStOpen = false; $(".sdx-ms")?.classList.remove("is-open"); $("[data-sdx-ms]")?.focus(); } });
+
+/* ==========================================================================
+   SIMPLE VIEW: one clean screen per pod (account manager leader + members + their clients).
+   Client Pipeline → "Simple view". Pods are set up by Holly, Jeff and the Super J admin (pods/setup).
+   Contract and hours come from the HRA Scheduler: a super admin's dashboard publishes a short
+   summary (pods/contracts) so everyone can read it without opening the scheduler itself.
+   ========================================================================== */
+const SV_SETUP_EMAILS = (CFG.simpleView?.setupEmails || ["hsorge@hunterrecruitment.net", "jbeadles@hunterrecruitment.net"]).map(lower);
+const svCanSetup = () => Boolean(state.user) && (state.isOwner || SV_SETUP_EMAILS.includes(lower(state.user.email)));
+const SV_COLORS = ["#E8467C", "#F08A24", "#C653C9", "#1BA8E0", "#7CC242", "#4B3FB4", "#12A48B", "#D9A400", "#E5484D", "#2F6FE4"];
+const SV_ST = [["sub", "Submitted"], ["iv", "Interviewing"], ["offer", "Offer"], ["hired", "Hired"], ["passed", "Passed"], ["noshow", "No-show"], ["fell", "Fell off"]];
+const SV_RANGES = [[30, "30 days"], [90, "90 days"], [365, "12 months"], [0, "All time"]];
+const SV = { open: false, pod: "", client: "", setup: null, contracts: null, loaded: false, loading: false, range: 90, pop: null, edit: null, saving: false, pubT: null, lastPub: "" };
+
+const svFirst = (n) => String(n || "").trim().split(/\s+/)[0] || "";
+const svDate = (iso, y) => { if (!iso) return ""; const d = new Date(String(iso).slice(0, 10) + "T12:00"); return isNaN(d) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(y ? { year: "numeric" } : {}) }); };
+function svStage(r) {
+  if (r.status === "hired") return "hired"; if (r.status === "passed") return "passed"; if (r.status === "no_show") return "noshow"; if (r.status === "fell_through") return "fell";
+  if (r.hired === "Offer" || r.dOP || r.dOA) return "offer";
+  if (String(r.interview || "").startsWith("Y") || r.interviewAt) return "iv";
+  return "sub";
+}
+function svPhoto(name) {
+  for (const p of PROF.byUid.values()) if (p?.name && lower(p.name) === lower(name)) return p.photo || "";
+  return "";
+}
+const svAv = (name, cls = "") => { const ph = svPhoto(name); return `<span class="sv-av ${cls}" title="${esc(name)}">${ph ? `<img src="${esc(ph)}" alt="" loading="lazy"/>` : esc(initials(name))}</span>`; };
+
+/* ---------- pods: saved setup, or one pod per account manager ---------- */
+function svDefaultPods() {
+  return PL.ams.filter((a) => !a.unassigned).map((a) => ({ id: slug(a.name), name: `${svFirst(a.name)}'s Pod`, lead: a.name, members: [], clients: null }));
+}
+function svPods() {
+  const saved = SV.setup?.pods; const pods = saved?.length ? saved : svDefaultPods();
+  return pods.map((p, i) => ({ ...p, color: SV_COLORS[i % SV_COLORS.length], list: svPodClients(p) }));
+}
+function svPodClients(p) {
+  const names = Array.isArray(p.clients) ? p.clients : (PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []);
+  return names.map((n) => clientDoc(n) || { name: n, candidates: [], empty: true });
+}
+function svMyPod(pods) {
+  const me = lower(state.user?.name), em = lower(state.user?.email);
+  const amMe = PL.ams.find((a) => a.isMe)?.name;
+  return pods.find((p) => lower(p.lead) === me || (amMe && sameName(p.lead, amMe))) || pods.find((p) => (p.members || []).some((m) => lower(m) === me || lower(m) === em)) || pods[0];
+}
+
+/* ---------- contract + hours (HRA Scheduler summary) ---------- */
+function svContractsFromHB() {
+  const D = HB.data; if (!D?.clients) return null;
+  const today = new Date().toISOString().slice(0, 10);
+  return { week: D.week || "", updatedAt: new Date().toISOString(), source: D.importedAt || "", clients: D.clients.map((cl) => {
+    const v = hbView(cl), wk = (cl.weeks || []).filter((w) => w.w && w.w <= today);
+    const since = v.start ? wk.filter((w) => w.w >= v.start) : [];
+    return { name: cl.name, key: cl.key, active: Boolean(cl.active), paused: cl.paused || "", status: v.status, start: v.start, until: v.until, minM: v.minM, daysToEnd: v.daysToEnd,
+      billing: cl.billing || cl.ops?.billed || "", loc: cl.ops?.loc || "", rec: cl.ops?.rec || "", am: cl.ops?.am || "", roles: cl.ops?.roles || "",
+      weekly: Math.round((cl.weeklyAvg || 0) * 10) / 10, thisWeek: cl.thisWeek || 0, sold: cl.sold || 0, used: cl.used || 0, left: cl.left || 0,
+      sinceH: Math.round(since.reduce((a, w) => a + (w.h || 0), 0) * 10) / 10, sinceW: since.length, weeks: wk.slice(-10) };
+  }) };
+}
+function svPublishSoon() {   // super admins keep pods/contracts fresh whenever the scheduler data is on screen
+  if (!hbCanSee() || !HB.data) return;
+  clearTimeout(SV.pubT);
+  SV.pubT = setTimeout(async () => {
+    const c = svContractsFromHB(); if (!c) return;
+    const sig = JSON.stringify(c.clients); if (sig === SV.lastPub) return;
+    try { await state.store.savePodContracts(c); SV.lastPub = sig; SV.contracts = c; } catch (e) { console.warn("pods/contracts", e?.code || e); }
+  }, 2500);
+}
+let svCList = null, svCListAt = 0;
+function svContractFor(name) {
+  if (!svCList || Date.now() - svCListAt > 4000) { svCList = (hbCanSee() && HB.data ? svContractsFromHB()?.clients : SV.contracts?.clients) || []; svCListAt = Date.now(); }
+  const list = svCList;
+  if (!list.length) return null;
+  const k = hbKey(name), ex = list.find((c) => c.key === k || hbKey(c.name) === k); if (ex) return ex;
+  const a = hbTokens(name); let best = null, bs = 0;
+  for (const c of list) { const b = hbTokens(c.name), ov = a.filter((w) => b.includes(w)).length; if (!ov || (a[0] !== b[0] && ov < 2)) continue; const s = ov * 2 + (a[0] === b[0] ? 1 : 0); if (s > bs) { bs = s; best = c; } }
+  return best;
+}
+
+/* ---------- numbers ---------- */
+function svCands(c) {
+  const cut = SV.range ? new Date(Date.now() - SV.range * 864e5).toISOString().slice(0, 10) : "";
+  return (c?.candidates || []).filter((r) => !cut || (r.submitted || "") >= cut);
+}
+function svCount(cands) { const n = { sub: 0, iv: 0, offer: 0, hired: 0, passed: 0, noshow: 0, fell: 0 }; for (const r of cands) n[svStage(r)]++; return n; }
+function svRoles(c) {
+  const m = new Map();
+  for (const r of svCands(c)) { const role = String(r.role || "Other").trim(); if (!m.has(role)) m.set(role, []); m.get(role).push(r); }
+  return [...m.entries()].map(([role, list]) => ({ role, list, n: svCount(list), live: list.filter((r) => ["sub", "iv", "offer"].includes(svStage(r))).length, last: list.map((r) => r.submitted || "").sort().pop() || "" }))
+    .sort((a, b) => b.live - a.live || b.last.localeCompare(a.last));
+}
+
+/* ---------- open / load ---------- */
+async function svOpen() {
+  SV.open = true; SV.pop = null; SV.edit = null;
+  let el = $("#sv"); if (!el) { el = document.createElement("div"); el.id = "sv"; el.className = "sv"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Simple view"); document.body.appendChild(el); }
+  document.body.classList.add("sv-lock");
+  requestAnimationFrame(() => el.classList.add("is-open"));
+  if (!SV.loaded && !SV.loading) {
+    SV.loading = true; svRender();
+    try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.contracts = d?.contracts || null; } catch (e) { console.warn("pods", e?.code || e); }
+    if (hbCanSee() && !HB.loaded && !HB.loading) { try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.live = d?.live || {}; HB.loaded = true; } catch {} }
+    SV.loaded = true; SV.loading = false; svPublishSoon();
+  }
+  const pods = svPods(); if (!pods.some((p) => p.id === SV.pod)) SV.pod = svMyPod(pods)?.id || "";
+  svRender(true);
+}
+function svClose() {
+  SV.open = false; SV.pop = null; SV.edit = null; const el = $("#sv"); if (!el) return;
+  el.classList.remove("is-open"); document.body.classList.remove("sv-lock");
+  setTimeout(() => { if (!SV.open) el.remove(); }, 260);
+  $("[data-sv-open]")?.focus();
+}
+
+/* ---------- render ---------- */
+function svRender(anim) {
+  const el = $("#sv"); if (!el) return;
+  if (SV.loading) { el.innerHTML = `<div class="sv-shell"><div class="sv-loading"><span></span><span></span><span></span></div></div>`; return; }
+  const sc = el.querySelector(".sv-body")?.scrollTop || 0;
+  const pods = svPods(), pod = pods.find((p) => p.id === SV.pod) || pods[0];
+  if (SV.edit) { el.innerHTML = `<div class="sv-shell">${svTopHtml(pods, pod)}<div class="sv-body">${svSetupHtml()}</div></div>`; return; }
+  if (!pod) { el.innerHTML = `<div class="sv-shell">${svTopHtml(pods, pod)}<div class="sv-body"><p class="sv-empty">No pods yet.${svCanSetup() ? " Click Set up pods to create them." : ""}</p></div></div>`; return; }
+  if (SV.client && !pod.list.some((c) => sameName(c.name, SV.client))) SV.client = "";
+  const cur = SV.client ? pod.list.find((c) => sameName(c.name, SV.client)) : null;
+  el.innerHTML = `<div class="sv-shell${anim ? " is-anim" : ""}">${svTopHtml(pods, pod)}<div class="sv-body">
+    ${svPodHead(pod)}
+    ${svTabs(pod)}
+    <div class="sv-stage" style="--pc:${pod.color}">${cur ? svClientHtml(cur, pod) : svOverviewHtml(pod)}</div>
+  </div></div>`;
+  if (!anim) { const b = el.querySelector(".sv-body"); if (b) b.scrollTop = sc; }
+}
+function svTopHtml(pods, pod) {
+  return `<header class="sv-top">
+    <div class="sv-brand"><span class="sv-mark">${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 16)}</span><b>Simple view</b></div>
+    ${SV.edit ? `<div class="sv-pods"><span class="sv-setup-t">Set up pods</span></div>` : `<nav class="sv-pods" aria-label="Pods">${pods.map((p) => `<button type="button" class="sv-podbtn${p.id === pod?.id ? " is-on" : ""}" data-sv-pod="${esc(p.id)}" style="--pc:${p.color}">${svAv(p.lead, "is-xs")}<span>${esc(p.name)}</span></button>`).join("")}</nav>`}
+    <div class="sv-topr">
+      ${SV.edit ? "" : `<label class="sv-range">${svgI('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>', 14)}<select data-sv-range aria-label="Period">${SV_RANGES.map(([v, l]) => `<option value="${v}"${SV.range === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>`}
+      ${svCanSetup() && !SV.edit ? `<button type="button" class="sv-ghost" data-sv-setup>${svgI('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S13.9 16 14.5 19"/><path d="M17 8v6M14 11h6"/>', 15)}Set up pods</button>` : ""}
+      <button type="button" class="sv-x" data-sv-close aria-label="Close Simple view">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 18)}</button>
+    </div></header>`;
+}
+function svPodTotals(pod) {
+  const n = { sub: 0, iv: 0, offer: 0, hired: 0, passed: 0, noshow: 0, fell: 0 }; let roles = 0, active = 0;
+  for (const c of pod.list) { const cands = svCands(c), k = svCount(cands); for (const s in n) n[s] += k[s]; const r = svRoles(c); roles += r.filter((x) => x.live).length; if (cands.length || svContractFor(c.name)?.active) active++; }
+  return { n, roles, active, live: n.sub + n.iv + n.offer };
+}
+function svPodHead(pod) {
+  const t = svPodTotals(pod), members = (pod.members || []).filter(Boolean);
+  const k = [["Active clients", t.active, ""], ["Open roles", t.roles, ""], ["In process", t.live, "is-accent"], ["Waiting on feedback", t.n.sub, ""], ["Interviewing", t.n.iv, ""], ["Offers out", t.n.offer, ""], ["Hired", t.n.hired, "is-good"]];
+  return `<section class="sv-hero" style="--pc:${pod.color}">
+    <div class="sv-hero-l">
+      <div class="sv-team">${svAv(pod.lead, "is-lead")}<div class="sv-stack">${members.slice(0, 7).map((m) => svAv(m)).join("")}${members.length > 7 ? `<span class="sv-av is-more">+${members.length - 7}</span>` : ""}</div></div>
+      <h1>${esc(pod.name)}</h1>
+      <p class="sv-lead">Led by <b>${esc(pod.lead)}</b>${members.length ? ` · ${members.map((m) => esc(svFirst(m))).join(", ")}` : ""}</p>
+    </div>
+    <div class="sv-kpis">${k.map(([l, v, c], i) => `<div class="sv-kpi ${c}" style="--i:${i}"><b data-sv-count="${v}">${v}</b><span>${l}</span></div>`).join("")}</div>
+  </section>`;
+}
+function svTabs(pod) {
+  return `<nav class="sv-tabs" aria-label="Clients"><button type="button" class="sv-tab${!SV.client ? " is-on" : ""}" data-sv-client="">${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 14)}Overview</button>
+    ${pod.list.map((c, i) => { const live = svCands(c).filter((r) => ["sub", "iv", "offer"].includes(svStage(r))).length; return `<button type="button" class="sv-tab${sameName(c.name, SV.client) ? " is-on" : ""}" data-sv-client="${esc(c.name)}" style="--cc:${SV_COLORS[i % SV_COLORS.length]}"><i></i>${esc(c.name)}${live ? `<em>${live}</em>` : ""}</button>`; }).join("")}</nav>`;
+}
+function svRing(pct, label, sub, color) {
+  const r = 46, C = 2 * Math.PI * r, p = Math.max(0, Math.min(1, pct));
+  return `<div class="sv-ring"><svg viewBox="0 0 108 108" aria-hidden="true"><circle cx="54" cy="54" r="${r}" class="sv-ring-bg"/><circle cx="54" cy="54" r="${r}" class="sv-ring-fg" style="stroke:${color};stroke-dasharray:${C};--off:${C * (1 - p)};--full:${C}"/></svg><div class="sv-ring-t"><b>${label}</b><span>${sub}</span></div></div>`;
+}
+function svContractMini(k) {
+  if (!k) return `<span class="sv-muted">Not in the HRA Scheduler</span>`;
+  if (k.daysToEnd == null) return `<span class="sv-muted">${k.start ? `Started ${esc(svDate(k.start, true))}` : "No start date yet"}</span>`;
+  return k.daysToEnd < 0 ? `<span class="sv-pill is-gray">Month to month</span>` : `<span class="sv-pill ${k.daysToEnd <= 30 ? "is-amber" : "is-green"}">${k.daysToEnd} days left on minimum</span>`;
+}
+function svOverviewHtml(pod) {
+  if (!pod.list.length) return `<p class="sv-empty">No clients in this pod yet.</p>`;
+  return `<div class="sv-grid">${pod.list.map((c, i) => {
+    const k = svContractFor(c.name), n = svCount(svCands(c)), live = n.sub + n.iv + n.offer, roles = svRoles(c).filter((x) => x.live).length;
+    const tot = Math.max(1, n.sub + n.iv + n.offer + n.hired);
+    return `<button type="button" class="sv-ccard" data-sv-client="${esc(c.name)}" style="--cc:${SV_COLORS[i % SV_COLORS.length]};--i:${i}">
+      <span class="sv-ccard-h"><i></i><b>${esc(c.name)}</b>${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</span>
+      <span class="sv-ccard-m">${svContractMini(k)}${k?.weekly ? `<span class="sv-pill is-blue">${k.weekly} hrs/wk</span>` : ""}</span>
+      <span class="sv-ccard-n"><span><b>${roles}</b>open roles</span><span><b>${live}</b>in process</span><span><b>${n.hired}</b>hired</span></span>
+      <span class="sv-bar" aria-hidden="true">${[["sub", n.sub], ["iv", n.iv], ["offer", n.offer], ["hired", n.hired]].map(([s, v]) => v ? `<i class="st-${s}" style="width:${(v / tot) * 100}%"></i>` : "").join("")}</span>
+    </button>`; }).join("")}</div>`;
+}
+function svClientHtml(c, pod) {
+  const k = svContractFor(c.name), i = pod.list.findIndex((x) => sameName(x.name, c.name)), color = SV_COLORS[i % SV_COLORS.length];
+  const loc = c.location || k?.loc || "";
+  return `<div class="sv-client" style="--cc:${color}">
+    <div class="sv-ch"><h2>${esc(c.name)}</h2>${loc ? `<span>${svgI('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', 14)}${esc(loc)}</span>` : ""}</div>
+    <div class="sv-cards">${svContractCard(k, color)}${svHoursCard(k, color)}</div>
+    ${svRolesHtml(c)}
+  </div>`;
+}
+function svContractCard(k, color) {
+  if (!k) return `<article class="sv-card is-empty"><h3>Contract</h3><p>This client isn't in the HRA Scheduler yet.</p></article>`;
+  const has = k.start && k.until, total = has ? (new Date(k.until) - new Date(k.start)) / 864e5 : 0, gone = has ? (Date.now() - new Date(k.start + "T12:00")) / 864e5 : 0, pct = has && total > 0 ? gone / total : 0;
+  const big = k.daysToEnd == null ? "—" : k.daysToEnd < 0 ? "Done" : k.daysToEnd;
+  const sub = k.daysToEnd == null ? "no minimum set" : k.daysToEnd < 0 ? "month to month" : "days left on minimum";
+  return `<article class="sv-card"><h3>Contract</h3>
+    <div class="sv-card-main">${svRing(k.daysToEnd != null && k.daysToEnd < 0 ? 1 : pct, big, sub, color)}
+      <dl class="sv-dl">
+        <div><dt>Started</dt><dd>${k.start ? esc(svDate(k.start, true)) : "—"}</dd></div>
+        <div><dt>Minimum ends</dt><dd>${k.until ? esc(svDate(k.until, true)) : "—"}</dd></div>
+        <div><dt>Minimum term</dt><dd>${k.minM ? `${k.minM} month${k.minM === 1 ? "" : "s"}` : "—"}</dd></div>
+        <div><dt>Billing</dt><dd>${esc(k.billing || "—")}</dd></div>
+      </dl></div>
+    ${has ? `<div class="sv-prog"><span style="--w:${Math.min(100, Math.max(0, pct * 100))}%;background:${color}"></span></div><p class="sv-foot">${Math.round(Math.min(1, Math.max(0, pct)) * 100)}% of the minimum term gone${k.paused ? ` · <b>Paused</b>` : ""}</p>` : k.paused ? `<p class="sv-foot"><b>Paused</b> · ${esc(k.paused)}</p>` : ""}
+  </article>`;
+}
+function svHoursCard(k, color) {
+  if (!k) return `<article class="sv-card is-empty"><h3>Hours</h3><p>No hours from the HRA Scheduler yet.</p></article>`;
+  const exp = k.weekly * (k.sinceW || 0), pace = exp ? k.sinceH / exp : null;
+  const badge = k.paused ? ["Paused", "is-gray"] : k.status === "over" ? ["Over hours", "is-red"] : k.status === "low" ? ["Running low", "is-amber"] : pace == null ? ["", ""] : pace >= 0.95 ? [`On pace · ${Math.round(pace * 100)}% of allotted`, "is-green"] : [`Behind · ${Math.round(pace * 100)}% of allotted`, "is-amber"];
+  const wk = (k.weeks || []).slice(-8), max = Math.max(k.weekly || 0, ...wk.map((w) => w.h || 0), 1);
+  const W = 320, H = 120, bw = wk.length ? Math.min(34, (W - 10) / wk.length - 8) : 0, gap = wk.length ? (W - wk.length * bw) / (wk.length + 1) : 0, y = (v) => H - 18 - (v / max) * (H - 30);
+  return `<article class="sv-card"><h3>Hours</h3>
+    <div class="sv-hours"><div class="sv-hbig"><b>${k.weekly || 0}</b><span>hrs / week allotted</span>${badge[0] ? `<em class="sv-pill ${badge[1]}">${esc(badge[0])}</em>` : ""}</div>
+      <dl class="sv-dl is-tight">
+        <div><dt>This week</dt><dd>${k.thisWeek || 0} hrs</dd></div>
+        <div><dt>Since start</dt><dd>${k.sinceH || 0} hrs${k.sinceW ? ` · ${k.sinceW} wks` : ""}</dd></div>
+        <div><dt>Hours left</dt><dd>${Math.round((k.left || 0) * 10) / 10}</dd></div>
+      </dl></div>
+    ${wk.length ? `<svg class="sv-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Hours scheduled per week">
+      ${k.weekly ? `<line x1="0" x2="${W}" y1="${y(k.weekly)}" y2="${y(k.weekly)}" class="sv-allot"/><text x="${W - 2}" y="${y(k.weekly) - 5}" text-anchor="end" class="sv-allot-t">${k.weekly} allotted</text>` : ""}
+      ${wk.map((w, i) => { const x = gap + i * (bw + gap), h = Math.max(2, H - 18 - y(w.h || 0)); return `<rect x="${x}" y="${y(w.h || 0)}" width="${bw}" height="${h}" rx="3" fill="${color}" class="sv-b" style="--i:${i}"><title>${esc(svDate(w.w))}: ${w.h || 0} hrs</title></rect><text x="${x + bw / 2}" y="${H - 4}" text-anchor="middle" class="sv-ax">${esc(svDate(w.w))}</text>`; }).join("")}
+    </svg>` : ""}
+  </article>`;
+}
+function svRolesHtml(c) {
+  const roles = svRoles(c);
+  return `<section class="sv-roles"><div class="sv-roles-h"><h3>Open roles and candidates</h3><div class="sv-legend">${SV_ST.map(([s, l]) => `<span class="st-${s}"><i></i>${l}</span>`).join("")}</div></div>
+    ${roles.length ? `<div class="sv-table" role="table"><div class="sv-tr is-head" role="row"><span role="columnheader">Role</span>${SV_ST.map(([, l]) => `<span role="columnheader">${l}</span>`).join("")}</div>
+      ${roles.map((r, i) => `<div class="sv-tr" role="row" style="--i:${i}"><span class="sv-role" role="cell"><b>${esc(r.role)}</b><small>${r.live ? `${r.live} in process` : "Nothing in process"}${r.last ? ` · last submitted ${esc(svDate(r.last))}` : ""}</small></span>
+        ${SV_ST.map(([s]) => `<span role="cell"><button type="button" class="sv-n st-${s}${r.n[s] ? "" : " is-zero"}" data-sv-n="${esc(r.role)}|${s}"${r.n[s] ? "" : " disabled"} aria-label="${r.n[s]} ${s}">${r.n[s]}</button></span>`).join("")}</div>`).join("")}
+    </div>` : `<p class="sv-empty">No candidates ${SV.range ? `in the last ${SV_RANGES.find((x) => x[0] === SV.range)?.[1]}` : "yet"}.</p>`}
+  </section>`;
+}
+function svPopShow(btn) {
+  svPopClose();
+  const [role, s] = btn.dataset.svN.split("|"), c = clientDoc(SV.client); if (!c) return;
+  const list = svCands(c).filter((r) => String(r.role || "Other").trim() === role && svStage(r) === s).sort((a, b) => (b.submitted || "").localeCompare(a.submitted || ""));
+  const pop = document.createElement("div"); pop.className = "sv-pop"; pop.id = "sv-pop"; pop.setAttribute("role", "dialog");
+  pop.innerHTML = `<div class="sv-pop-h"><b>${esc(role)}</b><span class="st-${s}"><i></i>${SV_ST.find((x) => x[0] === s)[1]} · ${list.length}</span><button type="button" data-sv-popx aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button></div>
+    <ul>${list.slice(0, 40).map((r) => `<li><b>${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.name)}</a>` : esc(r.name)}</b><small>Submitted ${esc(svDate(r.submitted, true) || "—")}${r.recruiter ? ` · ${esc(r.recruiter)}` : ""}</small>${r.notes ? `<p>${esc(String(r.notes).split("\n")[0].slice(0, 160))}</p>` : ""}</li>`).join("")}</ul>`;
+  $("#sv").appendChild(pop);
+  const b = btn.getBoundingClientRect(), w = 320;
+  pop.style.left = Math.max(12, Math.min(innerWidth - w - 12, b.left + b.width / 2 - w / 2)) + "px";
+  const below = b.bottom + 10, h = Math.min(pop.offsetHeight, 360);
+  pop.style.top = (below + h > innerHeight - 12 ? Math.max(12, b.top - h - 10) : below) + "px";
+  btn.classList.add("is-open"); SV.pop = btn.dataset.svN;
+}
+function svPopClose() { $("#sv-pop")?.remove(); $$(".sv-n.is-open").forEach((x) => x.classList.remove("is-open")); SV.pop = null; }
+
+/* ---------- pod setup (Holly, Jeff, Super J admin) ---------- */
+function svPeople() {
+  const s = new Set();
+  for (const p of PROF.byUid.values()) if (p?.name) s.add(p.name);
+  for (const a of PL.ams) if (!a.unassigned) s.add(a.name);
+  for (const c of PL.clients) for (const r of c.candidates || []) if (r.recruiter) s.add(r.recruiter);
+  return [...s].filter(Boolean).sort((a, b) => a.localeCompare(b));
+}
+function svAllClients() {
+  const s = new Map();
+  for (const a of PL.ams) for (const n of a.clients || []) s.set(lower(n), n);
+  for (const c of PL.clients) s.set(lower(c.name), c.name);
+  return [...s.values()].sort((a, b) => a.localeCompare(b));
+}
+function svSetupStart() {
+  const pods = (SV.setup?.pods?.length ? SV.setup.pods : svDefaultPods()).map((p) => ({ id: p.id, name: p.name, lead: p.lead, members: [...(p.members || [])], clients: [...(Array.isArray(p.clients) ? p.clients : (PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []))] }));
+  SV.edit = { pods, open: pods[0]?.id || "" }; SV.pop = null; svRender(true);
+}
+function svSetupHtml() {
+  const E = SV.edit, people = svPeople(), allC = svAllClients(), leads = [...new Set([...PL.ams.filter((a) => !a.unassigned).map((a) => a.name), ...people])];
+  const taken = (id) => new Map(E.pods.filter((p) => p.id !== id).flatMap((p) => p.clients.map((c) => [lower(c), p.name])));
+  return `<div class="sv-setup">
+    <datalist id="sv-people">${people.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
+    ${E.pods.map((p, i) => { const tk = taken(p.id), open = E.open === p.id; return `<section class="sv-sp${open ? " is-open" : ""}" style="--pc:${SV_COLORS[i % SV_COLORS.length]}">
+      <button type="button" class="sv-sp-h" data-sv-spopen="${esc(p.id)}" aria-expanded="${open}">${svAv(p.lead || "?", "is-sm")}<span><b>${esc(p.name || "New pod")}</b><small>${esc(p.lead || "No leader")} · ${p.members.length} member${p.members.length === 1 ? "" : "s"} · ${p.clients.length} client${p.clients.length === 1 ? "" : "s"}</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 16)}</button>
+      ${open ? `<div class="sv-sp-b">
+        <div class="sv-f2"><label class="sv-f"><span>Pod name</span><input type="text" maxlength="40" value="${esc(p.name)}" data-sv-sp="${esc(p.id)}|name" /></label>
+          <label class="sv-f"><span>Account manager (leader)</span><select data-sv-sp="${esc(p.id)}|lead">${leads.map((n) => `<option${sameName(n, p.lead) ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label></div>
+        <div class="sv-f"><span>Pod members</span><div class="sv-chips">${p.members.map((m, j) => `<span class="sv-chip">${svAv(m, "is-xs")}${esc(m)}<button type="button" data-sv-rmm="${esc(p.id)}|${j}" aria-label="Remove ${esc(m)}">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></span>`).join("")}
+          <input type="text" list="sv-people" placeholder="Add a member…" data-sv-addm="${esc(p.id)}" autocomplete="off" /></div></div>
+        <div class="sv-f"><span>Clients <small>${p.clients.length} selected</small></span><div class="sv-cl">${allC.map((n) => { const on = p.clients.some((x) => sameName(x, n)), other = tk.get(lower(n)); return `<label class="sv-clo${on ? " is-on" : ""}"><input type="checkbox" data-sv-cl="${esc(p.id)}" value="${esc(n)}"${on ? " checked" : ""} /><span>${esc(n)}</span>${other && !on ? `<em>${esc(other)}</em>` : ""}</label>`; }).join("")}</div></div>
+        <div class="sv-sp-foot"><button type="button" class="sv-del" data-sv-delpod="${esc(p.id)}">${svgI('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>', 14)}Delete pod</button></div>
+      </div>` : ""}</section>`; }).join("")}
+    <div class="sv-setup-foot"><button type="button" class="sv-ghost" data-sv-addpod>+ Add pod</button><span></span><button type="button" class="sv-ghost" data-sv-cancel>Cancel</button><button type="button" class="sv-primary" data-sv-save${SV.saving ? " disabled" : ""}>${SV.saving ? "Saving…" : "Save pods"}</button></div>
+  </div>`;
+}
+async function svSetupSave() {
+  if (!svCanSetup() || !SV.edit || SV.saving) return;
+  const pods = SV.edit.pods.map((p) => ({ id: p.id, name: String(p.name || "").trim().slice(0, 40) || `${svFirst(p.lead)}'s Pod`, lead: p.lead || "", members: p.members.filter(Boolean).slice(0, 30), clients: p.clients.slice(0, 80) })).filter((p) => p.lead);
+  const rec = { pods, updatedAt: new Date().toISOString(), by: state.user?.name || "" };
+  SV.saving = true; svRender();
+  try { await state.store.savePodSetup(rec); SV.setup = rec; SV.edit = null; if (!pods.some((p) => p.id === SV.pod)) SV.pod = pods[0]?.id || ""; toast("Pods saved", "var(--s-done)"); }
+  catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "Couldn't save the pods.", "#E2632B"); }
+  SV.saving = false; svRender(true);
+}
+const svEditPod = (id) => SV.edit?.pods.find((p) => p.id === id);
+
+/* ---------- events ---------- */
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  if (t.closest("[data-sv-open]")) { svOpen(); return; }
+  if (!SV.open || !t.closest("#sv")) return;
+  if (t.closest("[data-sv-close]")) { svClose(); return; }
+  const n = t.closest("[data-sv-n]"); if (n) { if (SV.pop === n.dataset.svN) svPopClose(); else svPopShow(n); return; }
+  if (t.closest("[data-sv-popx]") || (SV.pop && !t.closest("#sv-pop"))) svPopClose();
+  const pb = t.closest("[data-sv-pod]"); if (pb) { SV.pod = pb.dataset.svPod; SV.client = ""; svRender(true); return; }
+  const cb = t.closest("[data-sv-client]"); if (cb) { SV.client = cb.dataset.svClient; svRender(true); $("#sv .sv-body")?.scrollTo({ top: 0, behavior: "smooth" }); return; }
+  if (t.closest("[data-sv-setup]")) { svSetupStart(); return; }
+  if (!SV.edit) return;
+  if (t.closest("[data-sv-cancel]")) { SV.edit = null; svRender(true); return; }
+  if (t.closest("[data-sv-save]")) { svSetupSave(); return; }
+  const so = t.closest("[data-sv-spopen]"); if (so) { SV.edit.open = SV.edit.open === so.dataset.svSpopen ? "" : so.dataset.svSpopen; svRender(); return; }
+  if (t.closest("[data-sv-addpod]")) { const id = "pod-" + Date.now().toString(36); SV.edit.pods.push({ id, name: "", lead: PL.ams.find((a) => !a.unassigned)?.name || "", members: [], clients: [] }); SV.edit.open = id; svRender(); return; }
+  const dp = t.closest("[data-sv-delpod]"); if (dp) { if (!dp.classList.contains("is-armed")) { dp.classList.add("is-armed"); dp.lastChild.textContent = "Click again to delete"; return; } SV.edit.pods = SV.edit.pods.filter((p) => p.id !== dp.dataset.svDelpod); svRender(); return; }
+  const rm = t.closest("[data-sv-rmm]"); if (rm) { const [id, j] = rm.dataset.svRmm.split("|"); svEditPod(id)?.members.splice(Number(j), 1); svRender(); return; }
+});
+document.addEventListener("change", (e) => {
+  const el = e.target instanceof Element ? e.target : null; if (!el || !SV.open) return;
+  if (el.matches("[data-sv-range]")) { SV.range = Number(el.value); svPopClose(); svRender(); return; }
+  if (!SV.edit) return;
+  if (el.matches("[data-sv-sp]")) { const [id, f] = el.dataset.svSp.split("|"), p = svEditPod(id); if (!p) return; p[f] = el.value; if (f === "lead" && !p.name) p.name = `${svFirst(el.value)}'s Pod`; if (f === "lead") svRender(); return; }
+  if (el.matches("[data-sv-cl]")) { const p = svEditPod(el.dataset.svCl); if (!p) return; const v = el.value; p.clients = el.checked ? [...p.clients.filter((x) => !sameName(x, v)), v] : p.clients.filter((x) => !sameName(x, v)); if (el.checked) for (const o of SV.edit.pods) if (o !== p) o.clients = o.clients.filter((x) => !sameName(x, v)); el.closest(".sv-clo").classList.toggle("is-on", el.checked); const sm = el.closest(".sv-f")?.querySelector("small"); if (sm) sm.textContent = `${p.clients.length} selected`; return; }
+  if (el.matches("[data-sv-addm]")) { const p = svEditPod(el.dataset.svAddm), v = el.value.trim(); if (p && v && !p.members.some((m) => sameName(m, v))) { p.members.push(v); svRender(); $(`[data-sv-addm="${p.id}"]`)?.focus(); } }
+});
+document.addEventListener("keydown", (e) => {
+  if (!SV.open) return;
+  if (e.key === "Enter" && e.target.matches?.("[data-sv-addm]")) { e.preventDefault(); e.target.dispatchEvent(new Event("change", { bubbles: true })); return; }
+  if (e.key === "Escape") { if (SV.pop) { svPopClose(); return; } if (SV.edit) { SV.edit = null; svRender(true); return; } svClose(); }
+});
+addEventListener("resize", () => { if (SV.pop) svPopClose(); });
