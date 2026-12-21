@@ -68,7 +68,9 @@ window.HRA_CONFIG = {
   members: [
     "jomohundro@hunterrecruitment.net",
     "mwhitmyer@hunterrecruitment.net",
-    "kosteen@hunterrecruitment.net"
+    "kosteen@hunterrecruitment.net",
+    "jwhittle@hunterrecruitment.net",   // Jennifer Whittle
+    "sbirk@hunterrecruitment.net"       // Suzy Birk
   ],
 
   /* 3) Attachments. Files are saved inside Firestore, so the free Firebase plan works
