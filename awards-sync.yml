@@ -1,0 +1,42 @@
+# Staffing desk: suggested leads from federal contract awards (USAspending.gov, public and free). READ ONLY.
+#
+# TESTING MODE: runs only when you click "Run workflow" (Actions → Contract awards → leads). Nothing runs automatically.
+# When we're ready, remove the "#" in front of the two schedule lines (Mondays 13:00 UTC = 8:00am Eastern = 6:00am Mazatlan).
+name: Contract awards → leads
+
+on:
+  # schedule:
+  #   - cron: "0 13 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "sync = read and save · preview = read and list what it found, save nothing"
+        type: choice
+        options: [sync, preview]
+        default: preview
+
+concurrency:
+  group: awards-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install
+        run: npm install --prefix awards-sync --no-audit --no-fund --omit=dev --prefer-offline
+      - name: Run (read only)
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          AWARDS_STATES: "ALL"
+          AWARDS_MIN: "1000000"
+          AWARDS_MONTHS: "4"
+        run: node awards-sync/sync.mjs ${{ (github.event.inputs.mode == 'preview') && '--dry-run' || '' }}
