@@ -542,8 +542,8 @@ async function createFirebaseStore() {
     deleteProforma(id) { return fsMod.deleteDoc(fsMod.doc(db, "proformas", id)); },
     async getPfSettings() { const d = await fsMod.getDoc(fsMod.doc(db, "proforma_settings", "main")); return d.exists() ? d.data() : null; },
     // Margin calculator rate tables (state taxes, workers' comp, margins): calc/data, loaded from the workbook by the Super J admin
-    async getCalc() { const d = await fsMod.getDoc(fsMod.doc(db, "calc", "data")); return d.exists() ? d.data() : null; },
-    saveCalc(d) { return fsMod.setDoc(fsMod.doc(db, "calc", "data"), d); },
+    async getCalc() { const d = await fsMod.getDoc(fsMod.doc(db, "calc", "data")); if (!d.exists()) return null; const x = d.data(); try { return typeof x.json === "string" ? JSON.parse(x.json) : x; } catch { return null; } },
+    saveCalc(d) { return fsMod.setDoc(fsMod.doc(db, "calc", "data"), { json: JSON.stringify(d), at: fsMod.serverTimestamp() }); },   // stored as text: the database can't hold tables inside tables
     savePfSettings(d) { return fsMod.setDoc(fsMod.doc(db, "proforma_settings", "main"), d); },
     async getStaffing() {   // read-only copies for the Staffing desk (staffing-sync for Workable, pipedrive-sync for Ryan's and John's deals)
       const [w, p, e, a] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "staffing", "workable")), fsMod.getDoc(fsMod.doc(db, "staffing", "pipedrive")), fsMod.getDocs(fsMod.collection(db, "staffing_edits")).catch(() => null), fsMod.getDoc(fsMod.doc(db, "staffing", "awards")).catch(() => null)]);
