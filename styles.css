@@ -6697,3 +6697,4 @@ body.sv-lock { overflow: hidden; }
 .sv-pfq { display: flex; align-items: center; gap: 6px; margin: 4px 6px 4px; padding: 0 10px; height: 34px; border: 1px solid #D5DFEC; border-radius: 8px; color: #8A99AF; }
 .sv-pfq input { flex: 1; border: 0; outline: none; font: inherit; font-size: 13px; background: transparent; color: #0B1B33; }
 .sv-pfq:focus-within { border-color: #2F6FE4; box-shadow: 0 0 0 3px rgba(47,111,228,.14); }
+.sv-stp { margin: -6px 0 12px; }

@@ -10752,10 +10752,22 @@ function hbParseSchedule(wb, today = new Date()) {
     else if (/^date hours are recorded/i.test(l)) rows.recorded = r;
     else if (/^date invoiced/i.test(l)) rows.invoiced = r;
     else if (/^months used/i.test(l)) rows.months = r;
-    else if (/^paused/i.test(l)) rows.paused = r;
+    else if (/^paused/i.test(l)) { rows.paused = r; rows.legPaused = r; }
+    else if (/^monthly active/i.test(l)) rows.legMonthly = r;
+    else if (/^weekly active/i.test(l)) rows.legWeekly = r;
     else if (/^total hours/i.test(l) && !weeks.length && !rows.sold) rows.sold = r;
   }
   if (!rows.left || !clients.length) return { error: "Couldn't find the hours totals in the Pro Forma Hours tab." };
+  // the unlabeled row under "Hours Remaining" holds PAUSED / DONE; the header color says Monthly active, Weekly active or Paused (legend at the bottom of column A)
+  if (rows.left && !label(rows.left + 1)) rows.tag = rows.left + 1;
+  const fillOf = (cell) => { const f = cell?.fill; if (!f || f.type !== "pattern" || !f.fgColor) return null; const c = f.fgColor; return c.argb ? { rgb: String(c.argb).slice(-6).toUpperCase() } : c.theme != null ? { theme: c.theme, tint: Math.round((c.tint || 0) * 100) } : null; };
+  const legend = [["paused", rows.legPaused], ["monthly", rows.legMonthly], ["weekly", rows.legWeekly]].map(([k, r]) => [k, r ? fillOf(pf.getRow(r).getCell(1)) : null]).filter(([, f]) => f);
+  const rgbDist = (a, b) => { const n = (h, i) => parseInt(h.slice(i, i + 2), 16); return Math.abs(n(a, 0) - n(b, 0)) + Math.abs(n(a, 2) - n(b, 2)) + Math.abs(n(a, 4) - n(b, 4)); };
+  const stateOf = (cell) => {
+    const f = fillOf(cell); if (!f || !legend.length) return "";
+    if (f.theme != null) return legend.find(([, l]) => l.theme === f.theme && l.tint === f.tint)?.[0] || legend.find(([, l]) => l.theme === f.theme)?.[0] || "";
+    let best = "", bd = 90; for (const [k, l] of legend) if (l.rgb) { const d = rgbDist(f.rgb, l.rgb); if (d < bd) { bd = d; best = k; } } return best;
+  };
   const roleRows = (start) => { const out = {}; for (let r = start + 1; r < start + 12; r++) { const l = label(r); const role = HB_ROLES.find((x) => x.toLowerCase() === l.toLowerCase()); if (role) out[role] = r; } return out; };
   const soldRoles = roleRows(1), usedRoles = remStart ? roleRows(remStart) : {};
   const monday = new Date(today); monday.setHours(0, 0, 0, 0);
@@ -10767,6 +10779,7 @@ function hbParseSchedule(wb, today = new Date()) {
       recorded: dv(rows.recorded), invoiced: dv(rows.invoiced), months: v(rows.months) != null ? String(v(rows.months)) : "",
       paused: v(rows.paused) != null && String(v(rows.paused)).trim() !== "" ? String(v(rows.paused)).slice(0, 120) : "",
       roles: HB_ROLES.map((role) => ({ role, sold: hbNum(v(soldRoles[role])), used: hbNum(v(usedRoles[role])) })).filter((x) => x.sold || x.used),
+      tag: String(v(rows.tag) ?? "").trim().toUpperCase().slice(0, 20), smState: stateOf(head.getCell(c)),
       weeks: weeks.map((w) => ({ w: hbIso(w.d), h: hbNum(hbVal(pf.getRow(w.r + 11).getCell(c))) })) };
   });
   const tab = cur && wb.getWorksheet(cur.label);
@@ -12704,7 +12717,10 @@ function svRawFromHB() {   // the Scheduler side, per client (no pro forma yet)
   return D.clients.map((cl) => {
     const v = hbView(cl), m = HB.manual[cl.key] || {}, mm = String(cl.months || "").match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
     const wk = (cl.weeks || []).filter((w) => w.w && w.w <= today);
-    return { name: cl.name, key: cl.key, active: Boolean(cl.active), paused: cl.paused || "", status: v.status, mStart: m.start || "", mMin: svNum(m.minMonths), opsStart: cl.ops?.start || "",
+    const fw = (cl.weeks || []).find((w) => w.w && (w.h || 0) > 0)?.w || "", lw = [...(cl.weeks || [])].reverse().find((w) => w.w && (w.h || 0) > 0)?.w || "";
+    const smState = cl.tag === "DONE" ? "done" : cl.tag === "PAUSED" ? "paused" : cl.smState || "";
+    return { name: cl.name, key: cl.key, active: Boolean(cl.active), paused: cl.paused || (smState === "paused" ? "Paused" : ""), status: v.status, mStart: m.start || "", mMin: svNum(m.minMonths), opsStart: cl.ops?.start || "",
+      smStart: fw, smLast: lw, smState, recorded: cl.recorded || "",
       mmUsed: mm ? Number(mm[1]) : null, mmMin: mm ? Number(mm[2]) : 0, billing: cl.billing || cl.ops?.billed || "", loc: cl.ops?.loc || "",
       weeklyAvg: Math.round((cl.weeklyAvg || 0) * 10) / 10, thisWeek: cl.thisWeek || 0, sold: cl.sold || 0, left: cl.left || 0, weeks: wk.slice(-26) };
   });
@@ -12721,12 +12737,21 @@ function svPublishSoon() {   // super admins keep pods/contracts fresh whenever 
   }, 2500);
 }
 let svCList = null, svCListAt = 0;
+// A client can have several Schedule Maker columns ("Fisher Plumbing & Heating" and "… (002)"): best name match first,
+// then the live one (weekly / monthly active → paused → done), then the newest.
+const SV_SM_RANK = { weekly: 4, monthly: 4, "": 3, paused: 2, done: 1 };
+const svBase = (n) => String(n || "").replace(/\(\s*\d+\s*\)/g, " ").trim();
 function svRawFor(name) {
   if (!svCList || Date.now() - svCListAt > 4000) { svCList = (hbCanSee() && HB.data ? svRawFromHB() : SV.contracts?.clients) || []; svCListAt = Date.now(); }
-  const list = svCList, k = hbKey(name), ex = list.find((c) => c.key === k || hbKey(c.name) === k); if (ex) return ex;
-  const a = hbTokens(name); let best = null, bs = 0;
-  for (const c of list) { const b = hbTokens(c.name), ov = a.filter((w) => b.includes(w)).length; if (!ov || (a[0] !== b[0] && ov < 2)) continue; const s = ov * 2 + (a[0] === b[0] ? 1 : 0); if (s > bs) { bs = s; best = c; } }
-  return best;
+  const k = hbKey(svBase(name)), a = hbTokens(svBase(name)), hits = [];
+  for (const c of svCList) {
+    const cb = svBase(c.name), exact = hbKey(cb) === k, b = hbTokens(cb), ov = a.filter((w) => b.includes(w)).length;
+    if (!exact && (!ov || (a[0] !== b[0] && ov < 2))) continue;
+    hits.push({ c, s: exact ? 1000 : ov * 2 + (a[0] === b[0] ? 1 : 0) - Math.abs(a.length - b.length) * 0.1, r: SV_SM_RANK[c.smState || ""] ?? 3, d: c.smStart || c.recorded || "" });
+  }
+  if (!hits.length) return null;
+  const top = Math.max(...hits.map((h) => h.s));
+  return hits.filter((h) => h.s >= top - 0.5).sort((x, y) => y.r - x.r || String(y.d).localeCompare(String(x.d)))[0].c;
 }
 const svLinkKey = (name) => hbKey(name);
 function svContractFor(name) {
@@ -12737,11 +12762,14 @@ function svContractFor(name) {
   if (mode === "auto") pf = svPfMatches(raw?.name || name, all)[0] || null;
   if (!raw && !pf) return null;
   const r = raw || { name, key: hbKey(name), noSched: true, weeks: [] };
-  const start = r.mStart || pf?.start || r.opsStart || "", startSrc = r.mStart ? "Scheduler" : pf?.start ? "pro forma" : start ? "Operations" : "";
-  const minM = r.mMin || pf?.minM || r.mmMin || 0, minSrc = r.mMin ? "Scheduler" : pf?.minM ? "pro forma" : r.mmMin ? "Schedule Maker" : "";
+  // Order: typed in the Scheduler → a pro forma someone chose → Schedule Maker → the automatic pro forma → Operations sheet
+  const ch = mode === "chosen" ? pf : null, au = mode === "auto" ? pf : null;
+  const pick = (list) => list.find(([v]) => v) || [0, ""];
+  const [start, startSrc] = pick([[r.mStart, "Scheduler"], [ch?.start, "pro forma"], [r.smStart, "Schedule Maker"], [au?.start, "pro forma"], [r.opsStart, "Operations"], ["", ""]]);
+  const [minM, minSrc] = pick([[r.mMin, "Scheduler"], [ch?.minM, "pro forma"], [r.mmMin, "Schedule Maker"], [au?.minM, "pro forma"], [0, ""]]);
   let until = ""; if (start && minM) { const d = new Date(start + "T12:00"); d.setMonth(d.getMonth() + Math.round(minM)); until = hbIso(d); }
   const daysToEnd = until ? Math.round((new Date(until + "T12:00") - new Date()) / 864e5) : null;
-  const weekly = pf?.hpw || r.weeklyAvg || (r.sold && minM ? r.sold / (minM * 4.33) : 0), hrsSrc = pf?.hpw ? "pro forma" : r.weeklyAvg ? "Schedule Maker" : weekly ? "hours sold" : "";
+  const [weekly, hrsSrc] = pick([[ch?.hpw, "pro forma"], [r.sold && r.mmMin ? r.sold / (r.mmMin * 4.33) : 0, "Schedule Maker"], [au?.hpw, "pro forma"], [r.weeklyAvg, "Schedule Maker"], [r.sold && minM ? r.sold / (minM * 4.33) : 0, "hours sold"], [0, ""]]);
   const since = start ? (r.weeks || []).filter((w) => w.w >= start) : [];
   return { ...r, start, until, minM, daysToEnd, startSrc, minSrc, hrsSrc, used: r.mmUsed ?? null, weekly: Math.round(weekly * 10) / 10,
     sinceH: Math.round(since.reduce((a, w) => a + (w.h || 0), 0) * 10) / 10, sinceW: since.length, weeks: (r.weeks || []).slice(-10),
@@ -12906,15 +12934,18 @@ function svContractCard(k, color, cname) {
   const has = k.start && k.until, total = has ? (new Date(k.until) - new Date(k.start)) / 864e5 : 0, gone = has ? (Date.now() - new Date(k.start + "T12:00")) / 864e5 : 0, pct = has && total > 0 ? gone / total : 0;
   const big = k.daysToEnd == null ? "—" : k.daysToEnd < 0 ? "Done" : k.daysToEnd;
   const sub = k.daysToEnd == null ? "no minimum set" : k.daysToEnd < 0 ? "month to month" : "days left on minimum";
+  const stP = { weekly: ["Weekly active", "is-green"], monthly: ["Monthly active", "is-green"], paused: ["Paused · hours banked", "is-amber"], done: ["Done", "is-gray"] }[k.smState || ""];
   return `<article class="sv-card">${head}
+    ${stP ? `<span class="sv-pill ${stP[1]} sv-stp">${stP[0]}</span>` : ""}
     <div class="sv-card-main">${svRing(k.daysToEnd != null && k.daysToEnd < 0 ? 1 : pct, big, sub, color)}
       <dl class="sv-dl">
         <div><dt>Started</dt><dd>${k.start ? esc(svDate(k.start, true)) : "—"}</dd></div>
         <div><dt>Minimum ends</dt><dd>${k.until ? esc(svDate(k.until, true)) : "—"}</dd></div>
         <div><dt>Minimum term</dt><dd>${k.minM ? `${k.minM} month${k.minM === 1 ? "" : "s"}` : "—"}</dd></div>
         <div><dt>Billing</dt><dd>${esc(k.billing || "—")}</dd></div>
-        ${k.pf?.service && k.mode !== "none" ? `<div><dt>Service</dt><dd>${esc(k.pf.service)}</dd></div>` : ""}
-        ${k.used != null && k.minM ? `<div><dt>Months used</dt><dd>${k.used} of ${k.minM}</dd></div>` : ""}
+        ${k.pf?.service && [k.startSrc, k.minSrc, k.hrsSrc].includes("pro forma") ? `<div><dt>Service</dt><dd>${esc(k.pf.service)}</dd></div>` : ""}
+        ${k.used != null && k.minM && k.minSrc === "Schedule Maker" ? `<div><dt>Months used</dt><dd>${k.used} of ${k.minM}</dd></div>` : ""}
+        ${k.recorded ? `<div><dt>Hours recorded until</dt><dd>${esc(svDate(k.recorded, true) || k.recorded)}</dd></div>` : ""}
       </dl></div>
     ${has ? `<div class="sv-prog"><span style="--w:${Math.min(100, Math.max(0, pct * 100))}%;background:${color}"></span></div><p class="sv-foot">${Math.round(Math.min(1, Math.max(0, pct)) * 100)}% of the minimum term gone${k.paused ? ` · <b>Paused</b>` : ""}</p>` : k.paused ? `<p class="sv-foot"><b>Paused</b> · ${esc(k.paused)}</p>` : ""}
     ${svSrcLine(k)}
