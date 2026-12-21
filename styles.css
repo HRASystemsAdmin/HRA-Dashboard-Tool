@@ -6459,3 +6459,32 @@ button.sd-srcbtn:disabled { opacity: .7; }
 .sdx-fseg { width: fit-content; } .sdx-fseg button { display: inline-flex; align-items: center; gap: 6px; }
 .sdx-f[hidden] { display: none !important; }
 .sd-co-w:has(.sdx-lk.is-open) { z-index: 40; }
+
+/* Margin calculator: the workbook's sheets */
+.calc-sub { margin: 0 0 10px; color: #6B7C95; font-size: 13px; }
+.calc-sep { font-style: normal; color: #B5C1D1; margin: 0 10px; }
+.calc-sheethead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.calc-sheet-t { margin: 0; font-size: 13px; font-weight: 800; letter-spacing: .08em; color: var(--ink); }
+.calc-editbar { display: flex; gap: 8px; }
+.calc-t.is-sheet th { white-space: normal; min-width: 90px; vertical-align: bottom; line-height: 1.3; }
+.calc-t.is-sheet td { white-space: nowrap; }
+.calc-t.is-sheet td.calc-basis { white-space: normal; min-width: 180px; }
+.calc-t.is-sheet td:first-child { white-space: nowrap; }
+.calc-card.is-editing { box-shadow: 0 0 0 2px #DCE8FB; }
+.calc-ce-w { display: inline-flex; align-items: center; gap: 3px; justify-content: flex-end; }
+.calc-ce-w i { font-style: normal; color: #7A8BA3; font-size: 12px; }
+.calc-ce { font: inherit; font-size: 13px; color: var(--ink); border: 1px solid #D5DFEC; border-radius: 4px; padding: 4px 6px; background: #FFFBEA; width: 84px; text-align: right; transition: border-color .15s, box-shadow .15s; }
+.calc-ce:focus { outline: none; border-color: #2F6FE4; box-shadow: 0 0 0 3px rgba(47,111,228,.14); }
+.calc-ce.is-bad { border-color: #E2632B; background: #FDECE6; }
+.calc-ce.is-t { width: 100%; min-width: 180px; text-align: left; resize: vertical; field-sizing: content; min-height: 30px; }
+select.calc-ce { width: auto; text-align: left; }
+.calc-srcnote { display: block; margin-bottom: 10px; }
+.calc-del { border: 0; background: none; color: #7A8BA3; cursor: pointer; padding: 4px; border-radius: 4px; }
+.calc-del:hover { color: #B3361A; background: #FDE8E4; }
+.calc-addsrc { margin-top: 10px; }
+.calc-how { max-width: 860px; }
+.calc-how h2 { margin: 0 0 4px; font-size: 13px; font-weight: 800; letter-spacing: .08em; }
+.calc-how h3 { margin: 20px 0 6px; font-size: 15px; }
+.calc-how p { margin: 0 0 6px; font-size: 13.5px; line-height: 1.55; color: #3B4C66; }
+.calc-how h2 + p { color: #6B7C95; }
+.calc-tabs { flex-wrap: wrap; }
