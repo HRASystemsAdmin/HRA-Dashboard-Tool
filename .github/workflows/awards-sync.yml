@@ -36,7 +36,7 @@ jobs:
       - name: Run (read only)
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          AWARDS_STATES: "MI,OH"
+          AWARDS_STATES: "ALL"
           AWARDS_MIN: "1000000"
           AWARDS_MONTHS: "4"
         run: node awards-sync/sync.mjs ${{ (github.event.inputs.mode == 'preview') && '--dry-run' || '' }}
