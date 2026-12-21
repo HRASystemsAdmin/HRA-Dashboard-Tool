@@ -9742,7 +9742,7 @@ const SDX_JO_TONE = { Open: "blue", "On hold": "amber", "Needs update": "orange"
 const SDX_GOALS = { calls: 50, emails: 60, visits: 6, tips: 5, subs: 8, conf: 3, starts: 2 };   // placeholders until Ryan's real KPIs
 const SDX_MET = [["calls", "Phone contacts", "act:call"], ["emails", "Emails", "act:email"], ["visits", "Client visits", "vis"], ["tips", "Hot tips", "tip"], ["subs", "Submittals", ""], ["conf", "Confirmations", ""], ["starts", "Starts", ""]];
 const SDX_BCC = SDC.pipedriveBcc || "hunterrecruitmentadvisors@pipedrivemail.com";
-const SDX = { pre: null, tipF: "open", joF: "all", note: "", links: [], linking: false, wf: null };
+const SDX = { awSt: "all", pre: null, tipF: "open", joF: "all", note: "", links: [], linking: false, wf: null };
 async function sdxSaveLinks() {   // remember automatic links so they never change
   const todo = SDX.links.splice(0); let n = 0;
   for (const [id, sc] of todo) { const r = SDL.edits[id]; if (!r || r.wsc) continue; const rec = { ...r, wsc: sc, log: [...(r.log || []), { t: "Linked to its Workable job automatically", by: "Dashboard", at: new Date().toISOString() }] }; try { await state.store.saveStaffingEdit(id, rec); SDL.edits[id] = rec; n++; } catch (e) { console.warn(e); } }
@@ -9957,22 +9957,32 @@ function sdxAwCard(x, i, dismissed) {
   return `<article class="sdx-awc${dismissed ? " is-dis" : ""}" style="--i:${i}">
       <div class="sdx-awc-top"><b>${esc(sdxCoName(x.co))}</b><span class="sdx-awc-amt">${sdxMoneyShort(x.amt)}</span></div>
       <p class="sdx-awc-d">${esc(x.desc ? x.desc.charAt(0) + x.desc.slice(1).toLowerCase() : "")}</p>
-      <p class="sdx-awc-m">${esc([x.sub || x.agency, x.st, x.dt ? "awarded " + sdDay(sdxD(x.dt)) : x.start ? "starts " + sdDay(sdxD(x.start)) : ""].filter(Boolean).join(" · "))}${!dismissed && x.seen >= sdLocalDay(new Date(Date.now() - 7 * 864e5)) ? ` <em class="sdx-awc-new">New</em>` : ""}</p>
+      ${SDX_ST_NOTE(x.st) ? `<span class="sdx-awc-blk" title="${esc(SDX_ST_NOTE(x.st))}">${esc(x.st)} · contract blocked</span>` : ""}<p class="sdx-awc-m">${esc([x.sub || x.agency, x.st, x.dt ? "awarded " + sdDay(sdxD(x.dt)) : x.start ? "starts " + sdDay(sdxD(x.start)) : ""].filter(Boolean).join(" · "))}${!dismissed && x.seen >= sdLocalDay(new Date(Date.now() - 7 * 864e5)) ? ` <em class="sdx-awc-new">New</em>` : ""}</p>
       ${dismissed ? "" : sdxLookHtml(x.co, x.st)}
       <div class="sdx-awc-a">${dismissed ? sdxBtn("Restore", `data-sdx-awres="${esc(x.id)}"`, "ghost") : sdxBtn("Add as hot tip", `data-sdx-awadd="${esc(x.id)}"`, "primary")}${x.url ? `<a class="sdx-btn is-ghost" href="${esc(x.url)}" target="_blank" rel="noopener">Award record</a>` : ""}${dismissed ? "" : `<button type="button" class="sdx-awx" data-sdx-awdis="${esc(x.id)}" aria-label="Dismiss ${esc(sdxCoName(x.co))}" title="Dismiss">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</div>
     </article>`;
 }
+const US_STATES = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+const SDX_ST_NOTE = (st) => SD_BLOCKED.includes(st) ? "Contract work blocked (state-fund workers' comp). Direct hire only." : "";
 function sdxAwardsHtml() {
   if (!sdxAwOn() || !SDL.a) return "";
-  const all = sdxAwards(), dis = (SDL.a.items || []).filter((x) => SDL.edits["aw_" + x.id]?.status === "dismissed");
+  const every = sdxAwards(), stCount = {}; for (const x of every) stCount[x.st] = (stCount[x.st] || 0) + 1;
+  if (SDX.awSt !== "all" && !stCount[SDX.awSt]) SDX.awSt = "all";
+  const inSt = (x) => SDX.awSt === "all" || x.st === SDX.awSt;
+  const all = every.filter(inSt), dis = (SDL.a.items || []).filter((x) => SDL.edits["aw_" + x.id]?.status === "dismissed" && inSt(x));
+  const stOpts = Object.keys(stCount).sort((a, b) => (US_STATES[a] || a).localeCompare(US_STATES[b] || b));
+  const stName = (k) => US_STATES[k] || k, note = SDX.awSt !== "all" ? SDX_ST_NOTE(SDX.awSt) : "";
+  const srcSt = (SDL.a.states || []).length >= 50 ? "All states" : (SDL.a.states || []).join(", ");
   const now = new Date(), cur = sdxMonthKey(now), n = SDL.a.months || 4;
   const months = Array.from({ length: n }, (_, i) => sdxMonthKey(new Date(now.getFullYear(), now.getMonth() - i, 1)));
   if (!months.includes(SDX.awM)) SDX.awM = cur;
   const mName = (k) => new Date(k + "-15T12:00").toLocaleDateString("en-US", { month: "long" });
   const list = SDX.awDis ? dis : all.filter((x) => sdxAwMonth(x) === SDX.awM), show = SDX.awAll ? list : list.slice(0, 4);
-  return `<section class="sdx-aw"><div class="sdx-aw-h"><h3>Suggested leads <span class="sd-count">${all.length}</span></h3><span class="sdx-aw-src">Federal contract awards · ${esc((SDL.a.states || []).join(", "))} · over ${sdxMoneyShort(SDL.a.min || 1e6)}${state.isOwner ? ` · ${SDL.edits.awards_share?.on ? "shared with Ryan" : "only you"}` : ""}</span></div>
+  return `<section class="sdx-aw"><div class="sdx-aw-h"><h3>Suggested leads <span class="sd-count">${all.length}</span></h3><span class="sdx-aw-src">Federal contract awards · ${esc(srcSt)} · over ${sdxMoneyShort(SDL.a.min || 1e6)}${state.isOwner ? ` · ${SDL.edits.awards_share?.on ? "shared with Ryan" : "only you"}` : ""}</span></div>
     <div class="sdx-aw-bar"><div class="sdx-seg" role="tablist" aria-label="Month">${months.map((k) => { const c = all.filter((x) => sdxAwMonth(x) === k).length; return `<button type="button" role="tab" aria-selected="${!SDX.awDis && SDX.awM === k}" class="${!SDX.awDis && SDX.awM === k ? "is-on" : ""}${k === cur ? " is-hot" : ""}" data-sdx-awm="${k}">${mName(k)}${k === cur ? ` <em>Hot</em>` : ""} <span>${c}</span></button>`; }).join("")}</div>
+      <label class="sdx-aw-st"><select class="pf-in is-sm" data-sdx-awst aria-label="State"><option value="all"${SDX.awSt === "all" ? " selected" : ""}>All states (${every.length})</option>${stOpts.map((k) => `<option value="${k}"${SDX.awSt === k ? " selected" : ""}>${esc(stName(k))} (${stCount[k]})${SD_BLOCKED.includes(k) ? " · contract blocked" : ""}</option>`).join("")}</select></label>
       ${dis.length || SDX.awDis ? `<button type="button" class="sd-link" data-sdx-awdisv>${SDX.awDis ? "Back to suggestions" : `Show dismissed (${dis.length})`}</button>` : ""}</div>
+    ${note ? `<p class="sdx-aw-note">${svgI('<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>', 15)}<b>${esc(stName(SDX.awSt))}:</b> ${esc(note)}</p>` : ""}
     ${list.length ? `<div class="sdx-aw-grid">${show.map((x, i) => sdxAwCard(x, i, SDX.awDis)).join("")}</div>` : `<p class="sdx-aw-none">${SDX.awDis ? "Nothing dismissed." : `No new awards in ${mName(SDX.awM)} yet.`}</p>`}
     ${list.length > 4 ? `<button type="button" class="sd-link sdx-aw-more" data-sdx-awall>${SDX.awAll ? "Show fewer" : `Show all ${list.length}`}</button>` : ""}</section>`;
 }
@@ -12592,3 +12602,4 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-vc-ask]")) { VC.asked = true; vcSay({ type: "ask", name: VC.me.name }); toast(`Asked ${vcFirst(VC.other?.name)} to share`, "var(--s-done)"); renderVideoCall(); return; }
   if (t.closest("[data-vc-full]")) { const v = $("#vc-remote"); (v?.requestFullscreen ? v.requestFullscreen() : Promise.reject()).catch(() => {}); return; }
 });
+document.addEventListener("change", (e) => { const el = e.target instanceof Element ? e.target.closest("[data-sdx-awst]") : null; if (!el) return; SDX.awSt = el.value; SDX.awAll = false; SDX.awDis = false; renderStaffing(); });
