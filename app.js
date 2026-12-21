@@ -226,7 +226,8 @@ function createDemoStore() {
     async saveProforma(id, data) { const m = JSON.parse(localStorage.getItem("hra_demo_pf") || "{}"); m[id] = data; localStorage.setItem("hra_demo_pf", JSON.stringify(m)); },
     async deleteProforma(id) { const m = JSON.parse(localStorage.getItem("hra_demo_pf") || "{}"); delete m[id]; localStorage.setItem("hra_demo_pf", JSON.stringify(m)); },
     async getPfSettings() { try { return JSON.parse(localStorage.getItem("hra_demo_pf_set") || "null"); } catch { return null; } },
-    async getPods() { try { return { setup: JSON.parse(localStorage.getItem("hra_demo_pods") || "null"), contracts: JSON.parse(localStorage.getItem("hra_demo_pod_contracts") || "null") }; } catch { return {}; } },
+    async getPods() { try { return { setup: JSON.parse(localStorage.getItem("hra_demo_pods") || "null"), contracts: JSON.parse(localStorage.getItem("hra_demo_pod_contracts") || "null"), links: JSON.parse(localStorage.getItem("hra_demo_pod_links") || "null") }; } catch { return {}; } },
+    async savePodLinks(d) { localStorage.setItem("hra_demo_pod_links", JSON.stringify(d)); },
     async savePodSetup(d) { localStorage.setItem("hra_demo_pods", JSON.stringify(d)); },
     async savePodContracts(d) { localStorage.setItem("hra_demo_pod_contracts", JSON.stringify(d)); },
     async getCalc() { try { return JSON.parse(localStorage.getItem("hra_demo_calc") || "null"); } catch { return null; } },
@@ -546,7 +547,8 @@ async function createFirebaseStore() {
     async getPfSettings() { const d = await fsMod.getDoc(fsMod.doc(db, "proforma_settings", "main")); return d.exists() ? d.data() : null; },
     // Margin calculator rate tables (state taxes, workers' comp, margins): calc/data, loaded from the workbook by the Super J admin
     // Simple view: pods/setup (Holly, Jeff, Super J admin) and pods/contracts (short HRA Scheduler summary, written by super admins)
-    async getPods() { const [a, b] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "pods", "setup")), fsMod.getDoc(fsMod.doc(db, "pods", "contracts")).catch(() => null)]); return { setup: a.exists() ? a.data() : null, contracts: b?.exists() ? b.data() : null }; },
+    async getPods() { const [a, b, c] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "pods", "setup")), fsMod.getDoc(fsMod.doc(db, "pods", "contracts")).catch(() => null), fsMod.getDoc(fsMod.doc(db, "pods", "pf_links")).catch(() => null)]); return { setup: a.exists() ? a.data() : null, contracts: b?.exists() ? b.data() : null, links: c?.exists() ? c.data() : null }; },
+    savePodLinks(d) { return fsMod.setDoc(fsMod.doc(db, "pods", "pf_links"), d); },
     savePodSetup(d) { return fsMod.setDoc(fsMod.doc(db, "pods", "setup"), d); },
     savePodContracts(d) { return fsMod.setDoc(fsMod.doc(db, "pods", "contracts"), d); },
     async getCalc() { const d = await fsMod.getDoc(fsMod.doc(db, "calc", "data")); if (!d.exists()) return null; const x = d.data(); try { return typeof x.json === "string" ? JSON.parse(x.json) : x; } catch { return null; } },
@@ -12667,68 +12669,116 @@ function svMyPod(pods) {
   return pods.find((p) => lower(p.lead) === me || (amMe && sameName(p.lead, amMe))) || pods.find((p) => (p.members || []).some((m) => lower(m) === me || lower(m) === em)) || pods[0];
 }
 
-/* ---------- contract + hours (HRA Scheduler summary) ---------- */
-// The client's pro forma (dashboard Pro forma tool): the furthest along wins (active → signed → contract → approved…), then the newest.
+/* ---------- contract + hours (HRA Scheduler + the client's pro forma) ----------
+   Super admins compute this live (HRA Scheduler + Pro forma tool). Their dashboards also publish pods/contracts:
+   the Scheduler numbers per client plus each pro forma's name, status and terms (never rates or money),
+   so Holly and Jeff can see and choose without opening either tool. pods/pf_links = the pro forma chosen per client. */
 const SV_PF_RANK = { active: 7, signed: 6, contract: 5, ceo: 4, director: 3, submitted: 2, draft: 1, ended: 0 };
+const svNum = (x) => Number(String(x ?? "").replace(/[^0-9.]/g, "")) || 0;
 async function svLoadPfs() {
   if (SV.pfs || SV.pfLoading || !pfCanSee()) return;
   SV.pfLoading = true;
   try { SV.pfs = PF.loaded ? PF.list : ((await state.store.listProformas()) || []); } catch (e) { console.warn("proformas", e?.code || e); SV.pfs = []; }
   SV.pfLoading = false; svCList = null;
 }
-function svPfFor(name) {
-  const list = (PF.loaded ? PF.list : SV.pfs) || []; if (!list.length) return null;
-  const a = hbTokens(name), k = hbKey(name), hits = [];
-  for (const p of list) {
-    const cn = String(p.f?.client || "").replace(/\(example\)/i, "").trim(); if (!cn) continue;
-    const b = hbTokens(cn), ov = a.filter((w) => b.includes(w)).length;
-    const exact = hbKey(cn) === k; if (!exact && (!ov || (a[0] !== b[0] && ov < 2))) continue;
-    hits.push({ p, s: (exact ? 100 : ov * 2 + (a[0] === b[0] ? 1 : 0)) * 10 + (SV_PF_RANK[pfStatus(p)] ?? 1), t: String(p.updatedAt || p.createdAt || "") });
-  }
-  hits.sort((x, y) => y.s - x.s || y.t.localeCompare(x.t));
-  return hits[0]?.p || null;
+function svPfTerms(p) {   // the same numbers the pro forma page uses (a version can carry its own months and hours)
+  return { id: p.id, client: String(p.f?.client || "").trim(), service: p.f?.service || "", status: pfStatus(p), start: p.f?.start || "", minM: svNum(p.f?.minMonths) || svNum(p.rev?.months) || svNum(p.sum?.months), hpw: svNum(p.hpw) || svNum(p.sum?.hpw), at: String(p.updatedAt || p.createdAt || "") };
 }
-function svContractsFromHB() {
+function svPfAll() {   // every pro forma's name, status and terms
+  if (pfCanSee() && (PF.loaded || SV.pfs)) return (PF.loaded ? PF.list : SV.pfs).filter((p) => String(p.f?.client || "").trim()).map(svPfTerms);
+  return SV.contracts?.pfAll || [];
+}
+function svPfMatches(name, all) {   // pro formas whose client name matches, best first
+  const a = hbTokens(name), k = hbKey(name), hits = [];
+  for (const t of all) {
+    const cn = t.client.replace(/\(example\)/i, "").trim(), b = hbTokens(cn), ov = a.filter((w) => b.includes(w)).length, exact = hbKey(cn) === k;
+    if (!exact && (!ov || (a[0] !== b[0] && ov < 2))) continue;
+    const filled = (t.start ? 1 : 0) + (t.minM ? 1 : 0) + (t.hpw ? 1 : 0);
+    hits.push({ t, s: filled * 100 + (SV_PF_RANK[t.status] ?? 1) * 10 + (exact ? 5 : 0), d: t.start || t.at });
+  }
+  return hits.sort((x, y) => y.s - x.s || String(y.d).localeCompare(String(x.d))).map((h) => h.t);
+}
+function svRawFromHB() {   // the Scheduler side, per client (no pro forma yet)
   const D = HB.data; if (!D?.clients) return null;
-  const today = new Date().toISOString().slice(0, 10), num = (x) => Number(String(x ?? "").replace(/[^0-9.]/g, "")) || 0;
-  return { week: D.week || "", updatedAt: new Date().toISOString(), source: D.importedAt || "", clients: D.clients.map((cl) => {
-    const v = hbView(cl), m = HB.manual[cl.key] || {}, pf = svPfFor(cl.name), pfF = pf?.f || {};
-    const mm = String(cl.months || "").match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);   // Schedule Maker "Months Used/Minimum Months", e.g. 2/3
-    // start: typed in the Scheduler → pro forma → Operations sheet
-    const start = m.start || pfF.start || cl.ops?.start || "", startSrc = m.start ? "Scheduler" : pfF.start ? "pro forma" : start ? "Operations" : "";
-    // minimum months: typed in the Scheduler → pro forma → Schedule Maker (Months Used/Minimum Months)
-    const minM = num(m.minMonths) || num(pfF.minMonths) || (mm ? Number(mm[2]) : 0), minSrc = num(m.minMonths) ? "Scheduler" : num(pfF.minMonths) ? "pro forma" : mm ? "Schedule Maker" : "";
-    let until = ""; if (start && minM) { const d = new Date(start + "T12:00"); d.setMonth(d.getMonth() + Math.round(minM)); until = hbIso(d); }
-    const daysToEnd = until ? Math.round((new Date(until + "T12:00") - new Date()) / 864e5) : null;
-    // hours per week allotted: pro forma → Schedule Maker weekly average → hours sold ÷ minimum weeks
-    const hpw = num(pf?.hpw), weekly = hpw || (cl.weeklyAvg || 0) || (cl.sold && minM ? cl.sold / (minM * 4.33) : 0), hrsSrc = hpw ? "pro forma" : cl.weeklyAvg ? "Schedule Maker" : weekly ? "hours sold" : "";
-    const wk = (cl.weeks || []).filter((w) => w.w && w.w <= today), since = start ? wk.filter((w) => w.w >= start) : [];
-    return { name: cl.name, key: cl.key, active: Boolean(cl.active), paused: cl.paused || "", status: v.status, start, until, minM, daysToEnd, startSrc, minSrc, hrsSrc,
-      pf: pf ? { client: pfF.client || "", service: pfF.service || "", status: pfStatus(pf) } : null, used: mm ? Number(mm[1]) : null,
-      billing: cl.billing || cl.ops?.billed || "", loc: cl.ops?.loc || "", rec: cl.ops?.rec || "", am: cl.ops?.am || "", roles: cl.ops?.roles || "",
-      weekly: Math.round(weekly * 10) / 10, thisWeek: cl.thisWeek || 0, sold: cl.sold || 0, usedH: cl.used || 0, left: cl.left || 0,
-      sinceH: Math.round(since.reduce((a, w) => a + (w.h || 0), 0) * 10) / 10, sinceW: since.length, weeks: wk.slice(-10) };
-  }) };
+  const today = new Date().toISOString().slice(0, 10);
+  return D.clients.map((cl) => {
+    const v = hbView(cl), m = HB.manual[cl.key] || {}, mm = String(cl.months || "").match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+    const wk = (cl.weeks || []).filter((w) => w.w && w.w <= today);
+    return { name: cl.name, key: cl.key, active: Boolean(cl.active), paused: cl.paused || "", status: v.status, mStart: m.start || "", mMin: svNum(m.minMonths), opsStart: cl.ops?.start || "",
+      mmUsed: mm ? Number(mm[1]) : null, mmMin: mm ? Number(mm[2]) : 0, billing: cl.billing || cl.ops?.billed || "", loc: cl.ops?.loc || "",
+      weeklyAvg: Math.round((cl.weeklyAvg || 0) * 10) / 10, thisWeek: cl.thisWeek || 0, sold: cl.sold || 0, left: cl.left || 0, weeks: wk.slice(-26) };
+  });
 }
 function svPublishSoon() {   // super admins keep pods/contracts fresh whenever the scheduler data is on screen
   if (!hbCanSee() || !HB.data) return;
   clearTimeout(SV.pubT);
   SV.pubT = setTimeout(async () => {
     await svLoadPfs();
-    const c = svContractsFromHB(); if (!c) return;
-    const sig = JSON.stringify(c.clients); if (sig === SV.lastPub) return;
+    const clients = svRawFromHB(); if (!clients) return;
+    const c = { clients, pfAll: svPfAll(), week: HB.data.week || "", updatedAt: new Date().toISOString() };
+    const sig = JSON.stringify([c.clients, c.pfAll]); if (sig === SV.lastPub) return;
     try { await state.store.savePodContracts(c); SV.lastPub = sig; SV.contracts = c; } catch (e) { console.warn("pods/contracts", e?.code || e); }
   }, 2500);
 }
 let svCList = null, svCListAt = 0;
-function svContractFor(name) {
-  if (!svCList || Date.now() - svCListAt > 4000) { svCList = (hbCanSee() && HB.data ? svContractsFromHB()?.clients : SV.contracts?.clients) || []; svCListAt = Date.now(); }
-  const list = svCList;
-  if (!list.length) return null;
-  const k = hbKey(name), ex = list.find((c) => c.key === k || hbKey(c.name) === k); if (ex) return ex;
+function svRawFor(name) {
+  if (!svCList || Date.now() - svCListAt > 4000) { svCList = (hbCanSee() && HB.data ? svRawFromHB() : SV.contracts?.clients) || []; svCListAt = Date.now(); }
+  const list = svCList, k = hbKey(name), ex = list.find((c) => c.key === k || hbKey(c.name) === k); if (ex) return ex;
   const a = hbTokens(name); let best = null, bs = 0;
   for (const c of list) { const b = hbTokens(c.name), ov = a.filter((w) => b.includes(w)).length; if (!ov || (a[0] !== b[0] && ov < 2)) continue; const s = ov * 2 + (a[0] === b[0] ? 1 : 0); if (s > bs) { bs = s; best = c; } }
   return best;
+}
+const svLinkKey = (name) => hbKey(name);
+function svContractFor(name) {
+  const raw = svRawFor(name), all = svPfAll(), link = SV.links?.[svLinkKey(name)] || null;
+  let pf = null, mode = "auto";
+  if (link?.id === "none") mode = "none";
+  else if (link?.id) { pf = all.find((t) => t.id === link.id) || null; mode = pf ? "chosen" : "auto"; }
+  if (mode === "auto") pf = svPfMatches(raw?.name || name, all)[0] || null;
+  if (!raw && !pf) return null;
+  const r = raw || { name, key: hbKey(name), noSched: true, weeks: [] };
+  const start = r.mStart || pf?.start || r.opsStart || "", startSrc = r.mStart ? "Scheduler" : pf?.start ? "pro forma" : start ? "Operations" : "";
+  const minM = r.mMin || pf?.minM || r.mmMin || 0, minSrc = r.mMin ? "Scheduler" : pf?.minM ? "pro forma" : r.mmMin ? "Schedule Maker" : "";
+  let until = ""; if (start && minM) { const d = new Date(start + "T12:00"); d.setMonth(d.getMonth() + Math.round(minM)); until = hbIso(d); }
+  const daysToEnd = until ? Math.round((new Date(until + "T12:00") - new Date()) / 864e5) : null;
+  const weekly = pf?.hpw || r.weeklyAvg || (r.sold && minM ? r.sold / (minM * 4.33) : 0), hrsSrc = pf?.hpw ? "pro forma" : r.weeklyAvg ? "Schedule Maker" : weekly ? "hours sold" : "";
+  const since = start ? (r.weeks || []).filter((w) => w.w >= start) : [];
+  return { ...r, start, until, minM, daysToEnd, startSrc, minSrc, hrsSrc, used: r.mmUsed ?? null, weekly: Math.round(weekly * 10) / 10,
+    sinceH: Math.round(since.reduce((a, w) => a + (w.h || 0), 0) * 10) / 10, sinceW: since.length, weeks: (r.weeks || []).slice(-10),
+    pf: pf ? { ...pf, miss: [!pf.start && "start date", !pf.minM && "minimum months", !pf.hpw && "hours per week"].filter(Boolean) } : null, mode, link };
+}
+const svPfLabel = (t) => [t.client, (PF_ST[t.status] || [t.status])[0], t.start ? svDate(t.start, true) : "", t.minM ? `${t.minM} mo` : "", t.hpw ? `${t.hpw} hrs/wk` : ""].filter(Boolean).join(" · ");
+function svPfPicker(cname, k) {   // Holly, Jeff and the Super J admin choose which pro forma a client uses
+  const label = k?.mode === "none" ? "Not using a pro forma" : k?.mode === "chosen" ? (k.pf?.client || "Chosen") : "Automatic";
+  if (!svCanSetup()) return k?.mode === "chosen" && k.link?.by ? `<span class="sv-pfby">Pro forma chosen by ${esc(svFirst(k.link.by))}</span>` : "";
+  return `<button type="button" class="sv-pfbtn${k?.mode !== "auto" ? " is-set" : ""}" data-sv-pfpick="${esc(cname)}" aria-haspopup="listbox">${svgI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>', 14)}<span>${esc(label)}</span>${svgI('<path d="M6 9l6 6 6-6"/>', 14)}</button>`;
+}
+function svPfPopShow(btn) {
+  svPopClose();
+  const cname = btn.dataset.svPfpick, k = svContractFor(cname), all = svPfAll(), matches = svPfMatches(k?.name || cname, all), cur = k?.mode === "none" ? "none" : k?.mode === "chosen" ? k.pf?.id : "";
+  const opt = (id, title, sub, on) => `<button type="button" class="sv-pfo${on ? " is-on" : ""}" data-sv-pfset="${esc(id)}"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}${on ? svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 15) : ""}</button>`;
+  const row = (t) => opt(t.id, t.client, svPfLabel(t).split(" · ").slice(1).join(" · ") || "No terms yet", cur === t.id);
+  const pop = document.createElement("div"); pop.className = "sv-pop sv-pfpop"; pop.id = "sv-pop"; pop.dataset.client = cname;
+  pop.innerHTML = `<div class="sv-pop-h"><b>Pro forma for ${esc(cname)}</b><button type="button" data-sv-popx aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button></div>
+    <div class="sv-pfl">${opt("", "Automatic", matches[0] ? `Now: ${svPfLabel(matches[0])}` : "No matching pro forma", !cur)}${opt("none", "Don't use a pro forma", "Schedule Maker and the Scheduler only", cur === "none")}
+      ${matches.length ? `<p class="sv-pfsec">Matching this client</p>${matches.map(row).join("")}` : ""}
+      <p class="sv-pfsec">All pro formas</p><label class="sv-pfq">${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 14)}<input type="search" placeholder="Search by client…" data-sv-pfq autocomplete="off" /></label>
+      <div class="sv-pfall">${all.filter((t) => !matches.includes(t)).sort((a, b) => a.client.localeCompare(b.client)).map(row).join("") || `<p class="sv-muted">No other pro formas.</p>`}</div></div>`;
+  $("#sv").appendChild(pop);
+  const b = btn.getBoundingClientRect(), w = 380; pop.style.width = w + "px";
+  pop.style.left = Math.max(12, Math.min(innerWidth - w - 12, b.right - w)) + "px";
+  const h = Math.min(pop.offsetHeight, 460), below = b.bottom + 8;
+  pop.style.top = (below + h > innerHeight - 12 ? Math.max(12, b.top - h - 8) : below) + "px";
+  btn.classList.add("is-open"); SV.pop = "pf:" + cname;
+  setTimeout(() => pop.querySelector("[data-sv-pfq]")?.focus({ preventScroll: true }), 40);
+}
+async function svPfSet(cname, id) {
+  if (!svCanSetup()) return;
+  const key = svLinkKey(cname), map = { ...(SV.links || {}) };
+  if (id) map[key] = { id, client: cname, by: state.user?.name || "", at: new Date().toISOString() }; else delete map[key];
+  const prev = SV.links; SV.links = map; svPopClose(); svCList = null; svRender();
+  try { await state.store.savePodLinks({ map, updatedAt: new Date().toISOString() }); toast(id === "none" ? "Not using a pro forma for this client" : id ? "Pro forma chosen" : "Back to automatic", "var(--s-done)"); }
+  catch (e) { console.error(e); SV.links = prev; svRender(); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "Couldn't save.", "#E2632B"); }
 }
 
 /* ---------- numbers ---------- */
@@ -12753,7 +12803,7 @@ async function svOpen() {
   requestAnimationFrame(() => el.classList.add("is-open"));
   if (!SV.loaded && !SV.loading) {
     SV.loading = true; svRender();
-    try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.contracts = d?.contracts || null; } catch (e) { console.warn("pods", e?.code || e); }
+    try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.contracts = d?.contracts || null; SV.links = d?.links?.map || {}; } catch (e) { console.warn("pods", e?.code || e); }
     if (hbCanSee() && !HB.loaded && !HB.loading) { try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.live = d?.live || {}; HB.loaded = true; } catch {} }
     await svLoadPfs();
     SV.loaded = true; SV.loading = false; svPublishSoon();
@@ -12846,23 +12896,24 @@ function svClientHtml(c, pod) {
   const loc = c.location || k?.loc || "";
   return `<div class="sv-client" style="--cc:${color}">
     <div class="sv-ch"><h2>${esc(c.name)}</h2>${loc ? `<span>${svgI('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', 14)}${esc(loc)}</span>` : ""}</div>
-    <div class="sv-cards">${svContractCard(k, color)}${svHoursCard(k, color)}</div>
+    <div class="sv-cards">${svContractCard(k, color, c.name)}${svHoursCard(k, color)}</div>
     ${svRolesHtml(c)}
   </div>`;
 }
-function svContractCard(k, color) {
-  if (!k) return `<article class="sv-card is-empty"><h3>Contract</h3><p>This client isn't in the HRA Scheduler yet.</p></article>`;
+function svContractCard(k, color, cname) {
+  const head = `<div class="sv-card-h"><h3>Contract</h3>${svPfPicker(cname, k)}</div>`;
+  if (!k) return `<article class="sv-card is-empty">${head}<p>This client isn't in the HRA Scheduler and has no pro forma yet.</p></article>`;
   const has = k.start && k.until, total = has ? (new Date(k.until) - new Date(k.start)) / 864e5 : 0, gone = has ? (Date.now() - new Date(k.start + "T12:00")) / 864e5 : 0, pct = has && total > 0 ? gone / total : 0;
   const big = k.daysToEnd == null ? "—" : k.daysToEnd < 0 ? "Done" : k.daysToEnd;
   const sub = k.daysToEnd == null ? "no minimum set" : k.daysToEnd < 0 ? "month to month" : "days left on minimum";
-  return `<article class="sv-card"><h3>Contract</h3>
+  return `<article class="sv-card">${head}
     <div class="sv-card-main">${svRing(k.daysToEnd != null && k.daysToEnd < 0 ? 1 : pct, big, sub, color)}
       <dl class="sv-dl">
         <div><dt>Started</dt><dd>${k.start ? esc(svDate(k.start, true)) : "—"}</dd></div>
         <div><dt>Minimum ends</dt><dd>${k.until ? esc(svDate(k.until, true)) : "—"}</dd></div>
         <div><dt>Minimum term</dt><dd>${k.minM ? `${k.minM} month${k.minM === 1 ? "" : "s"}` : "—"}</dd></div>
         <div><dt>Billing</dt><dd>${esc(k.billing || "—")}</dd></div>
-        ${k.pf?.service ? `<div><dt>Service</dt><dd>${esc(k.pf.service)}</dd></div>` : ""}
+        ${k.pf?.service && k.mode !== "none" ? `<div><dt>Service</dt><dd>${esc(k.pf.service)}</dd></div>` : ""}
         ${k.used != null && k.minM ? `<div><dt>Months used</dt><dd>${k.used} of ${k.minM}</dd></div>` : ""}
       </dl></div>
     ${has ? `<div class="sv-prog"><span style="--w:${Math.min(100, Math.max(0, pct * 100))}%;background:${color}"></span></div><p class="sv-foot">${Math.round(Math.min(1, Math.max(0, pct)) * 100)}% of the minimum term gone${k.paused ? ` · <b>Paused</b>` : ""}</p>` : k.paused ? `<p class="sv-foot"><b>Paused</b> · ${esc(k.paused)}</p>` : ""}
@@ -12870,10 +12921,15 @@ function svContractCard(k, color) {
   </article>`;
 }
 function svSrcLine(k) {   // where the terms came from
-  const parts = [];
-  if (k.pf) parts.push(`Terms from pro forma (${esc(k.pf.client)})`);
-  else if (k.minSrc) parts.push(`Minimum from ${esc(k.minSrc)}`);
+  const parts = [], used = [k.startSrc, k.minSrc, k.hrsSrc].includes("pro forma");
+  if (k.mode === "none") parts.push("Not using a pro forma");
+  if (k.pf && used) parts.push(`Terms from pro forma (${esc(k.pf.client)})${k.mode === "chosen" && k.link?.by ? `, chosen by ${esc(svFirst(k.link.by))}` : ""}`);
+  if (k.minSrc && k.minSrc !== "pro forma") parts.push(`minimum from ${esc(k.minSrc)}`);
   if (k.startSrc && k.startSrc !== "pro forma") parts.push(`start date from ${esc(k.startSrc)}`);
+  if (k.pf?.miss?.length) parts.push(`the pro forma (${esc(k.pf.client)}) has no ${esc(k.pf.miss.join(", "))}`);
+  else if (!k.pf && k.mode !== "none" && !k.minSrc) parts.push("no pro forma found for this client");
+  if (k.noSched) parts.push("not in the HRA Scheduler");
+  if (parts.length) parts[0] = parts[0][0].toUpperCase() + parts[0].slice(1);
   return parts.length ? `<p class="sv-src">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>', 13)}${parts.join(" · ")}</p>` : "";
 }
 function svHoursCard(k, color) {
@@ -12919,7 +12975,7 @@ function svPopShow(btn) {
   pop.style.top = (below + h > innerHeight - 12 ? Math.max(12, b.top - h - 10) : below) + "px";
   btn.classList.add("is-open"); SV.pop = btn.dataset.svN;
 }
-function svPopClose() { $("#sv-pop")?.remove(); $$(".sv-n.is-open").forEach((x) => x.classList.remove("is-open")); SV.pop = null; }
+function svPopClose() { $("#sv-pop")?.remove(); $$(".sv-n.is-open, .sv-pfbtn.is-open").forEach((x) => x.classList.remove("is-open")); SV.pop = null; }
 
 /* ---------- pod setup (Holly, Jeff, Super J admin) ---------- */
 function svPeople() {
@@ -12974,6 +13030,8 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-sv-open]")) { svOpen(); return; }
   if (!SV.open || !t.closest("#sv")) return;
   if (t.closest("[data-sv-close]")) { svClose(); return; }
+  const pk = t.closest("[data-sv-pfpick]"); if (pk) { if (SV.pop === "pf:" + pk.dataset.svPfpick) svPopClose(); else svPfPopShow(pk); return; }
+  const ps = t.closest("[data-sv-pfset]"); if (ps) { svPfSet($("#sv-pop")?.dataset.client || "", ps.dataset.svPfset); return; }
   const n = t.closest("[data-sv-n]"); if (n) { if (SV.pop === n.dataset.svN) svPopClose(); else svPopShow(n); return; }
   if (t.closest("[data-sv-popx]") || (SV.pop && !t.closest("#sv-pop"))) svPopClose();
   const pb = t.closest("[data-sv-pod]"); if (pb) { SV.pod = pb.dataset.svPod; SV.client = ""; svRender(true); return; }
@@ -13001,3 +13059,4 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { if (SV.pop) { svPopClose(); return; } if (SV.edit) { SV.edit = null; svRender(true); return; } svClose(); }
 });
 addEventListener("resize", () => { if (SV.pop) svPopClose(); });
+document.addEventListener("input", (e) => { const q = e.target?.matches?.("[data-sv-pfq]") ? lower(e.target.value) : null; if (q === null) return; $$("#sv-pop .sv-pfall .sv-pfo").forEach((o) => { o.hidden = q && !lower(o.textContent).includes(q); }); });

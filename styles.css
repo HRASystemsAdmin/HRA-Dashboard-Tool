@@ -6681,3 +6681,19 @@ body.sv-lock { overflow: hidden; }
 @media (max-width: 760px) { .sv-shell { inset: 0; border-radius: 0; } .sv-hero, .sv-stage { padding-left: 16px; padding-right: 16px; } .sv-tabs { padding: 10px 16px; } .sv-kpis { grid-template-columns: repeat(3, 1fr); } .sv-cards { grid-template-columns: 1fr; } .sv-tr { grid-template-columns: minmax(140px, 2fr) repeat(7, minmax(44px, 1fr)); } .sv-f2 { grid-template-columns: 1fr; } .sv-brand b { display: none; } }
 @media (prefers-reduced-motion: reduce) { .sv *, .sv { animation: none !important; transition: none !important; } .sv-ring-fg { stroke-dashoffset: var(--off); } }
 .sv-src { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; font-size: 12px; color: #8A99AF; } .sv-src svg { flex: none; }
+/* Simple view: choose the pro forma */
+.sv-card-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 14px; } .sv-card-h h3 { margin: 0; }
+.sv-pfbtn { display: inline-flex; align-items: center; gap: 6px; max-width: 60%; height: 28px; padding: 0 9px; border: 1px solid #E1E7EF; border-radius: 7px; background: #F8FAFD; color: #44556F; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.sv-pfbtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-pfbtn:hover, .sv-pfbtn.is-open { border-color: #AFC2DB; background: #fff; color: #0B1B33; }
+.sv-pfbtn.is-set { border-color: #BFD3F7; background: #EEF4FE; color: #1D4FB8; }
+.sv-pfby { font-size: 11.5px; color: #8A99AF; }
+.sv-pfpop { max-height: 460px; }
+.sv-pfl { overflow: auto; padding: 6px; display: grid; gap: 2px; }
+.sv-pfo { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; font: inherit; text-align: left; cursor: pointer; }
+.sv-pfo:hover { background: #F6F8FC; } .sv-pfo.is-on { background: #EEF4FE; }
+.sv-pfo b { font-size: 13px; color: #0B1B33; } .sv-pfo small { grid-column: 1; font-size: 11.5px; color: #6B7C95; } .sv-pfo svg { grid-row: 1 / span 2; grid-column: 2; color: #2F6FE4; }
+.sv-pfsec { margin: 8px 10px 2px; font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #8A99AF; }
+.sv-pfq { display: flex; align-items: center; gap: 6px; margin: 4px 6px 4px; padding: 0 10px; height: 34px; border: 1px solid #D5DFEC; border-radius: 8px; color: #8A99AF; }
+.sv-pfq input { flex: 1; border: 0; outline: none; font: inherit; font-size: 13px; background: transparent; color: #0B1B33; }
+.sv-pfq:focus-within { border-color: #2F6FE4; box-shadow: 0 0 0 3px rgba(47,111,228,.14); }

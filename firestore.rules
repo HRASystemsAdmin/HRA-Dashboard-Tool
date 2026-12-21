@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-21e (Simple view pods; Added Jennifer Whittle and Suzy Birk as members; New client company switch: Super J admin only; Margin calculator: Ryan can edit the rates and sources; Margin calculator: calc/data; Suggested leads: Super J admin, or Ryan when shared; Staffing desk proof recorded per submittal; Staffing desk live data (read only); HRA Scheduler live-file setup: Super J admin only; Pipedrive deals (read-only copy) for the Proposal Pro Forma; pro forma rates editable by super admins; Video call test; Admins: view-only Team requests; Admin queue actions for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
+// RULES VERSION: 2026-12-21f (Simple view: choose the pro forma per client; Simple view pods; Added Jennifer Whittle and Suzy Birk as members; New client company switch: Super J admin only; Margin calculator: Ryan can edit the rates and sources; Margin calculator: calc/data; Suggested leads: Super J admin, or Ryan when shared; Staffing desk proof recorded per submittal; Staffing desk live data (read only); HRA Scheduler live-file setup: Super J admin only; Pipedrive deals (read-only copy) for the Proposal Pro Forma; pro forma rates editable by super admins; Video call test; Admins: view-only Team requests; Admin queue actions for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -266,12 +266,12 @@ service cloud.firestore {
 
     // Dashboard settings (which tools are on). Everyone reads them; only super admins change them.
     // settings/superj (what's hidden from other super admins) can only be changed by the Super J admin.
-    // Simple view (HRA Scheduler). setup = the pods (leader, members, clients): Holly, Jeff and the Super J admin.
+    // Simple view (HRA Scheduler). setup = the pods (leader, members, clients) and pf_links = the pro forma each client uses: Holly, Jeff and the Super J admin.
     // contracts = a short HRA Scheduler summary (start, minimum term, hours) written by super admins' dashboards.
     // Read: super admins, Holly and Jeff (not the rest of the team).
     match /pods/{docId} {
       allow read: if isSuperJ() || (isSuperAdmin() && !sjHidden('hoursbank', true)) || email() in ['hsorge@hunterrecruitment.net', 'jbeadles@hunterrecruitment.net'];
-      allow write: if (docId == 'setup' && (isSuperJ() || email() in ['hsorge@hunterrecruitment.net', 'jbeadles@hunterrecruitment.net']))
+      allow write: if (docId in ['setup', 'pf_links'] && (isSuperJ() || email() in ['hsorge@hunterrecruitment.net', 'jbeadles@hunterrecruitment.net']))
                    || (docId == 'contracts' && (isSuperJ() || (isSuperAdmin() && !sjHidden('hoursbank', true))));
     }
 
