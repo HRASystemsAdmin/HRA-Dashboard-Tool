@@ -10843,7 +10843,7 @@ function renderHours() {
   const root = $("#hb-root"); if (!root) return;
   const D = HB.data;
   const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1></div>
-    ${D && !HB.imp ? `<div class="hb-headr"><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
+    ${D && !HB.imp ? `<div class="hb-headr"><button type="button" class="btn btn-ghost hb-svbtn" data-sv-open>${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 16)}Simple view</button><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
   if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
   if (HB.liveSetup && !state.isOwner) HB.liveSetup = false;   // the setup (IDs and link) is for the Super J admin only
   if (HB.liveSetup) { root.innerHTML = `<div class="sd hb">${head}${hbLiveSetupHtml()}</div>`; return; }
@@ -12624,7 +12624,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && SDX.awSt
 
 /* ==========================================================================
    SIMPLE VIEW: one clean screen per pod (account manager leader + members + their clients).
-   Client Pipeline → "Simple view". Pods are set up by Holly, Jeff and the Super J admin (pods/setup).
+   HRA Scheduler → "Simple view" (same people who can open the HRA Scheduler). Pods are set up by Holly, Jeff and the Super J admin (pods/setup).
    Contract and hours come from the HRA Scheduler: a super admin's dashboard publishes a short
    summary (pods/contracts) so everyone can read it without opening the scheduler itself.
    ========================================================================== */
@@ -12715,6 +12715,7 @@ function svRoles(c) {
 
 /* ---------- open / load ---------- */
 async function svOpen() {
+  if (!hbCanSee()) return;
   SV.open = true; SV.pop = null; SV.edit = null;
   let el = $("#sv"); if (!el) { el = document.createElement("div"); el.id = "sv"; el.className = "sv"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Simple view"); document.body.appendChild(el); }
   document.body.classList.add("sv-lock");
@@ -12725,11 +12726,15 @@ async function svOpen() {
     if (hbCanSee() && !HB.loaded && !HB.loading) { try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.live = d?.live || {}; HB.loaded = true; } catch {} }
     SV.loaded = true; SV.loading = false; svPublishSoon();
   }
+  if (!PL.started) { SV.startedPl = true; startPipeline(); }
+  if (!PL.clients.length) { SV.loading = true; svRender(); for (let i = 0; i < 60 && !PL.clients.length && SV.open; i++) await new Promise((r) => setTimeout(r, 250)); SV.loading = false; }
+  if (!SV.open) return;
   const pods = svPods(); if (!pods.some((p) => p.id === SV.pod)) SV.pod = svMyPod(pods)?.id || "";
   svRender(true);
 }
 function svClose() {
-  SV.open = false; SV.pop = null; SV.edit = null; const el = $("#sv"); if (!el) return;
+  SV.open = false; SV.pop = null; SV.edit = null;
+  if (SV.startedPl && currentTool !== "am") { SV.startedPl = false; pausePipeline(); } const el = $("#sv"); if (!el) return;
   el.classList.remove("is-open"); document.body.classList.remove("sv-lock");
   setTimeout(() => { if (!SV.open) el.remove(); }, 260);
   $("[data-sv-open]")?.focus();

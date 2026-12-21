@@ -266,10 +266,11 @@ service cloud.firestore {
 
     // Dashboard settings (which tools are on). Everyone reads them; only super admins change them.
     // settings/superj (what's hidden from other super admins) can only be changed by the Super J admin.
-    // Simple view (Client Pipeline). setup = the pods (leader, members, clients): Holly, Jeff and the Super J admin.
+    // Simple view (HRA Scheduler). setup = the pods (leader, members, clients): Holly, Jeff and the Super J admin.
     // contracts = a short HRA Scheduler summary (start, minimum term, hours) written by super admins' dashboards.
+    // Read: super admins, Holly and Jeff (not the rest of the team).
     match /pods/{docId} {
-      allow read: if isMember();
+      allow read: if isSuperJ() || (isSuperAdmin() && !sjHidden('hoursbank', true)) || email() in ['hsorge@hunterrecruitment.net', 'jbeadles@hunterrecruitment.net'];
       allow write: if (docId == 'setup' && (isSuperJ() || email() in ['hsorge@hunterrecruitment.net', 'jbeadles@hunterrecruitment.net']))
                    || (docId == 'contracts' && (isSuperJ() || (isSuperAdmin() && !sjHidden('hoursbank', true))));
     }
