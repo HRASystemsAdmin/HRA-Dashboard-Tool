@@ -226,6 +226,8 @@ function createDemoStore() {
     async saveProforma(id, data) { const m = JSON.parse(localStorage.getItem("hra_demo_pf") || "{}"); m[id] = data; localStorage.setItem("hra_demo_pf", JSON.stringify(m)); },
     async deleteProforma(id) { const m = JSON.parse(localStorage.getItem("hra_demo_pf") || "{}"); delete m[id]; localStorage.setItem("hra_demo_pf", JSON.stringify(m)); },
     async getPfSettings() { try { return JSON.parse(localStorage.getItem("hra_demo_pf_set") || "null"); } catch { return null; } },
+    async getCalc() { try { return JSON.parse(localStorage.getItem("hra_demo_calc") || "null"); } catch { return null; } },
+    async saveCalc(d) { localStorage.setItem("hra_demo_calc", JSON.stringify(d)); },
     async savePfSettings(d) { localStorage.setItem("hra_demo_pf_set", JSON.stringify(d)); },
     async listPipedrive() { return pdDemo(); },
     async getStaffing() { let r; try { r = JSON.parse(localStorage.getItem("hra_demo_staffing") || "null") || { workable: null, pipedrive: null }; } catch { r = { workable: null, pipedrive: null }; } try { r.edits = JSON.parse(localStorage.getItem("hra_demo_staffing_edits") || "{}"); } catch { r.edits = {}; } return r; },
@@ -539,6 +541,9 @@ async function createFirebaseStore() {
     saveProforma(id, data) { return fsMod.setDoc(fsMod.doc(db, "proformas", id), data); },
     deleteProforma(id) { return fsMod.deleteDoc(fsMod.doc(db, "proformas", id)); },
     async getPfSettings() { const d = await fsMod.getDoc(fsMod.doc(db, "proforma_settings", "main")); return d.exists() ? d.data() : null; },
+    // Margin calculator rate tables (state taxes, workers' comp, margins): calc/data, loaded from the workbook by the Super J admin
+    async getCalc() { const d = await fsMod.getDoc(fsMod.doc(db, "calc", "data")); return d.exists() ? d.data() : null; },
+    saveCalc(d) { return fsMod.setDoc(fsMod.doc(db, "calc", "data"), d); },
     savePfSettings(d) { return fsMod.setDoc(fsMod.doc(db, "proforma_settings", "main"), d); },
     async getStaffing() {   // read-only copies for the Staffing desk (staffing-sync for Workable, pipedrive-sync for Ryan's and John's deals)
       const [w, p, e, a] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "staffing", "workable")), fsMod.getDoc(fsMod.doc(db, "staffing", "pipedrive")), fsMod.getDocs(fsMod.collection(db, "staffing_edits")).catch(() => null), fsMod.getDoc(fsMod.doc(db, "staffing", "awards")).catch(() => null)]);
@@ -2617,10 +2622,11 @@ function applyAccess() {
   const nar = $('#rail [data-tool="needs"]'); if (nar) nar.hidden = !state.isSuper || state.staffOnly || sjHidden("needs");
   const hbr = $('#rail [data-tool="hours"]'); if (hbr) hbr.hidden = !hbCanSee();
   const pfr = $('#rail [data-tool="proforma"]'); if (pfr) pfr.hidden = !pfCanSee();
+  const cxr = $('#rail [data-tool="calc"]'); if (cxr) cxr.hidden = !calcCanSee();
   const acr = $('#rail [data-tool="accounts"]'); if (acr) acr.hidden = !acCanSee();
   const vcr = $('#rail [data-tool="videocall"]'); if (vcr) vcr.hidden = !vcCanSee();
   if (state.staffOnly) {   // staffing-only people: nothing else in the sidebar
-    $$("#rail .rail-item").forEach((b) => { if (b.dataset.tool !== "staffing") b.hidden = true; });
+    $$("#rail .rail-item").forEach((b) => { if (b.dataset.tool !== "staffing" && !(b.dataset.tool === "calc" && calcCanSee())) b.hidden = true; });
     const more = $("[data-rail-more]"); if (more) more.hidden = true;
     const h = $("#helper"); if (h) h.hidden = true;
   }
@@ -2645,12 +2651,13 @@ const SJ_ITEMS = [
   ["videocall", "Help call", "Free 1-on-1 voice calls with screen sharing. Test."],
   ["accounts", "Accounts", "The list of our accounts with Request access. No passwords stored. Everyone signed in sees it when shown."],
   ["proforma", "Proposal Pro Forma", "Pricing, approvals, contracts and invoices. Locked in the database too. The rates stay yours only."],
+  ["calc", "Margin calculator", "Contractor cost and margin calculator. Ryan always sees it. Show = Aaron and Kristin (super admins) see it too. Locked in the database too."],
   ["needs", "Needs assessment", "The Needs assessment page in the menu. Locked in the database too, not just hidden."],
   ["tools", "Tools", "The switches that choose who sees each tool. Locked in the database too."],
   ["people", "People", "The list of everyone with access."],
   ["archive", "Archived requests", "Erasing archived requests."]
 ];
-const SJ_DEFAULT = { superPage: false, staffing: true, newhire: true, hoursbank: true, proforma: true, accounts: true, videocall: true, present: true, needs: true, tools: false, people: false, archive: false };
+const SJ_DEFAULT = { calc: true, superPage: false, staffing: true, newhire: true, hoursbank: true, proforma: true, accounts: true, videocall: true, present: true, needs: true, tools: false, people: false, archive: false };
 const SJ = { hide: { ...SJ_DEFAULT }, loaded: false, unsub: null };
 // True when this part should be hidden for the signed-in person. Until the setting loads, hide (safer).
 const sjHidden = (k) => !state.isOwner && (!SJ.loaded || Boolean(SJ.hide[k]));
@@ -2661,6 +2668,7 @@ function sjApply() {
   else if (currentTool === "needs" && sjHidden("needs")) setTool("requests");
   else if (currentTool === "hours" && !hbCanSee()) setTool("requests");
   else if (currentTool === "proforma" && !pfCanSee()) setTool("requests");
+  else if (currentTool === "calc" && !calcCanSee()) setTool(state.staffOnly ? "staffing" : "requests");
   else if (currentTool === "accounts" && !acCanSee()) setTool("requests");
   else if (currentTool === "videocall" && !vcCanSee()) setTool("requests");
   if (!hbCanSee()) hbClose();
@@ -2919,10 +2927,11 @@ function setTool(id, silent) {
   if (id === "needs" && (!state.isSuper || sjHidden("needs"))) id = "requests";
   if (id === "hours" && !hbCanSee()) id = "requests";
   if (id === "proforma" && !pfCanSee()) id = "requests";
+  if (id === "calc" && !calcCanSee()) id = "requests";
   if (id === "accounts" && !acCanSee()) id = "requests";
   if (id === "videocall" && !vcCanSee()) id = "requests";
-  if (state.staffOnly) id = "staffing";
-  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && id !== "proforma" && id !== "accounts" && id !== "videocall" && toolAccess(id) === "hidden") id = firstOpenTool();
+  if (state.staffOnly && !(id === "calc" && calcCanSee())) id = "staffing";
+  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && id !== "proforma" && id !== "calc" && id !== "accounts" && id !== "videocall" && toolAccess(id) === "hidden") id = firstOpenTool();
   const changed = id !== currentTool;
   currentTool = id;
   try { localStorage.setItem(TOOL_KEY, id); } catch {}
@@ -2949,6 +2958,7 @@ function setTool(id, silent) {
   if (id === "needs") naOpenPage();
   if (id === "hours") hbOpenPage();
   if (id === "proforma") pfOpenPage();
+  if (id === "calc") calcOpenPage();
   if (id === "accounts") acOpenPage();
   if (id === "videocall") vcOpenPage();
   if (id !== "proforma" && PF.dirty) pfSaveNow();
@@ -9298,11 +9308,11 @@ function sdCompanies(v) {
     <article class="sd-card"><h3>Companies by status</h3>${sdFunnel(byStatus.map(([s, n]) => [s, n]), "linear-gradient(90deg,#0E9F7E,#5CC9A7)")}</article>
     <article class="sd-card"><h3>Companies by open job orders</h3>${top.length ? sdFunnel(top, "linear-gradient(90deg,#00377F,#2D6BFF)") : `<p class="sd-empty">No open job orders.</p>`}</article>
   </section>
-  <section class="sd-cos">${list.map((c, i) => { const opps = v.opps.filter((o) => o.co === c.id), jobs = jobsOf(c); return `<button type="button" class="sd-co" data-sd-open="co:${c.id}" style="--i:${i}">
+  <section class="sd-cos">${list.map((c, i) => { const opps = v.opps.filter((o) => o.co === c.id), jobs = jobsOf(c); return `<div class="sd-co-w${c.name === SD_NOCLIENT ? " is-nolinks" : ""}" style="--i:${i}"><button type="button" class="sd-co" data-sd-open="co:${c.id}" style="--i:${i}">
     <span class="sd-co-top"><span class="sd-co-av">${esc(initials(c.name))}</span><span><b>${esc(c.name)}</b><small>${esc(c.city)}</small></span>${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}</span>
     <span class="sd-co-own">${Object.entries(c.owners).map(([p, o]) => `<span>${sdPartTag(p)}<small>${esc(o)}</small></span>`).join("") || `<span class="sd-muted">No owner yet</span>`}</span>
     <span class="sd-co-stats"><span><b>${jobs.length}</b> open orders</span><span><b>${opps.length}</b> deals</span><span><b>${SD.data.starts.filter((s) => s.co === c.id && !s.pending).length}</b> placements</span></span>
-  </button>`; }).join("") || `<p class="sd-empty">No companies match these filters.</p>`}</section>`;
+  </button>${c.name === SD_NOCLIENT ? "" : sdxLinksDrop(c)}</div>`; }).join("") || `<p class="sd-empty">No companies match these filters.</p>`}</section>`;
 }
 
 function sdJobs(v) {
@@ -9544,7 +9554,7 @@ function sdCardHtml(key) {
     const grp = [["Open", (j) => j.status === "Open"], ["Needs update", (j) => j.status === "Needs update"], ["On hold", (j) => j.status === "On hold"], ["Closed / filled", (j) => j.status === "Closed" || j.status === "Filled"]].map(([l, fn]) => [l, jobs.filter(fn)]).filter(([, l]) => l.length);
     const pre = { client: c.name };
     return top(initials(c.name), c.name, `${esc([c.city, c.state].filter(Boolean).join(", ") || "Client")} · one company record for every service`, `${sdChip(c.status, c.status === "Active customer" ? "green" : c.status === "Prospect" ? "blue" : "amber")}${done ? sdChip(`${done} visit${done === 1 ? "" : "s"}`, "green") : ""}`)
-      + `<div class="sdx-actions is-top">${sdxNewJo("New job order", pre)}${sdxNew("vis", "Log a visit", pre, "ghost")}${sdxNew("con", "Add contact", pre, "ghost")}</div>` + sdxLookHtml(c.name, [c.city, c.state].filter(Boolean).join(", "))
+      + `<div class="sdx-actions is-top">${sdxNewJo("New job order", pre)}${sdxNew("vis", "Log a visit", pre, "ghost")}${sdxNew("con", "Add contact", pre, "ghost")}</div>` + sdxLookHtml(c.name, [c.city, c.state].filter(Boolean).join(", ")) + sdxLinksBox(c)
       + `<div class="sd-owners">${["RPO", "RS4TW", "JS4TW"].map((p) => `<div class="${c.owners[p] ? "" : "is-off"}">${sdPartTag(p)}<b>${esc(c.owners[p] || "No owner")}</b><small>${((n) => `${n} deal${n === 1 ? "" : "s"}`)(opps.filter((o) => o.part === p).length)} · ${((n) => `${n} job order${n === 1 ? "" : "s"}`)(jobs.filter((j) => j.part === p).length)}</small></div>`).join("")}</div>`
       + `<div class="sd-mini"><h4>Contacts <span class="sd-muted">${c.contacts.length || ""}</span></h4>${c.contacts.map((p) => `<div class="sdx-ct"><span class="sd-csel-av">${esc(initials(p.name))}</span><span class="sdx-ct-t"><b>${esc(p.name)}</b><small>${esc(p.role || (p.em || p.ph ? "" : p.title) || "")}${p.src ? ` · ${esc(p.src)}` : ""}</small><span class="sdx-ct-l">${sdxEmailA(p.em, c.name)}${sdxPhoneA(p.ph)}</span></span>${sdxBtn("+ Job order", `data-sdx-wnew data-pre="${sdxPre({ client: c.name, contact: p.name })}"`, "ghost")}</div>`).join("") || `<p class="sd-muted">None yet. Run the Pipedrive sync, or add one.</p>`}</div>`
       + `<div class="sd-mini"><h4>Job orders <span class="sd-muted">${jobs.length || ""}</span></h4>${grp.map(([l, list]) => `<p class="sdx-sub">${esc(l)} · ${list.length}</p>${list.map((j) => `<button type="button" class="sd-sg-row" data-sd-open="job:${j.id}"><b>${j.id} · ${esc(j.title)}</b><span class="sd-muted">${esc(j.owner)} · ${j.status} · ${j.days}d</span></button>`).join("")}`).join("") || `<p class="sd-muted">None yet</p>`}</div>`
@@ -9867,6 +9877,49 @@ const sdxAwOn = () => state.isOwner || SDL.edits.awards_share?.on === true;   //
 const sdxAwMonth = (x) => String(x.dt || x.base || x.start || x.seen || "").slice(0, 7);
 const sdxMonthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 function sdxAwards() { const done = (x) => SDL.edits["aw_" + x.id]; return (SDL.a?.items || []).filter((x) => !done(x)).sort((a, b) => String(b.dt || "").localeCompare(String(a.dt || "")) || b.amt - a.amt); }
+/* ---------- Quick links per client: documents Ryan needs fast (name + link). Saved in staffing_edits/lk_<client> ---------- */
+const sdxLkId = (c) => "lk_" + String(c.name || c.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+const sdxLinks = (c) => (SDL.edits[sdxLkId(c)]?.items || []);
+const sdxUrl = (u) => { u = String(u || "").trim(); if (!u) return ""; if (!/^https?:\/\//i.test(u)) u = "https://" + u; try { const x = new URL(u); return /^https?:$/.test(x.protocol) && x.hostname.includes(".") ? x.href : ""; } catch { return ""; } };
+const sdxHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+function sdxLinksList(c, ctx) {
+  const items = sdxLinks(c), adding = SDX.lkAdd === c.id + ctx;
+  return `${items.length ? `<ul class="sdx-lk-list">${items.map((l, k) => `<li><a href="${esc(l.u)}" target="_blank" rel="noopener noreferrer"><span class="sdx-lk-ico">${svgI(SD_I.file, 14)}</span><span class="sdx-lk-t"><b>${esc(l.n)}</b><small>${esc(sdxHost(l.u))}</small></span>${svgI(SD_I.ext, 12)}</a><button type="button" class="sdx-lk-x" data-sdx-lkdel="${esc(c.id)}" data-k="${k}" aria-label="Remove ${esc(l.n)}" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></li>`).join("")}</ul>` : `<p class="sdx-lk-none">No links yet.</p>`}
+    ${adding ? `<form class="sdx-lk-form" data-sdx-lkform="${esc(c.id)}" data-ctx="${ctx}"><input class="pf-in" name="n" placeholder="Name, e.g. Signed agreement" aria-label="Link name" required /><input class="pf-in" name="u" placeholder="Link (https://…)" aria-label="Link" required /><div class="sdx-lk-fb"><button type="button" class="sdx-btn is-ghost" data-sdx-lkcancel>Cancel</button><button type="submit" class="sdx-btn is-primary">Save</button></div></form>`
+      : `<button type="button" class="sdx-lk-add" data-sdx-lkadd="${esc(c.id)}" data-ctx="${ctx}"><span aria-hidden="true">+</span> Add new</button>`}`;
+}
+function sdxLinksDrop(c) {   // on each client card in Companies: a small dropdown
+  const n = sdxLinks(c).length, open = SDX.lkOpen === c.id;
+  return `<div class="sdx-lk${open ? " is-open" : ""}"><button type="button" class="sdx-lk-btn" data-sdx-lktog="${esc(c.id)}" aria-expanded="${open}">${svgI('<path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>', 14)}<span>Quick links</span>${n ? `<em>${n}</em>` : ""}<svg class="sdx-lk-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></button>
+    ${open ? `<div class="sdx-lk-pop" role="dialog" aria-label="Quick links for ${esc(c.name)}">${sdxLinksList(c, "d")}</div>` : ""}</div>`;
+}
+function sdxLinksBox(c) { return c.name === SD_NOCLIENT ? "" : `<div class="sd-mini sdx-lk-box"><h4>Quick links <span class="sd-muted">${sdxLinks(c).length || ""}</span></h4>${sdxLinksList(c, "c")}</div>`; }
+function sdxLkRefresh(cid) {   // redraw one client's links in place (no full redraw, so the cards don't re-animate)
+  if (!cid) return; const c = sdCo(cid); if (!c) return;
+  const box = document.querySelector(`.sd-co-w [data-sdx-lktog="${CSS.escape(cid)}"]`)?.closest(".sdx-lk"); if (box) box.outerHTML = sdxLinksDrop(c);
+  const inCard = document.querySelector(".sd-cardpop .sdx-lk-box"); if (inCard && SD.stack.at(-1) === "co:" + cid) inCard.outerHTML = sdxLinksBox(c);
+}
+async function sdxLinksSave(c, items, msg) {
+  const id = sdxLkId(c), rec = { type: "links", client: c.name, items, by: sdxMe(), at: new Date().toISOString() };
+  try { await state.store.saveStaffingEdit(id, rec); SDL.edits[id] = rec; SDX.lkAdd = null; sdxLkRefresh(c.id); toast(msg, "var(--s-done)"); }
+  catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const tog = t.closest("[data-sdx-lktog]"); if (tog) { e.stopPropagation(); const prev = SDX.lkOpen, id = tog.dataset.sdxLktog; SDX.lkOpen = prev === id ? null : id; SDX.lkAdd = null; if (prev && prev !== id) sdxLkRefresh(prev); sdxLkRefresh(id); return; }
+  const add = t.closest("[data-sdx-lkadd]"); if (add) { const id = add.dataset.sdxLkadd; SDX.lkAdd = id + add.dataset.ctx; if (add.dataset.ctx === "d") SDX.lkOpen = id; sdxLkRefresh(id); setTimeout(() => document.querySelector(".sdx-lk-form input[name=n]")?.focus(), 30); return; }
+  const cn = t.closest("[data-sdx-lkcancel]"); if (cn) { const id = cn.closest("form")?.dataset.sdxLkform; SDX.lkAdd = null; sdxLkRefresh(id); return; }
+  const del = t.closest("[data-sdx-lkdel]"); if (del) { const c = sdCo(del.dataset.sdxLkdel); if (!c) return; if (!del.dataset.armed) { del.dataset.armed = "1"; del.classList.add("is-armed"); del.title = "Click again to remove"; setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.classList.remove("is-armed"); } }, 3000); return; } const items = sdxLinks(c).filter((_, k) => k !== Number(del.dataset.k)); sdxLinksSave(c, items, "Link removed"); return; }
+  if (SDX.lkOpen && !t.closest(".sdx-lk")) { const prev = SDX.lkOpen; SDX.lkOpen = null; SDX.lkAdd = null; sdxLkRefresh(prev); }
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && SDX.lkOpen && !document.querySelector(".sd-layer")) { const prev = SDX.lkOpen; SDX.lkOpen = null; SDX.lkAdd = null; sdxLkRefresh(prev); } });
+document.addEventListener("submit", (e) => {
+  const f = e.target; if (!(f instanceof HTMLFormElement) || !f.matches("[data-sdx-lkform]")) return; e.preventDefault();
+  const c = sdCo(f.dataset.sdxLkform); if (!c) return;
+  const n = f.n.value.trim(), u = sdxUrl(f.u.value);
+  if (!n) { f.n.focus(); return; } if (!u) { toast("That link doesn't look right. Paste the full address.", "#E2632B"); f.u.focus(); return; }
+  sdxLinksSave(c, [...sdxLinks(c), { n, u, by: sdxMe(), at: new Date().toISOString() }], "Link added");
+});
 /* "Look up" links: open public search pages in a new tab. Nothing is read or collected automatically. */
 const sdxCoQ = (n) => String(n || "").replace(/,?\s+\b(llc|l\.l\.c\.|inc\.?|incorporated|co\.?|corp\.?|corporation|company|ltd\.?|lp|llp|pllc|pc)\b\.?/gi, "").replace(/\s+/g, " ").trim();
 function sdxLookHtml(name, where) {
@@ -9970,7 +10023,7 @@ function sdxVisits() {
 function sdxVisCard(r, top, grid) {
   const c = sdxCoByName(r.client);
   return top(initials(r.client || "?"), `Visit · ${r.client || ""}`, `${sdDay(sdxD(r.date))}${r.time ? " · " + esc(r.time) : ""}${r.contact ? " · with " + esc(r.contact) : ""}`, sdChip(r.status, SDX_VIS_TONE[r.status]))
-    + grid([["Client", c ? `<button type="button" class="sd-link" data-sd-open="co:${c.id}">${esc(r.client)}</button>` : esc(r.client)], ["Who went", esc(r.owner || r.by || "")], ["Where", esc(r.where || "")], ["Purpose", esc(r.purpose || "")]])
+    + grid([["Client", c ? `<button type="button" class="sd-link" data-sd-open="co:${c.id}">${esc(r.client)}</button>` : esc(r.client)], ["Who went", esc(r.owner || r.by || "")], ["Where", esc(r.where || "") + (r.addr ? ` <a class="sdx-a" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.addr)}" target="_blank" rel="noopener noreferrer">${svgI(SD_I.ext, 12)}Map</a>` : "")], ["Purpose", esc(r.purpose || "")]])
     + `<div class="sdx-box"><h4>Status</h4><div class="sdx-seg">${SDX_VIS_ST.map((s) => `<button type="button" class="${r.status === s ? "is-on" : ""}" data-sdx-visst="${esc(s)}" data-rid="${esc(r._id)}">${esc(s)}</button>`).join("")}</div></div>`
     + (r.notes0 ? `<div class="sdx-box"><h4>Notes</h4><p class="sdx-p">${esc(r.notes0)}</p></div>` : "")
     + `<div class="sdx-actions">${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Delete", `data-sdx-del="${esc(r._id)}"`, "danger")}</div>`;
@@ -9984,7 +10037,7 @@ function sdxJobCard(j, c, top, grid, subsHtml, srcBtns) {
   const acts = { Open: [["On hold", "Put on hold"], ["Needs update", "Needs update"], ["Filled", "Mark filled"], ["Closed", "Close"]], "Needs update": [["Open", "Mark updated"], ["On hold", "Put on hold"], ["Closed", "Close"]], "On hold": [], Filled: [], Closed: [] }[j.status] || [];
   const ct = c.contacts.find((x) => x.name === r.contact);
   return top(j.id.replace("HRA-", ""), `${j.id} · ${j.title}`, `${c.name === SD_NOCLIENT ? esc(c.name) : `<button type="button" class="sd-colink" data-sd-open="co:${esc(c.id)}">${esc(c.name)}</button>`}${r.city ? " · " + esc(r.city) + (r.st ? ", " + esc(r.st) : "") : ""}`, `${sdPartTag(j.part)}${sdChip(j.status, SDX_JO_TONE[j.status])}${sdChip(j.service, "gray")}${r.holdUntil && j.status === "On hold" ? sdChip("Until " + sdDay(sdxD(r.holdUntil)), "amber") : ""}`)
-    + `<div class="sdx-actions is-top">${["On hold", "Filled", "Closed"].includes(j.status) ? sdxBtn("Reopen", `data-sdx-reopen="${esc(r._id)}"`, "primary") : ""}${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Duplicate", `data-sdx-dup="${esc(r._id)}"`, "ghost")}${acts.map(([s, l]) => sdxBtn(esc(l), `data-sdx-jost="${esc(s)}" data-rid="${esc(r._id)}"`, "ghost")).join("")}</div>`
+    + `<div class="sdx-actions is-top">${calcCanSee() ? sdxBtn(`${svgI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h6"/>', 14)}Price it`, `data-sdx-price="${esc(j.id)}"`, "ghost") : ""}${["On hold", "Filled", "Closed"].includes(j.status) ? sdxBtn("Reopen", `data-sdx-reopen="${esc(r._id)}"`, "primary") : ""}${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Duplicate", `data-sdx-dup="${esc(r._id)}"`, "ghost")}${acts.map(([s, l]) => sdxBtn(esc(l), `data-sdx-jost="${esc(s)}" data-rid="${esc(r._id)}"`, "ghost")).join("")}</div>`
     + grid([["Owner", esc(j.owner)], ["Openings", String(j.openings)], ["Days open", `<span class="sd-age tone-${sdAgeTone(j.days)}">${j.days}</span>`], ["Hiring contact", esc(r.contact || "") + (ct ? `<br>${sdxEmailA(ct.em, j.title)} ${sdxPhoneA(ct.ph)}` : "")], ["Work address", esc([r.addr, r.city, r.st].filter(Boolean).join(", "))], ["Candidates in Workable", wj ? `${j.pipeline}` : `<span class="sd-muted">Not linked</span>`]])
     + `<div class="sdx-box"><h4>Money</h4>${grid(money)}</div>`
     + `<div class="sdx-box"><h4>Invoicing</h4>${grid([["Invoices by", esc(r.invMethod || "")], ["Send invoices to", esc(r.invTo || "")], ["Remit-to address", esc(r.remit || "")], ["Payment terms", esc(r.terms || "")]])}</div>`
@@ -10039,7 +10092,7 @@ function sdxSpec(type, r) {
     ...(wf && !r.wsc ? [["Workable", [["wlink", "Workable job address (optional)", "text", { full: 1, ph: "https://…workable.com/backend/jobs/…" }]]]] : wf ? [] : [])
   ].concat(wf ? [] : [["Workable", [["wsc", "Linked Workable job", "select", { opts: [["", "Not linked yet"], ...(SDL.w?.jobs || []).filter((x) => x.sc === r.wsc || !sdxRecs("jo").some((o) => o.wsc === x.sc && o._id !== r._id)).map((x) => [x.sc, x.title])], full: 1 }]]]]);
   if (type === "vis") return [
-    ["Visit", [["client", "Client", "client", { req: 1 }], ["contact", "Meeting with", "contact"], ["date", "Date", "date", { req: 1, def: sdxToday() }], ["time", "Time", "time"], ["status", "Status", "select", { opts: SDX_VIS_ST, def: "Scheduled" }], ["owner", "Who's going", "select", { opts: people, def: meTeam }], ["where", "Where", "text", {}], ["purpose", "Purpose", "text", {}], ["notes0", "Notes", "area", { full: 1 }]]]
+    ["Visit", [["client", "Client", "client", { req: 1 }], ["contact", "Meeting with", "contact"], ["date", "Date", "date", { req: 1, def: sdxToday() }], ["time", "Time", "time"], ["status", "Status", "select", { opts: SDX_VIS_ST, def: "Scheduled" }], ["owner", "Who's going", "select", { opts: people, def: meTeam }], ["whereType", "Where", "select", { opts: [["", "Choose…"], "On site", "Remote", "Other"], change: "where" }], ["remote", "Remote by", "seg", { opts: ["Video call", "Phone call"], def: "Video call", when: ["whereType", "Remote"] }], ["addr", "Address", "text", { full: 1, when: ["whereType", "On site"] }], ["whereOther", "Where exactly", "text", { full: 1, when: ["whereType", "Other"] }], ["purpose", "Purpose", "text", {}], ["notes0", "Notes", "area", { full: 1 }]]]
   ];
   if (type === "end") return [
     ["Who", [["plc", "Placement", "select", { opts: [["", "Not in the list (type it below)"], ...(SD.data?.starts || []).map((s) => [s.id, `${s.name} · ${s.title} · ${sdCo(s.co).name}`])], full: 1, change: "plc" }], ["cand", "Person", "text", { req: 1 }], ["client", "Client", "client"], ["position", "Position", "text"], ["jo", "Job order", "select", { opts: [["", "—"], ...jobs] }]]],
@@ -10062,14 +10115,16 @@ function sdxSpec(type, r) {
 function sdxVal(r, k) { if (k.includes(".")) { const [a, b] = k.split("."); return r[a]?.[b]; } return r[k]; }
 function sdxFieldHtml([k, l, t, o = {}], r) {
   const v = sdxVal(r, k) ?? o.def ?? "", id = "sdxf-" + k.replace(/\W/g, "_");
+  const when = o.when ? ` data-when-k="${esc(o.when[0])}" data-when-v="${esc(o.when[1])}"${String(sdxVal(r, o.when[0]) ?? "") === o.when[1] ? "" : " hidden"}` : "";
   let inp;
+  if (t === "seg") return `<div class="sdx-f${o.full ? " is-full" : ""}"${when}><label>${esc(l)}</label><input type="hidden" data-f="${esc(k)}" value="${esc(v)}" /><div class="sdx-seg sdx-fseg" role="radiogroup" aria-label="${esc(l)}">${o.opts.map((x) => `<button type="button" role="radio" aria-checked="${x === v}" class="${x === v ? "is-on" : ""}" data-sdx-fseg="${esc(k)}" data-v="${esc(x)}">${x === "Video call" ? svgI('<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/>', 14) : x === "Phone call" ? svgI('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>', 14) : ""}${esc(x)}</button>`).join("")}</div></div>`;
   if (t === "select") inp = `<select id="${id}" class="pf-in" data-f="${esc(k)}"${o.change ? ` data-sdx-change="${o.change}"` : ""}>${o.opts.map((x) => { const [val, lab] = Array.isArray(x) ? x : [x, x || "—"]; return `<option value="${esc(val)}"${String(val) === String(v) ? " selected" : ""}>${esc(lab)}</option>`; }).join("")}</select>`;
   else if (t === "area") inp = `<textarea id="${id}" class="pf-in" rows="${o.rows || 3}" data-f="${esc(k)}"${o.change ? ` data-sdx-change="${o.change}"` : ""} placeholder="${esc(o.ph || "")}">${esc(v)}</textarea>`;
   else if (t === "people") inp = `<div class="sdx-chips">${o.opts.map((p) => `<label class="sdx-chk"><input type="checkbox" data-fm="${esc(k)}" value="${esc(p)}"${(r[k] || []).includes(p) ? " checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div>`;
   else if (t === "client") inp = sdxPickHtml(k, v);
   else if (t === "contact") { const all = [...new Set((SD.data?.co || []).flatMap((c) => c.contacts.map((x) => x.name)))]; inp = `<input id="${id}" class="pf-in" data-f="${esc(k)}" value="${esc(v)}" list="sdx-ctl" autocomplete="off" placeholder="Name" /><datalist id="sdx-ctl">${all.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>`; }
   else inp = `<input id="${id}" class="pf-in" type="${t === "money" ? "number" : t}" data-f="${esc(k)}" value="${esc(v)}"${t === "money" ? ` step="0.01" min="0"` : ""}${o.step ? ` step="${o.step}"` : ""}${o.min != null ? ` min="${o.min}"` : ""}${o.max ? ` maxlength="${o.max}"` : ""} placeholder="${esc(o.ph || "")}" />`;
-  return `<div class="sdx-f${o.full || t === "people" ? " is-full" : ""}"><label for="${id}">${esc(l)}${o.req ? ` <i class="sdx-req-i">*</i>` : ""}</label>${inp}${o.help ? `<small>${esc(o.help)}</small>` : ""}</div>`;
+  return `<div class="sdx-f${o.full || t === "people" ? " is-full" : ""}"${when}><label for="${id}">${esc(l)}${o.req ? ` <i class="sdx-req-i">*</i>` : ""}</label>${inp}${o.help ? `<small>${esc(o.help)}</small>` : ""}</div>`;
 }
 function sdxPickHtml(k, v) {   // the same searchable client picker, used inside forms
   const list = (SD.data?.co || []).filter((x) => x.name !== SD_NOCLIENT).sort((a, b) => a.name.localeCompare(b.name)), cur = list.find((x) => x.name === v);
@@ -10083,6 +10138,8 @@ function sdxPickHtml(k, v) {   // the same searchable client picker, used inside
       <button type="button" class="sd-csel-opt is-new" data-sdx-fnew hidden><span class="sd-csel-av is-empty">+</span><span class="sd-csel-txt"><b></b><small>Use as a new company</small></span></button>
       <p class="sd-csel-none" data-sd-csel-empty hidden>No company matches that search.</p></div></div></div></div>`;
 }
+function sdxWhen(form) { form.querySelectorAll("[data-when-k]").forEach((w) => { const f = form.querySelector(`[data-f="${w.dataset.whenK}"]`); w.hidden = !f || f.value !== w.dataset.whenV; }); }
+document.addEventListener("click", (e) => { const b = e.target instanceof Element ? e.target.closest("[data-sdx-fseg]") : null; if (!b) return; const box = b.closest(".sdx-f"); box.querySelector("[data-f]").value = b.dataset.v; box.querySelectorAll("[data-sdx-fseg]").forEach((x) => { x.classList.toggle("is-on", x === b); x.setAttribute("aria-checked", String(x === b)); }); });
 function sdxSetPick(box, val) {
   if (!box || !val) return; box.querySelector("[data-f]").value = val;
   const opt = [...box.querySelectorAll("[data-sdx-fpick]")].find((o) => o.dataset.sdxFpick === val), b = box.querySelector(".sd-csel-btn"), av = b.querySelector(".sd-csel-av");
@@ -10130,6 +10187,7 @@ async function sdxSubmit(form) {
   if (type === "con" ) delete rec.paste;
   if ((type === "tip" || type === "end" || type === "vis" || type === "plc") && v.note0) { rec.notes = [...(old.notes || []), { t: v.note0, by: me, at: now }]; }
   delete rec.note0;
+  if (type === "vis") { const wt = v.whereType; rec.where = wt === "On site" ? ["On site", v.addr].filter(Boolean).join(" · ") : wt === "Remote" ? `Remote · ${v.remote || "Video call"}` : wt === "Other" ? v.whereOther || "Other" : old.where || ""; if (wt !== "On site") delete rec.addr; if (wt !== "Remote") delete rec.remote; if (wt !== "Other") delete rec.whereOther; }
   if (type === "jo" && (pre._wf || old.wf)) {
     rec.wf = 1; if (pre._flowAt && !old.flowAt) rec.flowAt = pre._flowAt; if (pre.wsc) rec.wsc = pre.wsc;
     const wl = String(v.wlink || "").trim(); delete rec.wlink;
@@ -10183,6 +10241,7 @@ document.addEventListener("click", async (e) => {
     const id = del.dataset.sdxDel; try { await state.store.deleteStaffingEdit(id); delete SDL.edits[id]; SD.data = null; SD.stack = []; sdClose(); renderStaffing(); toast("Deleted", "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't delete.", "#E2632B"); } return;
   }
   const dup = t.closest("[data-sdx-dup]"); if (dup) { const r = SDL.edits[dup.dataset.sdxDup]; if (!r) return; const { num, log, created, opened, wsc, wid, wf, flowAt, title, at, by, upBy, ...copy } = r; sdxWfStart({ ...copy, status: "Open", _dup: num }); return; }
+  const pr = t.closest("[data-sdx-price]"); if (pr) { const j = sdJob(pr.dataset.sdxPrice); if (!j) return; sdClose(); calcOpenWith({ title: j.title || "", client: sdCo(j.co).name, _code: j.state || "", ...(j.rec?.pay ? { pay: Number(j.rec.pay) } : {}) }); return; }
   const ro = t.closest("[data-sdx-reopen]"); if (ro) { SDX.pre = { _reopen: 1, status: "Open", holdUntil: "" }; sdOpen(`form:jo:${ro.dataset.sdxReopen}`); return; }
   const js = t.closest("[data-sdx-jost]"); if (js) { const id = js.dataset.rid, r = SDL.edits[id], st = js.dataset.sdxJost, now = new Date().toISOString(); sdxPatch(id, { status: st, log: [...(r.log || []), { t: `Status: ${r.status} → ${st}`, by: sdxMe(), at: now }] }, `Job order: ${st.toLowerCase()}`); return; }
   const ts = t.closest("[data-sdx-tipst]"); if (ts) { const id = ts.dataset.rid, r = SDL.edits[id], st = ts.dataset.sdxTipst; if (r.stage === st) return; sdxPatch(id, { stage: st, notes: [...(r.notes || []), { t: `Stage: ${r.stage || "New"} → ${st}`, by: sdxMe(), at: new Date().toISOString() }] }, "Stage updated"); return; }
@@ -10215,10 +10274,333 @@ document.addEventListener("change", (e) => {
   const el = e.target instanceof Element ? e.target : null; if (!el) return;
   const wp = el.closest("[data-sdx-wlpaste]"); if (wp) { const m = /workable\.com\/backend\/jobs\/(\d+)/i.exec(el.value); if (!m) { toast("Paste the job's address from Workable (…workable.com/backend/jobs/…)", "#E2632B"); return; } const id = wp.dataset.sdxWlpaste, r = SDL.edits[id]; sdxPatch(id, { wid: m[1], log: [...(r.log || []), { t: "Workable link pasted", by: sdxMe(), at: new Date().toISOString() }] }, "Saved. It links as soon as the job is on the desk."); return; }
   const qk = el.closest("[data-sdx-quick]"); if (qk) { sdxPatch(qk.dataset.rid, { [qk.dataset.sdxQuick]: el.value }, "Saved"); return; }
+  const fm = el.closest(".sdx-form"); if (fm && el.matches("[data-f]")) sdxWhen(fm);
   const ch = el.dataset.sdxChange, form = el.closest(".sdx-form"); if (!ch || !form) return;
+  if (ch === "where") { if (el.value === "On site") { const a = form.querySelector('[data-f="addr"]'), cl = form.querySelector('[data-f="client"]')?.value; if (a && !a.value && cl) { const o = (SDL.p?.orgs || []).find((x) => x.name.toLowerCase() === cl.toLowerCase()); const ad = o ? o.addr || [o.city, o.state].filter(Boolean).join(", ") : ""; if (ad) a.value = ad; } setTimeout(() => a?.focus(), 30); } return; }
   const set = (k, v) => { const f = form.querySelector(`[data-f="${k}"]`); if (!f || v == null || v === "") return; if (f.type === "hidden") sdxSetPick(f.closest(".sd-csel"), v); else f.value = v; };
   if (ch === "plc") { const s = SD.data.starts.find((x) => x.id === el.value); if (s) { set("cand", s.name); set("client", sdCo(s.co).name); set("position", s.title); set("jo", s.jo); set("start", s.start ? sdLocalDay(s.start) : ""); } }
   if (ch === "paste") { const p = sdxParsePaste(el.value); ["name", "role", "em", "ph"].forEach((k) => { const f = form.querySelector(`[data-f="${k}"]`); if (f && !f.value && p[k]) f.value = p[k]; }); }
+});
+
+/* ==== CALC ENGINE START: Contractor Cost & Margin Calculator (same math as the workbook's Quote, All States and Direct Hire sheets) ==== */
+const CALC_ROUNDUP = (x, d = 2) => { const f = 10 ** d, y = Number((x * f).toPrecision(12)); return (y >= 0 ? Math.ceil(y) : Math.floor(y)) / f; };   // Excel ROUNDUP
+const CALC_LADDER = [0.2, 0.25, 0.3, 0.35, 0.4];
+const calcBlank = (x) => x === "" || x === null || x === undefined;
+function calcRun(D, inp) {
+  const A = D.a, si = D.states.findIndex((s) => s.name === inp.state), ri = D.roles.findIndex((r) => r.name === inp.role);
+  if (si < 0 || ri < 0) return null;
+  const st = D.states[si], role = D.roles[ri], n = (x) => (calcBlank(x) ? 0 : Number(x) || 0);
+  const pay = n(inp.pay), reg = n(inp.reg), ot = n(inp.ot), weeks = n(inp.weeks), other = n(inp.other), vms = n(inp.vms);
+  const broker = calcBlank(inp.broker) ? "" : Number(inp.broker), proposed = calcBlank(inp.proposed) ? "" : Number(inp.proposed), startCost = calcBlank(inp.startCost) ? "" : Number(inp.startCost);
+  const payDays = n(inp.payDays), std = inp.method === "HRA standard";
+  const wcOf = (s, k) => { const row = D.wc?.[s.code]; return row && !calcBlank(row[k]) ? Number(row[k]) : null; };
+  const rateUsed = (s) => (calcBlank(s.assigned) ? Number(s.est) || 0 : Number(s.assigned));
+  // Rates used for this quote (F column)
+  const R = {
+    code: st.code, base: Number(st.base) || 0, rate: rateUsed(st),
+    rateSrc: calcBlank(st.assigned) ? "Estimate: enter the assigned rate on State Data" : "Assigned rate on file",
+    futa: A.futa + (Number(st.cr) || 0),
+    sick: calcBlank(st.sick) ? "No statewide mandate" : `1 hr per ${st.sick} hrs${calcBlank(st.cap) ? ", no annual cap" : `, up to ${st.cap} hrs a year`}`,
+    pl: Number(st.pl) || 0,
+    wc: broker !== "" ? broker : wcOf(st, ri) !== null ? wcOf(st, ri) : Number(role.wc),
+    wcSrc: broker !== "" ? "Broker rate entered for this order" : wcOf(st, ri) !== null ? "Broker rate on file" : "Placeholder baseline: broker to confirm",
+    mono: st.mono || "No", floor: Number(role.floor), target: Number(role.target), approval: role.approval || "", wageStatus: st.status || ""
+  };
+  const y = Math.max(1, weeks / 52);
+  const hours = weeks * (reg + ot);
+  const wages = weeks * pay * (reg + ot * A.otPay);
+  const sickCost = (s) => (calcBlank(s.sick) ? 0 : (calcBlank(s.cap) ? hours / s.sick : Math.min(hours / s.sick, s.cap * y)) * pay);
+  const plCost = (s) => (Number(s.pl) || 0) * (calcBlank(s.plCap) ? wages : Math.min(wages, s.plCap * y));
+  const C = {
+    wages,
+    ss: A.ss * Math.min(wages, A.ssBase * y),
+    med: A.med * wages,
+    futa: R.futa * Math.min(wages, A.futaBase * y),
+    sui: R.rate * Math.min(wages, R.base * y),
+    pl: plCost(st),
+    sick: sickCost(st),
+    wc: R.wc * wages,
+    ben: A.ben * wages,
+    fees: A.fee * (A.freq === "Biweekly" ? Math.ceil(weeks / 2) : weeks),
+    screen: startCost !== "" ? startCost : A.screen,
+    ins: (A.gl + A.bo) * wages,
+    other: other * hours
+  };
+  const stateBuild = Object.values(C).reduce((a, b) => a + b, 0);
+  const hraStd = wages * (1 + A.std + A.ben + R.wc) + C.other;
+  const cost = std ? hraStd : stateBuild;
+  const billable = weeks * (reg + ot * A.otBill);
+  const billAt = (m) => (billable === 0 || 1 - vms - m <= 0 ? "" : CALC_ROUNDUP(cost / (billable * (1 - vms - m)), 2));
+  const col = (bill) => {
+    if (bill === "") return { bill: "", ot: "", markup: "", gm: "", gpHr: "", gpWk: "", gp: "" };
+    const gp = bill * billable * (1 - vms) - cost;
+    return { bill, ot: bill * A.otBill, markup: pay === 0 ? "" : bill / pay - 1, gm: gp / (bill * billable), gpHr: hours === 0 ? "" : gp / hours, gpWk: weeks === 0 ? "" : gp / weeks, gp };
+  };
+  const cols = { floor: col(billAt(R.floor)), target: col(billAt(R.target)), yours: col(proposed) };
+  const check = proposed === "" ? { tone: "none", text: "Enter a proposed bill rate to check it" }
+    : cols.yours.gm >= R.target ? { tone: "green", text: "At or above target" }
+    : cols.yours.gm >= R.floor ? { tone: "amber", text: "Above the floor, below target" }
+    : { tone: "red", text: "Below the floor: written CEO approval needed" };
+  // Same order, every role class in this state
+  const classes = D.roles.map((r, k) => {
+    const w = k === ri && broker !== "" ? broker : wcOf(st, k) !== null ? wcOf(st, k) : Number(r.wc);
+    const c = cost - R.wc * wages + w * wages;
+    return { name: r.name, wc: w, loaded: hours === 0 ? 0 : c / hours, floor: billable === 0 ? "" : CALC_ROUNDUP(c / (billable * (1 - vms - r.floor)), 2), target: billable === 0 ? "" : CALC_ROUNDUP(c / (billable * (1 - vms - r.target)), 2), approval: r.approval || "" };
+  });
+  // Check before you quote
+  const checks = ["No contract quote or start until the Operations Go-Live Tracker shows GO and this work state is cleared."];
+  checks.push(calcBlank(st.assigned) ? "State unemployment rate is an estimate. Accounting enters the assigned rate when the state is cleared." : "Assigned state unemployment rate on file.");
+  checks.push(R.wcSrc.slice(0, 11) === "Placeholder" ? "Workers' comp is a placeholder baseline. Get the broker's class code and rate for this role and state." : `Workers' comp: ${R.wcSrc}.`);
+  if (R.mono === "Yes") checks.push("Monopolistic state: workers' comp only through the state fund. Confirm with the broker before quoting.");
+  if (inp.role === "Light Industrial" || inp.role === "Skilled Trades") checks.push("Light industrial and skilled trades contract roles need Management approval of the role, risk level and state. Push direct placement first.");
+  else if (inp.role === "Field Services") checks.push("Field Services uses the proposed Tier 2 mapping. Broker confirms class and state.");
+  if (!(R.wageStatus === "2027 published" || R.wageStatus === "Set by state law")) checks.push(`Wage base note: ${R.wageStatus}.`);
+  if (!calcBlank(st.note)) checks.push(`State note: ${st.note}`);
+  if (weeks > 52) checks.push("Assignment longer than a year: wage bases are spread evenly across years. Review with Accounting.");
+  if (std) checks.push("HRA standard method selected: flat 10.5% burden, no state detail. Compare with the state build before quoting.");
+  // Margin ladder and cash
+  const ladder = (inp.ladder || CALC_LADDER).map((m) => { const b = billAt(Number(m) || 0), c = col(b); return { m: Number(m) || 0, bill: b, markup: c.markup, gpHr: c.gpHr, gpWk: c.gpWk, billWk: b === "" || weeks === 0 ? "" : (b * billable) / weeks }; });
+  const weekly = weeks === 0 ? 0 : cost / weeks, carried = Math.max(0, payDays - 3) / 7;
+  // All states: same order priced in every state
+  const allStates = D.states.map((s) => {
+    const w = s.name === inp.state && broker !== "" ? broker : wcOf(s, ri) !== null ? wcOf(s, ri) : Number(role.wc);
+    const total = std ? wages * (1 + A.std + A.ben + w) + C.other
+      : wages + C.ss + C.med + (A.futa + (Number(s.cr) || 0)) * Math.min(wages, A.futaBase * y) + rateUsed(s) * Math.min(wages, (Number(s.base) || 0) * y) + plCost(s) + sickCost(s) + w * wages + C.ben + C.fees + C.screen + C.ins + C.other;
+    return { name: s.name, code: s.code, rate: rateUsed(s), base: Number(s.base) || 0, sick: calcBlank(s.sick) ? "None" : s.sick, pl: Number(s.pl) || 0, wc: w, total, loaded: hours === 0 ? 0 : total / hours, burden: wages === 0 ? 0 : (total - wages - C.other) / wages,
+      floor: billable === 0 ? "" : CALC_ROUNDUP(total / (billable * (1 - vms - R.floor)), 2), target: billable === 0 ? "" : CALC_ROUNDUP(total / (billable * (1 - vms - R.target)), 2), mono: s.mono || "No", status: s.status || "" };
+  });
+  return { R, C, hours, stateBuild, hraStd, cost, billable, loaded: hours === 0 ? 0 : cost / hours, burden: wages === 0 ? 0 : (cost - wages - C.other) / wages, cols, check, classes, checks, ladder, weekly, carried, cash: weekly * carried, allStates };
+}
+function calcDirect(D, d) {
+  const annual = d.payType === "Hourly" ? (Number(d.base) || 0) * D.a.hours : Number(d.base) || 0;
+  const h = Number(d.hours) || 0, r1 = calcBlank(d.r1) ? "" : Number(d.r1), r2 = calcBlank(d.r2) ? "" : Number(d.r2);
+  const rate = h >= 1040 ? 0 : h < 520 ? (r1 === "" ? "Enter Schedule A rate" : r1) : (r2 === "" ? "Enter Schedule A rate" : r2);
+  return { annual, fee: annual * (Number(d.fee) || 0), guarantee: `Replacement search only, within ${d.window} days of start, if the fee was paid on time`, rate, convFee: typeof rate === "number" ? (Number(d.offer) || 0) * rate : "" };
+}
+/* ==== CALC ENGINE END ==== */
+
+/* ==========================================================================
+   Margin calculator (Contractor Cost & Margin Calculator, same math as the workbook)
+   Who sees it: Ryan, and the Super J admin. Super J admin → "Margin calculator" Show lets Aaron and Kristin (super admins) see it too.
+   The rate tables (state taxes, workers' comp, GM floors and targets) are NOT in this public code:
+   they live in Firestore calc/data, loaded from the workbook by the Super J admin ("Update rates").
+   ========================================================================== */
+const CALC_USERS = (CFG.calc?.users || ["rszymanski@hunterrecruitment.net"]).map((e) => e.toLowerCase());
+const calcCanSee = () => Boolean(state.user) && (state.isOwner || CALC_USERS.includes(String(state.user.email || "").toLowerCase()) || (state.isSuper && !state.staffOnly && !sjHidden("calc")));
+const CALC_KEY = "hra_calc_v1";
+const CALC_DEF = { state: "Michigan", role: "Engineering / Professional", title: "", client: "", pay: 40, reg: 40, ot: 0, weeks: 13, other: 0, vms: 0, method: "State build", broker: "", proposed: "", startCost: "", payDays: 15, ladder: [0.2, 0.25, 0.3, 0.35, 0.4] };
+const CALC_DH_DEF = { position: "", payType: "Salary", base: 115000, fee: 0.2, window: 30, offer: 105000, hours: 600, r1: "", r2: "" };
+const CALC = { D: null, loaded: false, loading: null, tab: "quote", inp: null, dh: null, sort: { k: "target", dir: 1 }, q: "", err: "" };
+(() => { try { const s = JSON.parse(localStorage.getItem(CALC_KEY) || "null"); CALC.inp = { ...CALC_DEF, ...(s?.inp || {}) }; CALC.dh = { ...CALC_DH_DEF, ...(s?.dh || {}) }; } catch { CALC.inp = { ...CALC_DEF }; CALC.dh = { ...CALC_DH_DEF }; } })();
+const calcSave = () => { try { localStorage.setItem(CALC_KEY, JSON.stringify({ inp: CALC.inp, dh: CALC.dh })); } catch {} };
+const cM = (n, d = 2) => (n === "" || n == null || isNaN(n) ? "—" : "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const cP = (n, d = 1) => (n === "" || n == null || isNaN(n) ? "—" : (Number(n) * 100).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }) + "%");
+const cN = (n, d = 0) => (n === "" || n == null || isNaN(n) ? "—" : Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+
+async function calcOpenPage() {
+  const root = $("#calc-root"); if (!root) return;
+  if (!CALC.loaded) {
+    root.innerHTML = `<header class="hero"><h1 class="hero-title">Margin calculator</h1></header><div class="calc-loading"><span class="sdx-spin"></span>Loading rates…</div>`;
+    if (!CALC.loading) CALC.loading = state.store.getCalc().then((d) => { CALC.D = d && d.states?.length ? d : null; }).catch((e) => { console.error(e); CALC.err = e?.code === "permission-denied" ? "blocked" : "error"; }).finally(() => { CALC.loaded = true; });
+    await CALC.loading;
+    if (sdCanSee() && !SDL.loaded) sdLoadLive().then(() => { if (currentTool === "calc") calcRender(); }).catch(() => {});
+  }
+  if (CALC.inp._code !== undefined) { const st = CALC.D?.states.find((x) => x.code === CALC.inp._code); if (st) CALC.inp.state = st.name; delete CALC.inp._code; calcSave(); }
+  calcRender();
+}
+function calcJobs() {   // job orders already on the Staffing desk, to start a quote from
+  if (!sdCanSee() || !SDL.loaded) return [];
+  try { if (!SD.data && sdHasLive()) SD.data = sdLive(SDL.w, SDL.p); } catch { return []; }
+  return (SD.data?.jobs || []).filter((j) => j.status !== "Closed" && j.status !== "Filled");
+}
+function calcRender() {
+  const root = $("#calc-root"); if (!root) return;
+  const D = CALC.D;
+  const head = `<header class="hero calc-hero"><h1 class="hero-title">Margin calculator</h1>
+    <div class="calc-hero-r">${D ? `<span class="calc-ver">${esc(D.version || "Rates loaded")}</span>` : ""}${state.isOwner ? `<label class="sdx-btn is-ghost calc-up">${svgI('<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>', 15)}Update rates<input type="file" accept=".xlsx" data-calc-import hidden /></label>` : ""}</div></header>`;
+  if (!D) {
+    root.innerHTML = head + `<section class="calc-empty"><h3>${CALC.err === "blocked" ? "You don't have access to the rates yet." : "The rates haven't been loaded yet."}</h3>
+      ${state.isOwner ? `<p>Click <b>Update rates</b> and pick the <b>Contractor Cost &amp; Margin Calculator</b> workbook. The state, workers' comp and margin tables are saved in the database, never in GitHub.</p>` : `<p>Ask the Super J admin to load the calculator rates.</p>`}</section>`;
+    return;
+  }
+  const tabs = [["quote", "Quote"], ["states", "All states"], ["direct", "Direct hire"], ["rates", "Rates & sources"]];
+  root.innerHTML = head + `<nav class="calc-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" aria-selected="${CALC.tab === k}" class="calc-tab${CALC.tab === k ? " is-on" : ""}" data-calc-tab="${k}">${l}</button>`).join("")}</nav>
+    <div class="calc-body">${CALC.tab === "quote" ? calcQuoteHtml() : CALC.tab === "states" ? calcStatesHtml() : CALC.tab === "direct" ? calcDirectHtml() : calcRatesHtml()}</div>`;
+  if (CALC.tab === "quote") calcUpdate();
+  if (CALC.tab === "direct") calcDhUpdate();
+}
+
+/* ---------- Quote ---------- */
+function calcField(k, label, type, opt = {}) {
+  const v = CALC.inp[k], pct = opt.pct, val = v === "" || v == null ? "" : pct ? Math.round(Number(v) * 10000) / 100 : v;
+  const pre = opt.money ? `<span class="calc-pre">$</span>` : "", post = pct ? `<span class="calc-post">%</span>` : opt.unit ? `<span class="calc-post">${opt.unit}</span>` : "";
+  return `<label class="calc-f${opt.full ? " is-full" : ""}${opt.opt ? " is-opt" : ""}"><span>${esc(label)}${opt.opt ? ` <i>optional</i>` : ""}</span><span class="calc-in">${pre}<input type="${type}" inputmode="decimal" data-calc="${k}"${pct ? " data-pct" : ""} value="${esc(val)}"${type === "number" ? ` step="any" min="0"` : ""} autocomplete="off" />${post}</span></label>`;
+}
+function calcQuoteHtml() {
+  const D = CALC.D, i = CALC.inp, jobs = calcJobs(), cos = sdCanSee() && SD.data ? [...new Set(SD.data.co.filter((c) => c.name !== SD_NOCLIENT).map((c) => c.name))].sort() : [];
+  return `<div class="calc-grid">
+    <section class="calc-card calc-order"><div class="calc-ch"><h3><span class="calc-num">1</span>The order</h3><button type="button" class="sd-link" data-calc-reset>Reset</button></div>
+      ${jobs.length ? `<label class="calc-f is-full calc-from"><span>Start from a job order</span><select class="calc-sel" data-calc-job><option value="">Pick a job order…</option>${jobs.map((j) => `<option value="${esc(j.id)}">${esc(j.id)} · ${esc(j.title)} · ${esc(sdCo(j.co).name)}</option>`).join("")}</select></label>` : ""}
+      <div class="calc-fg">
+        <label class="calc-f"><span>Work state</span><select class="calc-sel" data-calc="state">${D.states.map((s) => `<option${s.name === i.state ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+        <label class="calc-f"><span>Role class</span><select class="calc-sel" data-calc="role">${D.roles.map((r) => `<option${r.name === i.role ? " selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+        <label class="calc-f"><span>Position title</span><span class="calc-in"><input type="text" data-calc="title" value="${esc(i.title)}" autocomplete="off" /></span></label>
+        <label class="calc-f"><span>Client</span><span class="calc-in"><input type="text" data-calc="client" value="${esc(i.client)}" list="calc-cos" autocomplete="off" /></span>${cos.length ? `<datalist id="calc-cos">${cos.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>` : ""}</label>
+        ${calcField("pay", "Pay rate per hour", "number", { money: 1 })}
+        ${calcField("reg", "Regular hours per week", "number", { unit: "hrs" })}
+        ${calcField("ot", "Overtime hours per week", "number", { unit: "hrs" })}
+        ${calcField("weeks", "Assignment length", "number", { unit: "weeks" })}
+        ${calcField("other", "Other cost per hour (per diem, tools, PPE, local tax)", "number", { money: 1 })}
+        ${calcField("vms", "VMS or MSP fee, % of billing", "number", { pct: 1 })}
+        <div class="calc-f is-full"><span>Burden method</span><div class="sdx-seg calc-seg">${["State build", "HRA standard"].map((m) => `<button type="button" class="${i.method === m ? "is-on" : ""}" data-calc-method="${m}">${m}</button>`).join("")}</div></div>
+        ${calcField("broker", "Broker workers' comp rate for this order", "number", { pct: 1, opt: 1 })}
+        ${calcField("proposed", "Your proposed bill rate", "number", { money: 1, opt: 1 })}
+        ${calcField("startCost", "One-time start cost for this order", "number", { money: 1, opt: 1 })}
+        ${calcField("payDays", "Client pays in", "number", { unit: "days" })}
+      </div></section>
+    <section class="calc-card calc-rates"><div class="calc-ch"><h3>Rates used for this quote</h3></div><div id="calc-rates"></div></section>
+  </div><div id="calc-out"></div>`;
+}
+function calcUpdate() {
+  const r = calcRun(CALC.D, CALC.inp), box = $("#calc-out"), rb = $("#calc-rates"); if (!box || !rb) return;
+  if (!r) { box.innerHTML = `<p class="calc-warn">Pick a work state and role class.</p>`; rb.innerHTML = ""; return; }
+  const R = r.R, i = CALC.inp;
+  rb.innerHTML = `<dl class="calc-dl">${[
+    ["State code", R.code], ["Unemployment wage base", cM(R.base, 0)], ["Unemployment rate used", cP(R.rate, 2)], ["Unemployment rate source", R.rateSrc, /^Estimate/.test(R.rateSrc) ? "amber" : "green"],
+    ["FUTA rate", cP(R.futa, 2)], ["Paid sick leave", R.sick], ["State paid leave, employer share", cP(R.pl, 2)], ["Workers' comp rate used", cP(R.wc, 2)],
+    ["Workers' comp source", R.wcSrc, /^Placeholder/.test(R.wcSrc) ? "amber" : "green"], ["Monopolistic workers' comp state", R.mono, R.mono === "Yes" ? "red" : ""],
+    ["GM floor", cP(R.floor)], ["GM target", cP(R.target)], ["Approval before quoting", R.approval], ["Wage base status", R.wageStatus]
+  ].map(([k, v, t]) => `<div${t ? ` class="is-${t}"` : ""}><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
+  const col = (k, label, c) => `<div class="calc-bill${k === "yours" ? ` is-yours tone-${r.check.tone}` : ""}"><span class="calc-bl">${label}</span><b class="calc-bv">${c.bill === "" ? "—" : cM(c.bill)}<small>/hr</small></b>
+    <dl>${[["Overtime bill rate", cM(c.ot)], ["Markup on pay", cP(c.markup)], ["Gross margin", cP(c.gm)], ["Gross profit per worked hour", cM(c.gpHr)], ["Gross profit per week", cM(c.gpWk)], ["Gross profit for the assignment", cM(c.gp)]].map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join("")}</dl></div>`;
+  const rows = [["Gross wages", "wages", "Overtime paid at the multiplier on Assumptions"], ["Social Security", "ss", "6.2% to the 2027 wage base"], ["Medicare", "med", "1.45%, no cap"], ["Federal unemployment (FUTA)", "futa", "On the first $7,000; credit-reduction states pay more"], ["State unemployment", "sui", "Rate × wages up to the state wage base"], ["State paid leave, employer share", "pl", "Where the state requires an employer contribution"], ["Paid sick leave", "sick", "Full accrual assumed used, up to the annual cap"], ["Workers' comp", "wc", "Rate used × wages"], ["Benefits allowance", "ben", "Assumptions"], ["Payroll provider fees", "fees", "Per paycheck × paychecks"], ["Screening and onboarding", "screen", "Per start: this order's input, else Assumptions"], ["Insurance and back office allocation", "ins", "General liability, EPLI, back office and funding (Assumptions)"], ["Other cost", "other", "Per diem, tools, PPE, local tax"]];
+  const ph = (x) => (r.hours === 0 ? 0 : x / r.hours), pw = (x) => (r.C.wages === 0 ? 0 : x / r.C.wages);
+  const line = (l, x, basis, cls = "") => `<tr class="${cls}"><td>${esc(l)}</td><td>${cM(x)}</td><td>${cM(ph(x))}</td><td>${cP(pw(x))}</td><td class="calc-basis">${esc(basis)}</td></tr>`;
+  const used = i.method === "HRA standard";
+  box.innerHTML = `
+    <section class="calc-card"><div class="calc-ch"><h3><span class="calc-num">2</span>Bill rates and margin</h3><span class="calc-check tone-${r.check.tone}">${esc(r.check.text)}</span></div>
+      <div class="calc-bills">${col("floor", `At floor · ${cP(R.floor, 0)} GM`, r.cols.floor)}${col("target", `At target · ${cP(R.target, 0)} GM`, r.cols.target)}${col("yours", "Your rate", r.cols.yours)}</div></section>
+    <section class="calc-card"><div class="calc-ch"><h3><span class="calc-num">3</span>How the cost is built</h3><span class="calc-sum">${cN(r.hours)} hours worked · ${cM(r.loaded)} loaded per hour · ${cP(r.burden)} burden on wages</span></div>
+      <div class="sd-tablewrap"><table class="calc-t"><thead><tr><th>Component</th><th>Assignment total</th><th>Per worked hour</th><th>% of wages</th><th class="calc-basis">Basis</th></tr></thead><tbody>
+      ${rows.map(([l, k, b]) => line(l, r.C[k], b)).join("")}
+      ${line("Total cost, state build", r.stateBuild, "Recommended", "is-total" + (used ? "" : " is-used"))}
+      ${line("Total cost, HRA standard", r.hraStd, "10.5% + benefits + workers' comp, for comparison", "is-total" + (used ? " is-used" : ""))}
+      ${line("Total cost used", r.cost, "Per the burden method", "is-grand")}
+      </tbody></table></div>
+      <div class="calc-mini">${[["Billable hours (overtime weighted)", cN(r.billable, 1)], ["Loaded cost per worked hour", cM(r.loaded)], ["Burden on wages", cP(r.burden)]].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div></section>
+    <div class="calc-grid is-even">
+      <section class="calc-card"><div class="calc-ch"><h3><span class="calc-num">4</span>Same order, every role class</h3></div>
+        <div class="sd-tablewrap"><table class="calc-t is-compact"><thead><tr><th>Role class</th><th>Workers' comp</th><th>Loaded cost/hr</th><th>Floor bill</th><th>Target bill</th></tr></thead><tbody>
+        ${r.classes.map((c) => `<tr class="${c.name === i.role ? "is-used" : ""}"><td title="${esc(c.approval)}"><b>${esc(c.name)}</b></td><td>${cP(c.wc, 2)}</td><td>${cM(c.loaded)}</td><td>${cM(c.floor)}</td><td>${cM(c.target)}</td></tr>`).join("")}
+        </tbody></table></div></section>
+      <section class="calc-card"><div class="calc-ch"><h3><span class="calc-num">5</span>Check before you quote</h3></div>
+        <ul class="calc-checks">${r.checks.map((t, k) => `<li class="${k === 0 ? "is-first" : /placeholder|estimate|approval|Monopolistic|longer than|HRA standard|Wage base note/i.test(t) ? "is-warn" : ""}">${esc(t)}</li>`).join("")}</ul></section>
+    </div>
+    <section class="calc-card"><div class="calc-ch"><h3><span class="calc-num">6</span>Margin ladder and cash</h3></div>
+      <div class="sd-tablewrap"><table class="calc-t is-ladder"><thead><tr><th>Gross margin</th><th>Bill rate</th><th>Markup on pay</th><th>GP per worked hour</th><th>GP per week</th><th>Billing per week</th></tr></thead><tbody>
+      ${r.ladder.map((l, k) => `<tr class="${l.m < R.floor ? "is-below" : ""}"><td><span class="calc-in is-sm"><input type="number" step="any" min="0" inputmode="decimal" data-calc-ladder="${k}" value="${Math.round(l.m * 10000) / 100}" aria-label="Gross margin ${k + 1}" /><span class="calc-post">%</span></span></td><td><b>${cM(l.bill)}</b></td><td>${cP(l.markup)}</td><td>${cM(l.gpHr)}</td><td>${cM(l.gpWk)}</td><td>${cM(l.billWk)}</td></tr>`).join("")}
+      </tbody></table></div>
+      <div class="calc-mini is-cash">${[["Loaded payroll cost per week", cM(r.weekly)], ["Weeks of payroll carried before the client pays", cN(r.carried, 2)], ["Cash tied up per contractor", cM(r.cash)]].map(([a, b], k) => `<div${k === 2 ? ` class="is-key"` : ""}><span>${a}</span><b>${b}</b></div>`).join("")}</div></section>`;
+}
+
+/* ---------- All states ---------- */
+function calcStatesHtml() {
+  const r = calcRun(CALC.D, CALC.inp); if (!r) return "";
+  const i = CALC.inp, q = CALC.q.trim().toLowerCase(), { k, dir } = CALC.sort;
+  const list = r.allStates.filter((s) => !q || `${s.name} ${s.code}`.toLowerCase().includes(q)).sort((a, b) => { const x = a[k], y = b[k]; return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * dir; });
+  const th = (key, l) => `<th><button type="button" class="calc-sort${k === key ? " is-on" : ""}" data-calc-sort="${key}">${l}${k === key ? (dir > 0 ? " ↑" : " ↓") : ""}</button></th>`;
+  return `<div class="calc-sumbar"><span>Role class <b>${esc(i.role)}</b></span><span>Pay <b>${cM(i.pay)}</b></span><span><b>${cN(i.reg)}</b> regular + <b>${cN(i.ot)}</b> overtime hrs</span><span><b>${cN(i.weeks)}</b> weeks</span><span><b>${esc(i.method)}</b></span><button type="button" class="sd-link" data-calc-tab="quote">Change the order</button></div>
+    <div class="calc-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input type="search" placeholder="Search states…" value="${esc(CALC.q)}" data-calc-q autocomplete="off" /></label></div>
+    <section class="calc-card"><div class="sd-tablewrap"><table class="calc-t is-states"><thead><tr>${th("name", "State")}${th("rate", "Unemployment rate")}${th("base", "Wage base")}${th("sick", "Sick leave (1 hr per)")}${th("pl", "Paid leave")}${th("wc", "Workers' comp")}${th("total", "Total cost")}${th("loaded", "Loaded cost/hr")}${th("burden", "Burden")}${th("floor", "Floor bill")}${th("target", "Target bill")}${th("mono", "Monopolistic")}</tr></thead><tbody>
+    ${list.map((s) => `<tr class="${s.name === i.state ? "is-used" : ""}"><td><b>${esc(s.name)}</b> <span class="sd-muted">${esc(s.code)}</span></td><td>${cP(s.rate, 2)}</td><td>${cM(s.base, 0)}</td><td>${esc(s.sick)}</td><td>${cP(s.pl, 2)}</td><td>${cP(s.wc, 2)}</td><td>${cM(s.total)}</td><td>${cM(s.loaded)}</td><td>${cP(s.burden)}</td><td>${cM(s.floor)}</td><td><b>${cM(s.target)}</b></td><td>${s.mono === "Yes" ? sdChip("Yes", "red") : "No"}</td></tr>`).join("")}
+    </tbody></table></div></section>`;
+}
+
+/* ---------- Direct hire ---------- */
+function calcDirectHtml() {
+  const d = CALC.dh, f = (k, l, o = {}) => { const v = d[k], val = v === "" || v == null ? "" : o.pct ? Math.round(Number(v) * 10000) / 100 : v; return `<label class="calc-f${o.full ? " is-full" : ""}"><span>${esc(l)}${o.opt ? ` <i>optional</i>` : ""}</span><span class="calc-in">${o.money ? `<span class="calc-pre">$</span>` : ""}<input type="${o.text ? "text" : "number"}" step="any" min="0" data-dh="${k}"${o.pct ? " data-pct" : ""} value="${esc(val)}" autocomplete="off" />${o.pct ? `<span class="calc-post">%</span>` : o.unit ? `<span class="calc-post">${o.unit}</span>` : ""}</span></label>`; };
+  return `<div class="calc-grid is-even">
+    <section class="calc-card"><div class="calc-ch"><h3>Direct placement</h3></div><div class="calc-fg">
+      ${f("position", "Position", { text: 1, full: 1 })}
+      <div class="calc-f"><span>Pay type</span><div class="sdx-seg calc-seg">${["Salary", "Hourly"].map((m) => `<button type="button" class="${d.payType === m ? "is-on" : ""}" data-dh-type="${m}">${m}</button>`).join("")}</div></div>
+      ${f("base", d.payType === "Hourly" ? "Hourly rate" : "Base salary", { money: 1 })}
+      ${f("fee", "Placement fee", { pct: 1 })}
+      <label class="calc-f"><span>Replacement window</span><select class="calc-sel" data-dh="window">${[30, 45, 60, 90].map((x) => `<option${Number(d.window) === x ? " selected" : ""}>${x}</option>`).join("")}</select></label>
+    </div><div class="calc-mini" id="calc-dh1"></div><p class="calc-guar" id="calc-dh-g"></p></section>
+    <section class="calc-card"><div class="calc-ch"><h3>Contract to hire conversion</h3></div><div class="calc-fg">
+      ${f("offer", "Annual salary offered by the client", { money: 1, full: 1 })}
+      ${f("hours", "Worked hours at offer acceptance", { unit: "hrs", full: 1 })}
+      ${f("r1", "Schedule A rate, 0 to 519 hours", { pct: 1, opt: 1 })}
+      ${f("r2", "Schedule A rate, 520 to 1,039 hours", { pct: 1, opt: 1 })}
+    </div><div class="calc-mini" id="calc-dh2"></div></section></div>`;
+}
+function calcDhUpdate() {
+  const r = calcDirect(CALC.D, CALC.dh), a = $("#calc-dh1"), b = $("#calc-dh2"), g = $("#calc-dh-g"); if (!a) return;
+  a.innerHTML = [["Annual salary used", cM(r.annual, 0)], ["Placement fee", cM(r.fee, 0)]].map(([x, y], k) => `<div${k ? ` class="is-key"` : ""}><span>${x}</span><b>${y}</b></div>`).join("");
+  g.textContent = r.guarantee;
+  b.innerHTML = [["Conversion rate that applies", typeof r.rate === "number" ? cP(r.rate) : r.rate], ["Conversion fee", r.convFee === "" ? "—" : cM(r.convFee, 0)]].map(([x, y], k) => `<div${k ? ` class="is-key"` : ""}><span>${x}</span><b>${esc(y)}</b></div>`).join("");
+}
+
+/* ---------- Rates & sources (read only; the Super J admin updates them from the workbook) ---------- */
+function calcRatesHtml() {
+  const D = CALC.D, A = D.a, N = D.aNotes || {};
+  const fmtA = (k) => { const v = A[k]; return typeof v === "string" ? v : ["ss", "med", "futa", "ben", "gl", "std", "bo"].includes(k) ? cP(v, 2) : ["ssBase", "futaBase"].includes(k) ? cM(v, 0) : ["fee", "screen"].includes(k) ? cM(v) : ["otPay", "otBill"].includes(k) ? v + "×" : cN(v); };
+  return `<section class="calc-card"><div class="calc-ch"><h3>Assumptions</h3></div><div class="sd-tablewrap"><table class="calc-t is-compact"><thead><tr><th>Item</th><th>Value</th><th class="calc-basis">Basis</th></tr></thead><tbody>
+      ${Object.keys(A).map((k) => `<tr><td>${esc(N[k]?.label || k)}</td><td><b>${esc(fmtA(k))}</b></td><td class="calc-basis">${esc(N[k]?.basis || "")}</td></tr>`).join("")}</tbody></table></div></section>
+    <section class="calc-card"><div class="calc-ch"><h3>Role classes</h3></div><div class="sd-tablewrap"><table class="calc-t is-compact"><thead><tr><th>Class</th><th class="calc-basis">Tier</th><th class="calc-basis">Typical roles</th><th class="calc-basis">Class codes</th><th>Workers' comp</th><th>GM floor</th><th>GM target</th></tr></thead><tbody>
+      ${D.roles.map((r) => `<tr><td><b>${esc(r.name)}</b><small>${esc(r.approval)}</small></td><td class="calc-basis">${esc(r.tier)}</td><td class="calc-basis">${esc(r.typical)}</td><td class="calc-basis">${esc(r.codes)}</td><td>${cP(r.wc, 2)}</td><td>${cP(r.floor)}</td><td>${cP(r.target)}</td></tr>`).join("")}</tbody></table></div></section>
+    <section class="calc-card"><div class="calc-ch"><h3>Sources</h3></div><ul class="calc-src">${(D.sources || []).filter((s) => s[0]).map((s) => `<li><b>${esc(s[0])}</b><span>${esc(s[1] || "")}</span>${s[2] ? `<small>${esc(s[2])}</small>` : ""}</li>`).join("")}</ul></section>`;
+}
+
+/* ---------- loading the rates from the workbook (Super J admin) ---------- */
+async function calcImport(file) {
+  try {
+    toast("Reading the workbook…", "var(--navy)");
+    const ExcelJS = await loadExcel(), wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+    const sh = (n) => { const w = wb.getWorksheet(n); if (!w) throw new Error(`The workbook has no "${n}" sheet.`); return w; };
+    const cv = (w, a) => { let v = w.getCell(a).value; if (v && typeof v === "object") v = "result" in v ? v.result : v.richText ? v.richText.map((t) => t.text).join("") : v.text ?? null; return v === "" || v === undefined ? null : v; };
+    const SDt = sh("State Data"), RC = sh("Role Classes"), WC = sh("WC Rates"), AS = sh("Assumptions"), SR = sh("Sources"), HU = wb.getWorksheet("How to Use");
+    const states = []; for (let r = 5; r <= 55; r++) { const g = (c) => cv(SDt, c + r); if (!g("A")) continue; states.push({ name: g("A"), code: g("B"), base: g("C"), status: g("D"), est: g("E"), rateNote: g("F"), assigned: g("G"), cr: g("I") || 0, sick: g("J"), cap: g("K"), pl: g("L") || 0, plCap: g("M"), mono: g("N") || "No", note: g("O") }); }
+    const roles = []; for (let r = 5; r <= 9; r++) { const g = (c) => cv(RC, c + r); if (!g("A")) continue; roles.push({ name: g("A"), cat: g("B"), tier: g("C"), typical: g("D"), codes: g("E"), wc: g("F"), floor: g("G"), target: g("H"), approval: g("I"), status: g("J") }); }
+    const wc = {}; for (let r = 5; r <= 55; r++) { const row = ["C", "D", "E", "F", "G"].map((c) => cv(WC, c + r)); if (row.some((x) => x !== null)) wc[cv(WC, "B" + r)] = row; }
+    const keys = { 5: "ss", 6: "ssBase", 7: "med", 8: "futa", 9: "futaBase", 10: "otPay", 11: "otBill", 12: "ben", 13: "fee", 14: "freq", 15: "screen", 16: "gl", 17: "std", 18: "hours", 19: "bo" };
+    const a = {}, aNotes = {}; for (const [r, k] of Object.entries(keys)) { a[k] = cv(AS, "B" + r); aNotes[k] = { label: cv(AS, "A" + r), basis: cv(AS, "C" + r) }; if (k !== "freq") a[k] = Number(a[k]) || 0; }
+    const sources = []; for (let r = 6; r <= 40; r++) { const x = cv(SR, "A" + r); if (!x) break; sources.push([x, cv(SR, "B" + r), cv(SR, "C" + r)]); }
+    if (states.length < 50 || roles.length < 5) throw new Error("This doesn't look like the calculator workbook (states or role classes are missing).");
+    const ver = String((HU && cv(HU, "A4")) || "").split("·").slice(1).join("·").trim();
+    const D = { version: ver || "Rates loaded", states, roles, wc, a, aNotes, sources, updatedAt: new Date().toISOString(), updatedBy: state.user?.name || "" };
+    await state.store.saveCalc(D); CALC.D = D; CALC.err = ""; calcRender(); toast(`Rates loaded: ${states.length} states, ${roles.length} role classes`, "var(--s-done)");
+  } catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : e.message || "Couldn't read that file.", "#E2632B"); }
+}
+
+/* ---------- events ---------- */
+function calcOpenWith(pre) { Object.assign(CALC.inp, pre); calcSave(); CALC.tab = "quote"; setTool("calc"); }
+document.addEventListener("input", (e) => {
+  const el = e.target instanceof Element ? e.target : null; if (!el || !el.closest("#calc-root")) return;
+  if (el.matches("[data-calc]") && el.tagName === "INPUT") { const k = el.dataset.calc; let v = el.value.trim(); if (el.type === "number") v = v === "" ? "" : el.hasAttribute("data-pct") ? Number(v) / 100 : Number(v); CALC.inp[k] = v; calcSave(); calcUpdate(); return; }
+  if (el.matches("[data-calc-ladder]")) { const l = [...(CALC.inp.ladder || CALC_DEF.ladder)]; l[Number(el.dataset.calcLadder)] = el.value === "" ? 0 : Number(el.value) / 100; CALC.inp.ladder = l; calcSave(); const pos = el.selectionStart; calcUpdate(); const n = $(`[data-calc-ladder="${el.dataset.calcLadder}"]`); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } return; }
+  if (el.matches("[data-dh]") && el.tagName === "INPUT") { const k = el.dataset.dh; let v = el.value.trim(); if (el.type === "number") v = v === "" ? "" : el.hasAttribute("data-pct") ? Number(v) / 100 : Number(v); CALC.dh[k] = v; calcSave(); calcDhUpdate(); return; }
+  if (el.matches("[data-calc-q]")) { CALC.q = el.value; const pos = el.selectionStart; calcRender(); const n = $("[data-calc-q]"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
+});
+document.addEventListener("change", (e) => {
+  const el = e.target instanceof Element ? e.target : null; if (!el || !el.closest("#calc-root")) return;
+  if (el.matches("select[data-calc]")) { CALC.inp[el.dataset.calc] = el.value; calcSave(); calcUpdate(); return; }
+  if (el.matches("select[data-dh]")) { CALC.dh[el.dataset.dh] = Number(el.value); calcSave(); calcDhUpdate(); return; }
+  if (el.matches("[data-calc-job]")) {
+    const j = calcJobs().find((x) => x.id === el.value); if (!j) return;
+    const st = CALC.D.states.find((s) => s.code === j.state), pay = j.rec?.pay || j.pay;
+    Object.assign(CALC.inp, { title: j.title || "", client: sdCo(j.co).name, ...(st ? { state: st.name } : {}), ...(pay ? { pay: Number(pay) } : {}) });
+    calcSave(); calcRender(); toast(`Filled from ${j.id}`, "var(--s-done)"); return;
+  }
+  if (el.matches("[data-calc-import]") && el.files?.[0]) { calcImport(el.files[0]); el.value = ""; }
+});
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t || !t.closest("#calc-root")) return;
+  const tb = t.closest("[data-calc-tab]"); if (tb) { CALC.tab = tb.dataset.calcTab; calcRender(); return; }
+  const m = t.closest("[data-calc-method]"); if (m) { CALC.inp.method = m.dataset.calcMethod; calcSave(); $$("[data-calc-method]").forEach((b) => b.classList.toggle("is-on", b === m)); calcUpdate(); return; }
+  const dt = t.closest("[data-dh-type]"); if (dt) { CALC.dh.payType = dt.dataset.dhType; calcSave(); calcRender(); return; }
+  const so = t.closest("[data-calc-sort]"); if (so) { const k = so.dataset.calcSort; CALC.sort = { k, dir: CALC.sort.k === k ? -CALC.sort.dir : 1 }; calcRender(); return; }
+  if (t.closest("[data-calc-reset]")) { CALC.inp = { ...CALC_DEF }; calcSave(); calcRender(); }
 });
 
 /* ==========================================================================
