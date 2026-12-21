@@ -6478,3 +6478,10 @@ select.calc-ce { width: auto; text-align: left; }
 .calc-del:hover { color: #B3361A; background: #FDE8E4; }
 .calc-addsrc { margin-top: 10px; }
 .calc-tabs { flex-wrap: wrap; }
+.calc-tabs { flex-wrap: wrap; }
+
+/* New client company (Staffing desk → Pipedrive) */
+.sdx-nco-bar { justify-content: flex-end; margin-bottom: 14px; }
+.sdx-dupes { display: grid; gap: 4px; padding: 12px 14px; margin-bottom: 14px; border-radius: 6px; background: #FFF4E0; border: 1px solid #F5D59A; color: #7A4A00; font-size: 13px; animation: bkIn .25s ease; }
+.sdx-dupes b { font-size: 13.5px; } .sdx-dupes small { color: #9A5B00; }
+@keyframes bkIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }

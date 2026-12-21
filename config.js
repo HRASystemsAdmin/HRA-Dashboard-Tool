@@ -42,7 +42,15 @@ window.HRA_CONFIG = {
   staffingDesk: {
     enabled: true,
     users: ["rszymanski@hunterrecruitment.net"],
-    blockedStates: ["OH", "WA", "ND", "WY"]   // contract work needs state-fund workers' comp here
+    blockedStates: ["OH", "WA", "ND", "WY"],   // contract work needs state-fund workers' comp here
+    // Pipedrive owners for "New client company": name → the email they sign in to Pipedrive with
+    ownerEmails: { "Ryan Szymanski": "rszymanski@hunterrecruitment.net", "John Shea": "" }
+  },
+
+  // "New client company" on the Staffing desk creates the company in Pipedrive through a Cloudflare helper
+  // (see pipedrive-helper/SETUP.md). Paste the helper's address between the quotes, e.g. "https://hra-pipedrive.yourname.workers.dev".
+  pipedriveHelper: {
+    url: ""
   },
   // Super admins (must also be in admins): get the Super admin page to turn tools on/off,
   // see everyone's access and erase archived requests. Keep in sync with firestore.rules → superAdminEmails().

@@ -2701,6 +2701,20 @@ function peopleList() {
     return { email: e, name: p?.name || nameFromEmail(e), uid: p?.uid, role: OWNERS.includes(e) && SUPERS.includes(e) && ADMINS.includes(e) && state.isOwner ? "owner" : SUPERS.includes(e) && ADMINS.includes(e) ? "super" : ADMINS.includes(e) ? "admin" : "member", hasProfile: Boolean(p) };
   }).sort((a, b) => ({ super: 0, admin: 1, member: 2 }[a.role] - { super: 0, admin: 1, member: 2 }[b.role]) || a.name.localeCompare(b.name));
 }
+function sjNcoRow() {   // Staffing desk → Companies → New client company (creates it in Pipedrive): only you, or shared with Ryan
+  if (!SDL.loaded) return "";
+  const on = SDL.edits.nco_share?.on === true;
+  return `<div class="su-tool"><span class="su-tool-ico">${svgI('<path d="M3 21h18M6 21V5h12v16M9 9h2M13 9h2M9 13h2M13 13h2"/><path d="M19 3v4M17 5h4"/>')}</span>
+    <span class="su-tool-text"><strong>New client company (Pipedrive)</strong><small>Show = Ryan can create companies in Pipedrive too.</small></span>
+    <div class="su-seg" role="radiogroup" aria-label="New client company for Ryan"><button type="button" role="radio" aria-checked="${on}" class="${on ? "is-on" : ""} m-all" data-sjnco="on">Show</button><button type="button" role="radio" aria-checked="${!on}" class="${!on ? "is-on" : ""} m-off" data-sjnco="off">Hide</button></div></div>`;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target instanceof Element ? e.target.closest("[data-sjnco]") : null; if (!b || !state.isOwner) return;
+  const on = b.dataset.sjnco === "on"; if ((SDL.edits.nco_share?.on === true) === on) return;
+  const rec = { on, by: state.user?.name || "", at: new Date().toISOString() };
+  try { await state.store.saveStaffingEdit("nco_share", rec); SDL.edits.nco_share = rec; SD.data = null; renderSuper(); toast(on ? "New client company: Ryan can use it" : "New client company: only you", "var(--s-done)"); }
+  catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); }
+});
 function sjAwardsRow() {   // Staffing desk → Hot tips → Suggested leads (federal contract awards): only you, or shared with Ryan
   if (!SDL.loaded) { sdLoadLive().then(() => { if (currentTool === "super") renderSuper(); }); return ""; }
   const on = SDL.edits.awards_share?.on === true;
@@ -2730,7 +2744,7 @@ function renderSuper() {
         <div class="su-card-head"><h2><span class="su-sj-badge">J</span>Super J admin</h2><p>Only you see this. Choose what ${esc(whoElse)} can see as super admin${otherSupers.length === 1 ? "" : "s"}. You always see everything.</p></div>
         <div class="sj-viewas"><span><strong>View as</strong><small>See the dashboard the way others do. A bar at the bottom lets you switch or exit anytime.</small></span>
           <div class="sj-va-btns">${VIEWAS.map(([k, l, d]) => `<button type="button" data-viewas="${k}" title="${esc(d)}"><b>${esc(l)}</b><small>${esc(d)}</small></button>`).join("")}</div></div>
-        <div class="su-tools">${sjAwardsRow()}${SJ_ITEMS.map(([k, label, hint]) => { const hid = Boolean(SJ.hide[k]); return `
+        <div class="su-tools">${sjAwardsRow()}${sjNcoRow()}${SJ_ITEMS.map(([k, label, hint]) => { const hid = Boolean(SJ.hide[k]); return `
           <div class="su-tool">
             <span class="su-tool-ico">${svgI(hid ? '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.5 9.5 6-.5.8-1.6 2.2-3.1 3.5M6.6 7.6C4.7 8.9 3.2 10.8 2.5 12c1 1.5 4.5 6 9.5 6 1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>' : '<path d="M2.5 12c1-1.5 4.5-6 9.5-6s8.5 4.5 9.5 6c-1 1.5-4.5 6-9.5 6s-8.5-4.5-9.5-6z"/><circle cx="12" cy="12" r="3"/>', 19)}</span>
             <span class="su-tool-text"><strong>${esc(label)}</strong><small>${esc(hint)}</small></span>
@@ -9304,7 +9318,7 @@ function sdCompanies(v) {
   const jobsOf = (c) => v.jobs.filter((j) => j.co === c.id && j.status === "Open");
   const top = list.map((c) => [c.name, jobsOf(c).length]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6);
   const tmax = Math.max(1, ...top.map((t) => t[1]));
-  return `<section class="sd-row2">
+  return `${sdxCanNco() ? `<div class="sdx-actions is-top sdx-nco-bar">${sdxNew("nco", "New client company", {})}</div>` : ""}<section class="sd-row2">
     <article class="sd-card"><h3>Companies by status</h3>${sdFunnel(byStatus.map(([s, n]) => [s, n]), "linear-gradient(90deg,#0E9F7E,#5CC9A7)")}</article>
     <article class="sd-card"><h3>Companies by open job orders</h3>${top.length ? sdFunnel(top, "linear-gradient(90deg,#00377F,#2D6BFF)") : `<p class="sd-empty">No open job orders.</p>`}</article>
   </section>
@@ -9781,6 +9795,12 @@ const sdxCoByName = (n) => (SD.data?.co || []).find((c) => c.name.toLowerCase() 
 function sdxMerge(D, getCo, partOf, first, daysSince) {
   // contacts: Pipedrive people (read by the sync) + contacts added on the desk
   for (const o of SDL.p?.orgs || []) { const c = getCo(o.name); for (const pp of o.people || []) if (!c.contacts.some((x) => x.name === pp.name)) c.contacts.push({ name: pp.name, role: pp.title || "", em: pp.email || "", ph: pp.phone || "", src: "Pipedrive", title: pp.title || "" }); }
+  for (const r of sdxRecs("nco")) {   // companies created in Pipedrive from the desk: shown right away, before the next sync
+    const c = getCo(r.name), who = r.owner || r.by || ""; if (who) c.owners[partOf(who)] = c.owners[partOf(who)] || first(who);
+    if (c.status === "New lead") c.status = "Prospect"; if (!c.city && r.city) { c.city = r.city; c.state = (r.state || "").toUpperCase(); }
+    if (!c.pdId && r.pdId) { c.pdId = r.pdId; if (SDL.p?.domain) c.pdUrl = `https://${SDL.p.domain}.pipedrive.com/organization/${r.pdId}`; }
+    for (const x of r.contacts || []) if (x.name && !c.contacts.some((y) => y.name === x.name)) c.contacts.push({ name: x.name, role: x.title || "", em: x.email || "", ph: x.phone || "", src: "Pipedrive", title: x.title || "" });
+  }
   for (const r of sdxRecs("con")) { const c = getCo(r.client); if (!c.contacts.some((x) => x.name === r.name)) c.contacts.push({ name: r.name, role: r.role || "", em: r.em || "", ph: r.ph || "", src: "Desk", rid: r._id, title: r.role || "" }); }
   // job orders made on the desk (Option A: they live here; Workable is for candidates)
   const bySc = {}, recs = sdxRecs("jo"), wjobs = SDL.w?.jobs || [], claimed = new Set(recs.filter((r) => r.wsc).map((r) => r.wsc));
@@ -10069,8 +10089,37 @@ function sdxPlcCard(s, top, grid) {
     + `<div class="sdx-actions">${sdxBtn("Edit placement", s.desk ? `data-sdx-edit="${esc(s.id)}"` : `data-sdx-new="plc" data-pre="${sdxPre({ ...(s.det || {}), _id: s._pid || "", wid: s.id, cand: s.name, jo: s.jo, position: s.title, start: s.start ? sdLocalDay(s.start) : "", service: s.service })}"`, "primary")}${!s.endRec ? sdxBtn("Add end", `data-sdx-new="end" data-pre="${sdxPre({ plc: s.id, cand: s.name, jo: s.jo, client: c.name, position: s.title, start: s.start ? sdLocalDay(s.start) : "" })}"`, "ghost") : ""}${s.desk ? sdxBtn("Delete", `data-sdx-del="${esc(s.id)}"`, "danger") : ""}</div>`;
 }
 
+/* ---------- New client company → created in Pipedrive through the Cloudflare helper (pipedrive-helper/) ---------- */
+const PD_HELPER = String(CFG.pipedriveHelper?.url || "").replace(/\/+$/, "");
+const SDX_OWNER_EMAILS = { "Ryan Szymanski": "rszymanski@hunterrecruitment.net", ...(SDC.ownerEmails || {}) };   // Pipedrive owner → their Pipedrive sign-in email
+const sdxCanNco = () => state.isOwner || (SDX_TEAM.includes(sdxMe()) && SDL.edits.nco_share?.on === true);   // experimental: Super J admin only until shared from Super J admin
+async function sdxNcoSubmit(form, v) {
+  if (!sdxCanNco()) return;
+  if (!PD_HELPER) { toast("The Pipedrive helper isn't set up yet (config.js → pipedriveHelper).", "#E2632B"); return; }
+  const ownerEmail = SDX_OWNER_EMAILS[v.owner] || "";
+  if (!ownerEmail) { toast(`Add ${sdxFirst(v.owner)}'s email in config.js → staffingDesk.ownerEmails first.`, "#E2632B"); return; }
+  const contacts = [1, 2, 3].map((n) => v["c" + n] || {}).filter((c) => c.name);
+  const name = v.name.replace(/\s+/g, " ").trim(), force = form.dataset.force === name;
+  const btn = form.querySelector('button[type="submit"]'), label = btn.textContent; btn.disabled = true; btn.textContent = "Creating in Pipedrive…";
+  try {
+    const token = await state.store.idToken();
+    const r = await fetch(PD_HELPER + "/company", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ name, address: v.address, city: v.city, state: v.state, phone: v.phone, website: v.website, notes: v.notes, ownerEmail, contacts, force }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.message || "Pipedrive didn't answer. Try again.");
+    if (d.dupes?.length) {
+      form.dataset.force = name; form.querySelector(".sdx-dupes")?.remove();
+      form.insertAdjacentHTML("afterbegin", `<div class="sdx-dupes" role="alert"><b>Already in Pipedrive</b>${d.dupes.map((o) => `<span>${esc(o.name)}${o.owner ? ` · ${esc(o.owner)}` : ""}${o.address ? ` · ${esc(o.address)}` : ""}</span>`).join("")}<small>Click the button again to create it anyway.</small></div>`);
+      form.querySelector(".sdx-dupes").scrollIntoView({ block: "nearest", behavior: "smooth" });
+      btn.disabled = false; btn.textContent = "Create anyway"; return;
+    }
+    const now = new Date().toISOString(), me = sdxMe(), id = sdxId("nco");
+    const rec = { type: "nco", name, address: v.address, city: v.city, state: v.state, phone: v.phone, website: v.website, owner: v.owner, contacts, notes: v.notes, pdId: d.orgId, by: me, at: now, created: now };
+    await sdxPut(id, rec, `${name} created in Pipedrive · owner ${d.owner || sdxFirst(v.owner)}`, null);
+  } catch (e) { console.error(e); toast(e.message || "That didn't work. Try again.", "#E2632B"); btn.disabled = false; btn.textContent = label; }
+}
+
 /* ---------- forms ---------- */
-const SDX_TITLES = { tip: "hot tip", jo: "job order", vis: "client visit", end: "end", act: "activity", plc: "placement", con: "contact", goals: "weekly goals" };
+const SDX_TITLES = { nco: "client company", tip: "hot tip", jo: "job order", vis: "client visit", end: "end", act: "activity", plc: "placement", con: "contact", goals: "weekly goals" };
 function sdxSpec(type, r) {
   const people = SDX_PEOPLE, team = SDX_TEAM, me = sdxMe(), meTeam = team.includes(me) ? me : team[0];
   const jobs = (SD.data?.jobs || []).map((j) => [j.id, `${j.id} · ${j.title} · ${sdCo(j.co).name}`]);
@@ -10106,6 +10155,12 @@ function sdxSpec(type, r) {
     ["Rates & fee", [["pay", "Pay rate ($/hr)", "money"], ["bill", "Bill rate ($/hr)", "money"], ["markup", "Markup %", "number", { step: "0.1" }], ["salary", "Salary (direct)", "money"], ["feePct", "Fee %", "number", { step: "0.1" }], ["fee", "Fee ($)", "money"], ["feeStatus", "Invoice / fee status", "select", { opts: ["", "Not invoiced", "Invoiced", "Paid", "Late"] }]]],
     ["Compliance", [["drug", "Drug screen", "select", { opts: ["", "Not required", "Pending", "Passed", "Failed"] }], ["bg", "Background", "select", { opts: ["", "Not required", "Pending", "Passed", "Failed"] }], ["follow", "Follow-up needed", "text", { full: 1 }], ["notes0", "Notes", "area", { full: 1 }]]]
   ];
+  if (type === "nco") { const owners = SDX_TEAM.map((n) => [n, n]), mine = SDX_TEAM.includes(me); return [
+    ["Company", [["name", "Company name", "text", { req: 1, full: 1 }], ["address", "Street address", "text", { full: 1 }], ["city", "City", "text"], ["state", "State", "text", { max: 2 }], ["phone", "Main phone", "tel"], ["website", "Website", "text"],
+      mine ? ["owner", "Owner in Pipedrive", "select", { opts: [[me, me]], def: me }] : ["owner", "Owner in Pipedrive", "select", { opts: owners, def: owners[0]?.[0], req: 1 }]]],
+    ...[1, 2, 3].map((n) => [n === 1 ? "Contact" : `Contact ${n}`, [[`c${n}.name`, "Name", "text"], [`c${n}.title`, "Title", "text"], [`c${n}.email`, "Email", "email"], [`c${n}.phone`, "Phone", "tel"]]]),
+    ["Notes", [["notes", "Notes", "area", { full: 1 }]]]
+  ]; }
   if (type === "con") return [
     ["Contact", [["client", "Company", "client", { req: 1 }], ["name", "Name", "text", { req: 1 }], ["role", "Title", "text"], ["em", "Email", "email"], ["ph", "Phone", "tel"], ["paste", "Paste a signature or website block", "area", { full: 1, rows: 3, change: "paste" }]]]
   ];
@@ -10164,7 +10219,7 @@ function sdxFormCard(type, rid, top) {
   const secs = sdxSpec(type, base);
   return top(isNew ? "+" : "✎", `${isNew ? (type === "act" ? "Log" : type === "goals" ? "Edit" : "New") : reopen ? "Reopen" : "Edit"} ${SDX_TITLES[type]}`, reopen ? "Update anything that changed, then save to reopen it." : base.fromTip ? "From a hot tip. The tip moves to Won when you save." : base._dup ? "A clean copy: no candidates, no history." : "", "")
     + `<form class="sdx-form" data-sdx-form="${type}" data-rid="${esc(rid || "")}" novalidate>${secs.map(([h, fs]) => `<fieldset><legend>${esc(h)}</legend><div class="sdx-fgrid">${fs.map((f) => sdxFieldHtml(f, base)).join("")}</div></fieldset>`).join("")}
-      <div class="sdx-formbar">${sdxBtn("Cancel", `data-sdx-cancel`, "ghost")}<button type="submit" class="sdx-btn is-primary">${reopen ? "Save and reopen" : isNew && type !== "goals" ? (type === "act" ? "Log it" : "Save " + SDX_TITLES[type]) : "Save changes"}</button></div></form>`;
+      <div class="sdx-formbar">${sdxBtn("Cancel", `data-sdx-cancel`, "ghost")}<button type="submit" class="sdx-btn is-primary">${reopen ? "Save and reopen" : isNew && type !== "goals" ? (type === "nco" ? "Create in Pipedrive" : type === "act" ? "Log it" : "Save " + SDX_TITLES[type]) : "Save changes"}</button></div></form>`;
 }
 function sdxCollect(form) {
   const out = {};
@@ -10175,10 +10230,11 @@ function sdxCollect(form) {
 async function sdxSubmit(form) {
   const type = form.dataset.sdxForm, rid = form.dataset.rid, v = sdxCollect(form);
   const specs = sdxSpec(type, SDL.edits[rid] || SDX.pre || {}).flatMap((s) => s[1]);
-  const miss = specs.filter(([k, , , o = {}]) => o.req && (v[k] === "" || v[k] == null)).map(([, l]) => l);
+  const miss = specs.filter(([k, , , o = {}]) => o.req && (sdxVal(v, k) === "" || sdxVal(v, k) == null)).map(([, l]) => l);
   form.querySelectorAll(".sdx-f.is-bad").forEach((x) => x.classList.remove("is-bad"));
-  if (miss.length) { specs.filter(([k, , , o = {}]) => o.req && (v[k] === "" || v[k] == null)).forEach(([k]) => form.querySelector(`[data-f="${k}"]`)?.closest(".sdx-f")?.classList.add("is-bad")); toast("Fill in: " + miss.join(", "), "#E2632B"); return; }
+  if (miss.length) { specs.filter(([k, , , o = {}]) => o.req && (sdxVal(v, k) === "" || sdxVal(v, k) == null)).forEach(([k]) => form.querySelector(`[data-f="${k}"]`)?.closest(".sdx-f")?.classList.add("is-bad")); toast("Fill in: " + miss.join(", "), "#E2632B"); return; }
   const now = new Date().toISOString(), me = sdxMe(), pre = SDX.pre || {};
+  if (type === "nco") { await sdxNcoSubmit(form, v); return; }
   if (type === "goals") { const cur = { ...(SDL.edits.goals || {}) }; for (const n of SDX_TEAM) cur[sdxFirst(n)] = v[sdxFirst(n)]; delete cur._id; await sdxPut("goals", cur, "Goals saved", null); return; }
   const id = rid || (type === "plc" && pre._id) || sdxId(type);
   const old = SDL.edits[id] || {};

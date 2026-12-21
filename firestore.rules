@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// RULES VERSION: 2026-12-21b (Margin calculator: Ryan can edit the rates and sources; Margin calculator: calc/data; Suggested leads: Super J admin, or Ryan when shared; Staffing desk proof recorded per submittal; Staffing desk live data (read only); HRA Scheduler live-file setup: Super J admin only; Pipedrive deals (read-only copy) for the Proposal Pro Forma; pro forma rates editable by super admins; Video call test; Admins: view-only Team requests; Admin queue actions for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
+// RULES VERSION: 2026-12-21c (New client company switch: Super J admin only; Margin calculator: Ryan can edit the rates and sources; Margin calculator: calc/data; Suggested leads: Super J admin, or Ryan when shared; Staffing desk proof recorded per submittal; Staffing desk live data (read only); HRA Scheduler live-file setup: Super J admin only; Pipedrive deals (read-only copy) for the Proposal Pro Forma; pro forma rates editable by super admins; Video call test; Admins: view-only Team requests; Admin queue actions for super admins only; Accounts; Pro forma; Hours bank; Super J admin level: hide parts of the dashboard from other super admins; Aaron Wynn and Kristin Cooney added as super admins; client history from the weekly hiring spreadsheet; Jeff Beadles and Holly Sorge added as admins; Katlin O'Steen added as member; …)
 // Paste this into Firebase console → Firestore Database → Rules → Publish.
 // These rules are the real lock on the data. Keep the two lists below in
 // sync with config.js (lowercase emails).
@@ -242,9 +242,9 @@ service cloud.firestore {
     // Proof recorded on the Staffing desk per submittal (consent date, RTR, copied to Pipedrive). Same people as above.
     match /staffing_edits/{subId} {
       allow read: if isSuperJ() || (isSuperAdmin() && !sjHidden('staffing', true)) || (request.auth != null && request.auth.token.email in ['rszymanski@hunterrecruitment.net']);
-      // awards_share (whether Ryan sees the suggested leads) is the Super J admin's switch only
-      allow write: if (subId == 'awards_share' && isSuperJ())
-                   || (subId != 'awards_share' && (isSuperJ() || (isSuperAdmin() && !sjHidden('staffing', true)) || (request.auth != null && request.auth.token.email in ['rszymanski@hunterrecruitment.net'])));
+      // awards_share (Ryan sees the suggested leads) and nco_share (Ryan can create Pipedrive companies) are the Super J admin's switches only
+      allow write: if (subId in ['awards_share', 'nco_share'] && isSuperJ())
+                   || (!(subId in ['awards_share', 'nco_share']) && (isSuperJ() || (isSuperAdmin() && !sjHidden('staffing', true)) || (request.auth != null && request.auth.token.email in ['rszymanski@hunterrecruitment.net'])));
     }
     // Margin calculator rate tables (state taxes, workers' comp, margins), loaded from the workbook.
     // Read: Ryan, the Super J admin, and super admins when "Margin calculator" is shown in Super J admin. Write: Super J admin only.
