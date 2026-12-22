@@ -6809,11 +6809,11 @@ body.sv-lock { overflow: hidden; }
 @media (max-width: 760px) { .mapx-g { grid-template-columns: 1fr; } }
 
 /* ---------- Staffing desk pages in the left menu (Dec 22) ---------- */
-.rail-subnav { display: flex; flex-direction: column; gap: 1px; margin: -2px 0 6px 62px; padding-left: 12px; border-left: 1px solid rgba(255,255,255,.14); animation: sdnIn .32s var(--ease-out) both; }
-.rail-subitem { position: relative; border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: 8px; font: 500 13px var(--body); color: rgba(255,255,255,.6); cursor: pointer; white-space: nowrap; transition: color .18s, background .18s; }
+.rail-subnav { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 8px 31px; padding-left: 14px; border-left: 1px solid rgba(255,255,255,.18); gap: 2px; animation: sdnIn .32s var(--ease-out) both; }
+.rail-subitem { position: relative; border: 0; background: none; text-align: left; padding: 8px 12px; border-radius: 9px; font: 600 15px var(--body); color: rgba(255,255,255,.78); cursor: pointer; white-space: nowrap; transition: color .18s, background .18s; }
 .rail-subitem:hover { color: #fff; background: rgba(255,255,255,.06); }
 .rail-subitem.is-on { color: #fff; background: rgba(255,255,255,.1); }
-.rail-subitem.is-on::before { content: ""; position: absolute; left: -13px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: #FFB088; }
+.rail-subitem.is-on::before { content: ""; position: absolute; left: -15.5px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: #FFB088; }
 .rail-subitem:focus-visible { outline: 2px solid #FFB088; outline-offset: 1px; }
 html.rail-collapsed .rail-subnav { display: none; }
 @keyframes sdnIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
