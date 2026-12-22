@@ -1,13 +1,14 @@
 # Copies Workable data into Firestore for the Client Pipeline tool. Setup: see WORKABLE-SETUP.md.
 #
-# TESTING MODE: this workflow only runs when you click "Run workflow" (Actions → Workable sync).
-# Nothing runs automatically. When you're happy with the results, turn on the schedule by
-# removing the "#" in front of the two schedule lines below (times are UTC, Monday to Friday).
+# Automatic: HRA syncs every 30 minutes, Monday to Friday, about 6am to 7pm Eastern (at :07 and :37 past the hour).
+# Only what changed in Workable is read, so each run is small. GitHub may start scheduled runs a few minutes late.
+# Prince Unified does NOT run on the schedule (its Workable allowance is small and shared): use "Run workflow" for it.
+# To pause the schedule, put a "#" back in front of the two schedule lines below.
 name: Workable sync
 
 on:
-  # schedule:
-  #   - cron: "*/30 11-23 * * 1-5"
+  schedule:
+    - cron: "7,37 11-23 * * 1-5"   # UTC: 11:07–23:37 = about 6am–7pm Eastern
   workflow_dispatch:
     inputs:
       mode:
@@ -75,7 +76,7 @@ jobs:
           ${{ github.event.inputs.mode == 'suggest-account-managers' && '--suggest-ams' || '' }}
           ${{ github.event.inputs.mode == 'rebuild-pages' && '--rebuild' || '' }}
       - name: Run Prince Unified (gentle mode)
-        if: ${{ github.event.inputs.account != 'hra' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.account != 'hra' }}   # manual runs only
         env:
           WORKABLE_SUBDOMAIN: ${{ secrets.PRINCE_WORKABLE_SUBDOMAIN }}
           WORKABLE_TOKEN: ${{ secrets.PRINCE_WORKABLE_TOKEN }}
