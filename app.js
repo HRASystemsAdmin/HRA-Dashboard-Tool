@@ -230,6 +230,8 @@ function createDemoStore() {
     async savePodLinks(d) { localStorage.setItem("hra_demo_pod_links", JSON.stringify(d)); },
     async savePodSetup(d) { localStorage.setItem("hra_demo_pods", JSON.stringify(d)); },
     async savePodContracts(d) { localStorage.setItem("hra_demo_pod_contracts", JSON.stringify(d)); },
+    async getPlAssign() { try { return JSON.parse(localStorage.getItem("hra_demo_pl_assign") || "null"); } catch { return null; } },
+    async savePlAssign(d) { localStorage.setItem("hra_demo_pl_assign", JSON.stringify(d)); },
     async getCalc() { try { return JSON.parse(localStorage.getItem("hra_demo_calc") || "null"); } catch { return null; } },
     async saveCalc(d) { localStorage.setItem("hra_demo_calc", JSON.stringify(d)); },
     async savePfSettings(d) { localStorage.setItem("hra_demo_pf_set", JSON.stringify(d)); },
@@ -547,6 +549,9 @@ async function createFirebaseStore() {
     async getPfSettings() { const d = await fsMod.getDoc(fsMod.doc(db, "proforma_settings", "main")); return d.exists() ? d.data() : null; },
     // Margin calculator rate tables (state taxes, workers' comp, margins): calc/data, loaded from the workbook by the Super J admin
     // Simple view: pods/setup (Holly, Jeff, Super J admin) and pods/contracts (short HRA Scheduler summary, written by super admins)
+    // Client Pipeline: clients moved to another account manager (Holly, Jeff, Super J admin)
+    async getPlAssign() { const d = await fsMod.getDoc(fsMod.doc(db, "pipeline_assign", "main")); return d.exists() ? d.data() : null; },
+    savePlAssign(d) { return fsMod.setDoc(fsMod.doc(db, "pipeline_assign", "main"), d); },
     async getPods() { const [a, b, c] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "pods", "setup")), fsMod.getDoc(fsMod.doc(db, "pods", "contracts")).catch(() => null), fsMod.getDoc(fsMod.doc(db, "pods", "pf_links")).catch(() => null)]); return { setup: a.exists() ? a.data() : null, contracts: b?.exists() ? b.data() : null, links: c?.exists() ? c.data() : null }; },
     savePodLinks(d) { return fsMod.setDoc(fsMod.doc(db, "pods", "pf_links"), d); },
     savePodSetup(d) { return fsMod.setDoc(fsMod.doc(db, "pods", "setup"), d); },
@@ -3142,6 +3147,7 @@ function buildAms() {
     if (!am) { am = { name: who, email: "", clients: [], fromWorkable: true }; ams.push(am); }
     am.clients.push(c.name); taken.add(lower(c.name));
   }
+  amApplyMoves(ams);   // moves by Holly, Jeff or the Super J admin win over config.js and Workable
   ams = ams.filter((a) => (a.clients || []).length || !a.fromWorkable);
   const assigned = new Set(ams.flatMap((a) => (a.clients || []).map(lower)));
   const loose = PL.clients.filter((c) => !assigned.has(lower(c.name))).map((c) => c.name);
@@ -3158,6 +3164,7 @@ function startPipeline() {
   PL.testData = !state.store.demo && Boolean(WK.testData);
   PL.store = state.store.demo || PL.testData ? "demo" : "firebase";
   renderPipelineLoading();
+  amLoadMoves();
   if (PL.store === "demo") {
     const synced = new Date(Date.now() - 11 * 60e3).toISOString();
     setTimeout(() => onPipelineData(demoClients().map((c) => ({ ...c, updatedAt: synced })), { ok: true, lastSync: synced, demo: true, test: PL.testData }), 160);
@@ -3279,7 +3286,7 @@ function renderPipeline() {
             <span class="am-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
           </button>`).join("")}
       </div>
-    </div>`;
+    </div>${amCanMove() && Object.keys(PL.assign?.map || {}).length ? `<button type="button" class="pl-movedbtn" data-am-moved aria-haspopup="dialog">${svgI('<path d="M4 12h12M12 6l6 6-6 6"/><path d="M20 5v14"/>', 14)}Moved clients <em>${Object.keys(PL.assign.map).length}</em></button>` : ""}`;
 
   const list = amClients();
   const visible = list.filter((c) => !PL.hidden.has(c.name));
@@ -3598,6 +3605,8 @@ function renderSheet() {
       <header class="sheet-head">
         <div class="sheet-title">
           <h2>${esc(c.name)}</h2>
+          ${amCanMove() ? `<button type="button" class="hist-btn pl-movebtn" data-am-move="${esc(c.name)}" aria-haspopup="dialog" title="Move this client to another account manager">${svgI('<path d="M4 12h12M12 6l6 6-6 6"/><path d="M20 5v14"/>', 14)}Move client</button>` : ""}
+          ${amMovedTag(c.name)}
           ${histEnabled(c.name) ? `<button type="button" class="hist-btn" data-hist-open="${esc(c.name)}" title="Older records from the weekly hiring spreadsheet">${svgI('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4.5v4h4"/><path d="M12 8v4.5l3 2"/>', 14)}History</button>` : ""}
           ${loc ? `<span class="sheet-tag">${esc(loc)}</span>` : ""}${hrs ? `<span class="sheet-tag">${esc(hrs)}</span>` : ""}
           ${rb ? `<span class="range-chip"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Submitted ${esc(rangeLabel(rb))}<button type="button" data-range-clear aria-label="Show all dates" title="Show all dates"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>` : ""}
@@ -6773,7 +6782,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ORG.sel 
 /* ==========================================================================
    Workable Open Jobs Report (Excel), from the sync's daily open-jobs summary
    ========================================================================== */
-function amForClient(name) { const a = (WK.accountManagers || []).find((m) => (m.clients || []).some((c) => sameName(c, name))); return a?.name || "Unassigned"; }
+function amForClient(name) { const mv = PL.assign?.map?.[amMoveKey(name)]; if (mv?.am) return mv.am; const a = (WK.accountManagers || []).find((m) => (m.clients || []).some((c) => sameName(c, name))); return a?.name || "Unassigned"; }
 async function downloadOpenJobs(btn) {
   btn?.classList.add("is-loading"); if (btn) btn.disabled = true;
   try {
@@ -11143,6 +11152,7 @@ async function hbsEnsurePods() {
   if (SV.podsReady || SV.podsLoading) return;
   SV.podsLoading = true;
   try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.links = d?.links?.map || SV.links || {}; if (!SV.contracts) SV.contracts = d?.contracts || null; } catch (e) { console.warn("pods", e?.code || e); }
+  if (!PL.assign) await amLoadMoves();
   if (!(SV.setup?.pods?.length) && !PL.ams.length) {   // no saved pods: one per account manager, from the Client Pipeline
     const mine = !PL.started; if (mine) startPipeline();
     for (let i = 0; i < 60 && !PL.ams.length; i++) await new Promise((r) => setTimeout(r, 250));
@@ -12741,7 +12751,16 @@ function svDefaultPods() {
 }
 function svPods() {
   const saved = SV.setup?.pods; const pods = saved?.length ? saved : svDefaultPods();
-  return pods.map((p, i) => ({ ...p, color: SV_COLORS[i % SV_COLORS.length], list: svPodClients(p) }));
+  const out = pods.map((p, i) => ({ ...p, color: SV_COLORS[i % SV_COLORS.length], list: svPodClients(p) }));
+  // a client moved to another account manager after the pods were saved follows them to the pod they lead
+  if (saved?.length) for (const e of Object.values(PL.assign?.map || {})) {
+    if (!e?.client || !e.am || String(e.at || "") <= String(SV.setup?.updatedAt || "")) continue;
+    const to = out.find((p) => sameName(p.lead, e.am)); if (!to) continue;
+    const doc = out.flatMap((p) => p.list).find((c) => sameName(c.name, e.client)) || clientDoc(e.client) || { name: e.client, candidates: [], empty: true };
+    for (const p of out) p.list = p.list.filter((c) => !sameName(c.name, e.client));
+    to.list.push(doc);
+  }
+  return out;
 }
 function svPodClients(p) {
   const names = Array.isArray(p.clients) ? p.clients : (PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []);
@@ -12905,6 +12924,7 @@ async function svOpen() {
     try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.contracts = d?.contracts || null; SV.links = d?.links?.map || {}; } catch (e) { console.warn("pods", e?.code || e); }
     if (hbCanSee() && !HB.loaded && !HB.loading) { try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; HB.manual = d?.manual?.map || {}; HB.live = d?.live || {}; HB.loaded = true; } catch {} }
     await svLoadPfs();
+    if (!PL.assign) await amLoadMoves();
     SV.loaded = true; SV.loading = false; svPublishSoon();
   }
   if (!PL.started) { SV.startedPl = true; startPipeline(); }
@@ -13325,3 +13345,102 @@ document.addEventListener("click", (e) => {
   }
   if ($(".sdx-awwhy") && !t.closest("[data-sdx-awdis]")) { $(".sdx-awwhy").closest(".sdx-awc")?.classList.remove("has-why"); $(".sdx-awwhy").remove(); }
 });
+
+/* ==========================================================================
+   Move a client to another account manager (Client Pipeline). Holly, Jeff and the Super J admin.
+   Saved in pipeline_assign/main and applied before config.js and Workable. Nothing is written to Workable.
+   ========================================================================== */
+const AM_MOVERS = (CFG.pipelineMovers || ["hsorge@hunterrecruitment.net", "jbeadles@hunterrecruitment.net"]).map(lower);
+const amCanMove = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || AM_MOVERS.includes(lower(state.user.email)));
+const amMoveKey = (n) => lower(String(n || "").trim());
+function amApplyMoves(ams) {   // called by buildAms: moved clients leave their old list and join the new one
+  const map = PL.assign?.map || {};
+  for (const e of Object.values(map)) {
+    if (!e?.client || !e.am) continue;
+    for (const a of ams) a.clients = (a.clients || []).filter((n) => !sameName(n, e.client));
+    let to = ams.find((a) => sameName(a.name, e.am));
+    if (!to) { const cfgAm = (WK.accountManagers || []).find((a) => sameName(a.name, e.am)); to = { name: e.am, email: cfgAm?.email || "", clients: [] }; ams.push(to); }
+    if (!to.clients.some((n) => sameName(n, e.client))) to.clients.push(e.client);
+  }
+  return ams;
+}
+function amMoveNames() {   // everyone who can own a client: config account managers, Workable owners, earlier moves
+  const s = new Map(), k = (n) => lower(n).replace(/[’‘`]/g, "'").replace(/\s+/g, " ").trim();
+  for (const a of WK.accountManagers || []) if (a.name && !s.has(k(a.name))) s.set(k(a.name), a.name);
+  for (const a of PL.ams || []) if (!a.unassigned && a.name && !s.has(k(a.name))) s.set(k(a.name), a.name);
+  for (const e of Object.values(PL.assign?.map || {})) if (e?.am && !s.has(k(e.am))) s.set(k(e.am), e.am);
+  return [...s.values()].sort((a, b) => a.localeCompare(b));
+}
+function amOwnerOf(client) { return (PL.ams || []).find((a) => (a.clients || []).some((n) => sameName(n, client)))?.name || "Unassigned"; }
+function amMovedTag(client) {
+  const e = PL.assign?.map?.[amMoveKey(client)]; if (!e) return "";
+  return `<span class="sheet-tag pl-moved" title="${esc(e.note || "")}">${svgI('<path d="M5 12h14M13 6l6 6-6 6"/>', 13)}Moved${e.from ? ` from ${esc(hbsFirst(e.from))}` : ""} by ${esc(hbsFirst(e.by || ""))} · ${esc(new Date(e.at).toLocaleDateString("en-US", { month: "short", day: "numeric" }))}</span>`;
+}
+async function amLoadMoves() {
+  try { PL.assign = (await state.store.getPlAssign()) || { map: {}, log: [] }; } catch (e) { console.warn("pipeline_assign", e?.code || e); PL.assign = PL.assign || { map: {}, log: [] }; }
+  PL.assign.map ||= {}; PL.assign.log ||= [];
+  if (PL.clients.length) { PL.ams = buildAms(); renderPipeline(); }
+}
+async function amSaveMove(client, to, note) {
+  if (!amCanMove()) return;
+  const prev = JSON.parse(JSON.stringify(PL.assign || { map: {}, log: [] })), from = amOwnerOf(client), me = state.user?.name || "", now = new Date().toISOString(), key = amMoveKey(client);
+  const A = PL.assign || { map: {}, log: [] }; A.map ||= {}; A.log ||= [];
+  if (to === "__undo") {
+    delete A.map[key];
+    A.log.push({ client, from, to: "", undo: true, by: me, at: now });
+  } else {
+    if (sameName(to, from)) { amMoveClose(); return; }
+    A.map[key] = { client, am: to, from, by: me, at: now, note: String(note || "").slice(0, 300) };
+    A.log.push({ client, from, to, by: me, at: now, note: String(note || "").slice(0, 300) });
+  }
+  A.log = A.log.slice(-300); A.updatedAt = now; PL.assign = A;
+  PL.ams = buildAms(); amMoveClose(); renderPipeline();
+  try {
+    await state.store.savePlAssign(A);
+    const now2 = to === "__undo" ? amOwnerOf(client) : to;
+    toast(to === "__undo" ? `${client} is back with ${hbsFirst(now2)}` : `${client} moved to ${hbsFirst(to)}`, "var(--s-done)");
+  } catch (e) { console.error(e); PL.assign = prev; PL.ams = buildAms(); renderPipeline(); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); }
+}
+function amMoveClose() { $("#am-move-pop")?.remove(); $$("[data-am-move].is-open, [data-am-moved].is-open").forEach((b) => b.classList.remove("is-open")); }
+function amMovePlace(pop, btn) {
+  document.body.appendChild(pop);
+  const b = btn.getBoundingClientRect(), w = pop.offsetWidth, h = Math.min(pop.offsetHeight, innerHeight - 24);
+  pop.style.left = Math.max(12, Math.min(innerWidth - w - 12, b.left)) + "px";
+  pop.style.top = (b.bottom + 8 + h > innerHeight - 12 ? Math.max(12, b.top - h - 8) : b.bottom + 8) + "px";
+  btn.classList.add("is-open");
+}
+function amMoveOpen(btn) {
+  amMoveClose();
+  const client = btn.dataset.amMove, cur = amOwnerOf(client), e = PL.assign?.map?.[amMoveKey(client)];
+  const hist = (PL.assign?.log || []).filter((x) => sameName(x.client, client)).slice(-5).reverse();
+  const names = amMoveNames().filter((n) => !sameName(n, cur));
+  const pop = document.createElement("div"); pop.id = "am-move-pop"; pop.className = "am-move-pop pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", `Move ${client}`);
+  pop.innerHTML = `<div class="amm-h"><b>Move ${esc(client)}</b><small>Now with <b>${esc(cur)}</b></small></div>
+    <div class="amm-list" role="radiogroup" aria-label="New account manager">${names.map((n, i) => `<label class="amm-o" style="--i:${i}"><input type="radio" name="amm-to" value="${esc(n)}" /><span class="am-avatar">${esc(initials(n))}</span><span>${esc(n)}</span></label>`).join("") || `<p class="amm-empty">No other account managers.</p>`}</div>
+    <label class="amm-note"><span>Note (optional)</span><input type="text" maxlength="300" placeholder="e.g. Rebalancing, Jen on leave" data-amm-note /></label>
+    <div class="amm-a">${e ? `<button type="button" class="amm-undo" data-amm-undo>${svgI('<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>', 14)}Undo move</button>` : "<span></span>"}<button type="button" class="btn btn-ghost" data-amm-x>Cancel</button><button type="button" class="btn btn-primary" data-amm-go disabled>Move</button></div>
+    ${hist.length ? `<div class="amm-hist"><small>History</small>${hist.map((x) => `<p>${x.undo ? `Move undone` : `${esc(hbsFirst(x.from || "Unassigned"))} → <b>${esc(hbsFirst(x.to))}</b>`} · ${esc(hbsFirst(x.by))} · ${esc(new Date(x.at).toLocaleDateString("en-US", { month: "short", day: "numeric" }))}${x.note ? ` · <i>${esc(x.note)}</i>` : ""}</p>`).join("")}</div>` : ""}`;
+  pop.dataset.client = client; amMovePlace(pop, btn);
+}
+function amMovedOpen(btn) {   // every moved client, with Undo
+  amMoveClose();
+  const list = Object.values(PL.assign?.map || {}).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const pop = document.createElement("div"); pop.id = "am-move-pop"; pop.className = "am-move-pop is-wide pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Moved clients");
+  pop.innerHTML = `<div class="amm-h"><b>Moved clients</b><small>${list.length} client${list.length === 1 ? "" : "s"} with a different account manager than the default</small></div>
+    <div class="amm-moved">${list.map((e) => `<div class="amm-mv"><span><b>${esc(e.client)}</b><small>${esc(hbsFirst(e.from || "Unassigned"))} → ${esc(e.am)} · ${esc(hbsFirst(e.by))} · ${esc(new Date(e.at).toLocaleDateString("en-US", { month: "short", day: "numeric" }))}${e.note ? ` · ${esc(e.note)}` : ""}</small></span><button type="button" class="amm-undo" data-amm-undoc="${esc(e.client)}">Undo</button></div>`).join("") || `<p class="amm-empty">No clients have been moved.</p>`}</div>`;
+  amMovePlace(pop, btn);
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const mb = t.closest("[data-am-move]"); if (mb) { if (mb.classList.contains("is-open")) amMoveClose(); else amMoveOpen(mb); return; }
+  const md = t.closest("[data-am-moved]"); if (md) { if (md.classList.contains("is-open")) amMoveClose(); else amMovedOpen(md); return; }
+  const pop = t.closest("#am-move-pop");
+  if (!pop) { if ($("#am-move-pop")) amMoveClose(); return; }
+  if (t.closest("[data-amm-x]")) { amMoveClose(); return; }
+  if (t.closest("[data-amm-undo]")) { amSaveMove(pop.dataset.client, "__undo"); return; }
+  const uc = t.closest("[data-amm-undoc]"); if (uc) { amSaveMove(uc.dataset.ammUndoc, "__undo"); return; }
+  if (t.closest("[data-amm-go]")) { const to = pop.querySelector('input[name="amm-to"]:checked')?.value; if (to) amSaveMove(pop.dataset.client, to, pop.querySelector("[data-amm-note]")?.value); return; }
+});
+document.addEventListener("change", (e) => { if (e.target?.matches?.('#am-move-pop input[name="amm-to"]')) { const p = $("#am-move-pop"); p.querySelector("[data-amm-go]").disabled = false; p.querySelectorAll(".amm-o").forEach((o) => o.classList.toggle("is-on", o.contains(e.target))); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#am-move-pop")) { e.stopImmediatePropagation(); amMoveClose(); } }, true);
+addEventListener("resize", () => { if ($("#am-move-pop")) amMoveClose(); });

@@ -6761,3 +6761,26 @@ body.sv-lock { overflow: hidden; }
 .sdx-awwhy-c button:hover { border-color: #AFC2DB; } .sdx-awwhy-c button.is-on { background: #0B1B33; border-color: #0B1B33; color: #fff; }
 .sdx-awwhy-a { display: flex; justify-content: flex-end; gap: 8px; }
 .sdx-awc-why { margin: 2px 0 8px; padding: 8px 10px; border-radius: 6px; background: #F4F6F9; font-size: 12.5px; color: #44556F; } .sdx-awc-why b { color: #0B1B33; } .sdx-awc-why small { display: block; margin-top: 2px; color: #8A99AF; }
+
+/* Client Pipeline: move a client to another account manager */
+.pl-movebtn { white-space: nowrap; }
+.pl-movebtn.is-open { border-color: #2F6FE4; color: #1D4FB8; }
+.pl-moved { display: inline-flex; align-items: center; gap: 5px; background: #EEF4FE !important; color: #1D4FB8 !important; }
+.pl-movedbtn { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; height: 34px; padding: 0 12px; border: 1px dashed #BFD3F7; border-radius: 8px; background: #F5F9FF; color: #1D4FB8; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; vertical-align: middle; transition: background .15s, border-color .15s; }
+.pl-movedbtn:hover, .pl-movedbtn.is-open { background: #EAF2FF; border-color: #2F6FE4; }
+.pl-movedbtn em { font-style: normal; padding: 1px 7px; border-radius: 10px; background: #DCE8FB; font-size: 11px; }
+.am-move-pop { position: fixed; z-index: 9995; width: 340px; max-height: calc(100vh - 24px); overflow: auto; padding: 14px; background: #fff; border: 1px solid #E1E7EF; border-radius: 12px; box-shadow: 0 18px 40px rgba(11,27,51,.18); animation: svUp .18s ease both; display: grid; gap: 12px; }
+.am-move-pop.is-wide { width: 420px; }
+.amm-h b { display: block; font-size: 14.5px; color: #0B1B33; } .amm-h small { font-size: 12.5px; color: #6B7C95; } .amm-h small b { display: inline; font-size: inherit; color: #0B1B33; }
+.amm-list { display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+.amm-o { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid #E6EBF2; border-radius: 8px; font-size: 13.5px; font-weight: 600; color: #0B1B33; cursor: pointer; transition: border-color .15s, background .15s; animation: svUp .25s ease both; animation-delay: calc(var(--i) * 25ms); }
+.amm-o:hover { border-color: #AFC2DB; } .amm-o.is-on { border-color: #2F6FE4; background: #EEF4FE; }
+.amm-o input { accent-color: #2F6FE4; margin: 0; } .amm-o .am-avatar { width: 28px; height: 28px; font-size: 11px; }
+.amm-note { display: grid; gap: 5px; } .amm-note span { font-size: 12px; font-weight: 700; color: #44556F; }
+.amm-note input { height: 36px; padding: 0 10px; border: 1px solid #D5DFEC; border-radius: 8px; font: inherit; font-size: 13.5px; } .amm-note input:focus { outline: none; border-color: #2F6FE4; box-shadow: 0 0 0 3px rgba(47,111,228,.14); }
+.amm-a { display: flex; align-items: center; gap: 8px; } .amm-a > :first-child { margin-right: auto; }
+.amm-undo { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 6px 8px; border-radius: 6px; font: inherit; font-size: 12.5px; font-weight: 600; color: #B3361A; cursor: pointer; } .amm-undo:hover { background: #FDE8E4; }
+.amm-hist { border-top: 1px solid #EEF2F7; padding-top: 10px; } .amm-hist small { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #8A99AF; } .amm-hist p { margin: 4px 0 0; font-size: 12.5px; color: #44556F; }
+.amm-moved { display: grid; gap: 6px; max-height: 360px; overflow: auto; }
+.amm-mv { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid #E6EBF2; border-radius: 8px; } .amm-mv > span { flex: 1; min-width: 0; } .amm-mv b { display: block; font-size: 13.5px; color: #0B1B33; } .amm-mv small { font-size: 12px; color: #6B7C95; }
+.amm-empty { margin: 4px 0; font-size: 13px; color: #8A99AF; }
