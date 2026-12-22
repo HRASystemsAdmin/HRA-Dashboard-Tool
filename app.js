@@ -10170,7 +10170,7 @@ function sdxSpec(type, r) {
     ...(wf && !r.wsc ? [["Workable", [["wlink", "Workable job address (optional)", "text", { full: 1, ph: "https://…workable.com/backend/jobs/…" }]]]] : wf ? [] : [])
   ].concat(wf ? [] : [["Workable", [["wsc", "Linked Workable job", "select", { opts: [["", "Not linked yet"], ...(SDL.w?.jobs || []).filter((x) => x.sc === r.wsc || !sdxRecs("jo").some((o) => o.wsc === x.sc && o._id !== r._id)).map((x) => [x.sc, x.title])], full: 1 }]]]]);
   if (type === "vis") return [
-    ["Visit", [["client", "Client", "client", { req: 1 }], ["contact", "Meeting with", "contact"], ["date", "Date", "date", { req: 1, def: sdxToday() }], ["time", "Time", "time"], ["status", "Status", "select", { opts: SDX_VIS_ST, def: "Scheduled" }], ["owner", "Who's going", "select", { opts: people, def: meTeam }], ["whereType", "Where", "select", { opts: [["", "Choose…"], "On site", "Remote", "Other"], change: "where" }], ["remote", "Remote by", "seg", { opts: ["Video call", "Phone call"], def: "Video call", when: ["whereType", "Remote"] }], ["addr", "Address", "addr", { full: 1, when: ["whereType", "On site"] }], ["whereOther", "Where exactly", "text", { full: 1, when: ["whereType", "Other"] }], ["purpose", "Purpose", "text", {}], ["notes0", "Notes", "area", { full: 1 }]]]
+    ["Visit", [["client", "Client", "client", { req: 1 }], ["contact", "Meeting with", "contact"], ["date", "Date", "date", { req: 1, def: sdxToday() }], ["time", "Time", "time"], ["status", "Status", "select", { opts: SDX_VIS_ST, def: "Scheduled" }], ["owner", "Who's going", "select", { opts: people, def: meTeam }], ["whereType", "Where", "select", { opts: [["", "Choose…"], "On site", "Remote", "Other"], change: "where" }], ["remote", "Remote by", "seg", { opts: ["Video call", "Phone call"], def: "Video call", when: ["whereType", "Remote"] }], ["addr", "Address", "addr", { full: 1, when: ["whereType", "On site"] }], ["website", "Company website", "url", { full: 1, ph: "https://…" }], ["whereOther", "Where exactly", "text", { full: 1, when: ["whereType", "Other"] }], ["purpose", "Purpose", "text", {}], ["notes0", "Notes", "area", { full: 1 }]]]
   ];
   if (type === "end") return [
     ["Who", [["plc", "Placement", "select", { opts: [["", "Not in the list (type it below)"], ...(SD.data?.starts || []).map((s) => [s.id, `${s.name} · ${s.title} · ${sdCo(s.co).name}`])], full: 1, change: "plc" }], ["cand", "Person", "text", { req: 1 }], ["client", "Client", "client"], ["position", "Position", "text"], ["jo", "Job order", "select", { opts: [["", "—"], ...jobs] }]]],
@@ -10206,7 +10206,7 @@ function sdxFieldHtml([k, l, t, o = {}], r) {
   else if (t === "area") inp = `<textarea id="${id}" class="pf-in" rows="${o.rows || 3}" data-f="${esc(k)}"${o.change ? ` data-sdx-change="${o.change}"` : ""} placeholder="${esc(o.ph || "")}">${esc(v)}</textarea>`;
   else if (t === "people") inp = `<div class="sdx-chips">${o.opts.map((p) => `<label class="sdx-chk"><input type="checkbox" data-fm="${esc(k)}" value="${esc(p)}"${(r[k] || []).includes(p) ? " checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div>`;
   else if (t === "client") inp = sdxPickHtml(k, v);
-  else if (t === "addr") inp = `<div class="sdx-addr"><input id="${id}" class="pf-in" type="text" data-f="${esc(k)}" value="${esc(v)}" placeholder="${esc(o.ph || "Street, city, state")}" autocomplete="off" /><button type="button" class="sdx-btn is-ghost sdx-mapbtn" data-sdx-map="${esc(k)}">${svgI('<path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>', 15)}Find on map</button></div>`;
+  else if (t === "addr") inp = `<div class="sdx-addr"><input id="${id}" class="pf-in" type="text" data-f="${esc(k)}" value="${esc(v)}" placeholder="${esc(o.ph || "Street, city, state")}" autocomplete="off" /><button type="button" class="sdx-btn is-ghost sdx-mapbtn" data-sdx-map="${esc(k)}">${svgI('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', 15)}Find on Google Maps</button></div>`;
   else if (t === "contact") { const all = [...new Set((SD.data?.co || []).flatMap((c) => c.contacts.map((x) => x.name)))]; inp = `<input id="${id}" class="pf-in" data-f="${esc(k)}" value="${esc(v)}" list="sdx-ctl" autocomplete="off" placeholder="Name" /><datalist id="sdx-ctl">${all.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>`; }
   else inp = `<input id="${id}" class="pf-in" type="${t === "money" ? "number" : t}" data-f="${esc(k)}" value="${esc(v)}"${t === "money" ? ` step="0.01" min="0"` : ""}${o.step ? ` step="${o.step}"` : ""}${o.min != null ? ` min="${o.min}"` : ""}${o.max ? ` maxlength="${o.max}"` : ""} placeholder="${esc(o.ph || "")}" />`;
   return `<div class="sdx-f${o.full || t === "people" ? " is-full" : ""}"${when}><label for="${id}">${esc(l)}${o.req ? ` <i class="sdx-req-i">*</i>` : ""}</label>${inp}${o.help ? `<small>${esc(o.help)}</small>` : ""}</div>`;
@@ -13208,27 +13208,6 @@ function mapxAddr(r) {   // a clean US address from a search result
   return { name, street, city, state: st.length === 2 ? st : Object.keys(US_STATES).find((k) => US_STATES[k] === st) || st, zip: a.postcode || "", lat: Number(r.lat), lon: Number(r.lon),
     full: [street, city, [st.length === 2 ? st : "", a.postcode].filter(Boolean).join(" ")].filter(Boolean).join(", ") || r.display_name };
 }
-function mapxOpen(btn) {
-  const form = btn.closest("form"), field = btn.dataset.sdxMap; if (!form) return;
-  MAPX.form = form; MAPX.field = field; MAPX.pick = null; MAPX.res = [];
-  const val = (k) => form.querySelector(`[data-f="${k}"]`)?.value?.trim() || "";
-  const q = form.dataset.sdxForm === "nco" ? [val("name"), val("city"), val("state")].filter(Boolean).join(" ") : [val("client"), val(field)].filter(Boolean).join(" ");
-  mapxClose(true);
-  const l = document.createElement("div"); l.className = "mapx"; l.setAttribute("role", "dialog"); l.setAttribute("aria-modal", "true"); l.setAttribute("aria-label", "Find the address");
-  l.innerHTML = `<div class="mapx-card"><div class="mapx-h"><b>Find the address</b><button type="button" class="mapx-x" data-mapx-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div>
-    <form class="mapx-s" data-mapx-form><span>${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}</span><input type="search" data-mapx-q value="${esc(q)}" placeholder="Company name, address or city" autocomplete="off" /><button type="submit" class="sdx-btn is-primary">Search</button></form>
-    <div class="mapx-b"><div class="mapx-list" data-mapx-list><p class="mapx-hint">Search for the company or its address.</p></div><div class="mapx-map" id="mapx-map"></div></div>
-    <div class="mapx-f"><span class="mapx-sel" data-mapx-sel></span><a class="sdx-btn is-ghost" data-mapx-g target="_blank" rel="noopener" hidden>${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open in Google Maps</a><button type="button" class="sdx-btn is-primary" data-mapx-use disabled>Use this address</button></div></div>`;
-  document.body.appendChild(l); MAPX.layer = l; requestAnimationFrame(() => l.classList.add("is-open"));
-  const inp = l.querySelector("[data-mapx-q]"); inp.focus(); inp.select();
-  mapxLoad().then((L) => {
-    if (MAPX.layer !== l) return;
-    MAPX.map = L.map("mapx-map", { zoomControl: true, attributionControl: true }).setView([42.33, -83.05], 9);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(MAPX.map);
-    setTimeout(() => MAPX.map?.invalidateSize(), 220);
-    if (q) mapxSearch(q);
-  }).catch((e) => { l.querySelector("#mapx-map").innerHTML = `<p class="mapx-hint">${esc(e.message)}</p>`; if (q) mapxSearch(q); });
-}
 function mapxClose(silent) {
   const l = MAPX.layer; if (!l) return; MAPX.layer = null;
   try { MAPX.map?.remove(); } catch {} MAPX.map = null; MAPX.marker = null;
@@ -13257,13 +13236,116 @@ function mapxSelect(i, quiet) {
   MAPX.layer.querySelector("[data-mapx-use]").disabled = false;
   if (MAPX.map && window.L && Number.isFinite(x.lat)) { MAPX.map.setView([x.lat, x.lon], 16, { animate: !quiet }); if (MAPX.marker) MAPX.marker.setLatLng([x.lat, x.lon]); else MAPX.marker = window.L.circleMarker([x.lat, x.lon], { radius: 9, color: "#0A1E3F", weight: 3, fillColor: "#2F6FE4", fillOpacity: .9 }).addTo(MAPX.map); }
 }
+function mapxOpen(btn) {
+  const form = btn.closest("form"), field = btn.dataset.sdxMap; if (!form) return;
+  MAPX.form = form; MAPX.field = field; MAPX.pick = null; MAPX.res = []; MAPX.mode = "g"; MAPX.g = null;
+  const val = (k) => form.querySelector(`[data-f="${k}"]`)?.value?.trim() || "";
+  const co = form.dataset.sdxForm === "nco" ? val("name") : val("client");
+  const where = form.dataset.sdxForm === "nco" ? [val("city"), val("state")].filter(Boolean).join(" ") : "";
+  MAPX.q = [co, where].filter(Boolean).join(" ");
+  mapxClose(true);
+  const l = document.createElement("div"); l.className = "mapx"; l.setAttribute("role", "dialog"); l.setAttribute("aria-modal", "true"); l.setAttribute("aria-label", "Find the company");
+  l.innerHTML = `<div class="mapx-card is-g"><div class="mapx-h"><b>Find the company</b>
+      <div class="mapx-tabs" role="tablist"><button type="button" role="tab" class="is-on" data-mapx-mode="g" aria-selected="true">Google Maps</button><button type="button" role="tab" data-mapx-mode="osm" aria-selected="false">Street search</button></div>
+      <button type="button" class="mapx-x" data-mapx-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div>
+    <div class="mapx-g" data-mapx-pane="g">
+      <ol class="mapx-steps">
+        <li><span>1</span><div><b>Search on Google Maps</b><small>Opens Google Maps in a window next to this one.</small>
+          <form class="mapx-gs" data-mapx-gform><input type="search" data-mapx-gq value="${esc(MAPX.q)}" placeholder="Company name and city" autocomplete="off" /><button type="submit" class="sdx-btn is-primary">${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open Google Maps</button></form></div></li>
+        <li><span>2</span><div><b>Copy the details</b><small>Click the company in Google Maps, then copy its name, address and website (the copy icon next to the address copies it in one click). You can copy them one at a time.</small></div></li>
+        <li><span>3</span><div><b>Paste them here</b><small>Press Ctrl+V in the box, once for each thing you copied.</small>
+          <textarea class="mapx-paste" data-mapx-paste rows="4" placeholder="Paste here (Ctrl+V)"></textarea>
+          <button type="button" class="sd-link mapx-clip" data-mapx-clip>${svgI('<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/>', 14)}Paste what I copied</button></div></li>
+      </ol>
+      <div class="mapx-found" data-mapx-found><p class="mapx-hint">What you paste shows up here, already split into company, address and website.</p></div>
+    </div>
+    <div class="mapx-osm" data-mapx-pane="osm" hidden>
+      <form class="mapx-s" data-mapx-form><span>${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}</span><input type="search" data-mapx-q value="${esc(MAPX.q)}" placeholder="Street address or city" autocomplete="off" /><button type="submit" class="sdx-btn is-primary">Search</button></form>
+      <div class="mapx-b"><div class="mapx-list" data-mapx-list><p class="mapx-hint">Search by street address or city.</p></div><div class="mapx-map" id="mapx-map"></div></div>
+    </div>
+    <div class="mapx-f"><span class="mapx-sel" data-mapx-sel></span><a class="sdx-btn is-ghost" data-mapx-g target="_blank" rel="noopener" hidden>${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open in Google Maps</a><button type="button" class="sdx-btn is-primary" data-mapx-use disabled>Use these details</button></div></div>`;
+  document.body.appendChild(l); MAPX.layer = l; requestAnimationFrame(() => l.classList.add("is-open"));
+  setTimeout(() => l.querySelector("[data-mapx-gq]")?.focus(), 60);
+}
+function mapxMode(m) {
+  const l = MAPX.layer; if (!l || MAPX.mode === m) return; MAPX.mode = m;
+  l.querySelectorAll("[data-mapx-mode]").forEach((b) => { b.classList.toggle("is-on", b.dataset.mapxMode === m); b.setAttribute("aria-selected", b.dataset.mapxMode === m); });
+  l.querySelectorAll("[data-mapx-pane]").forEach((p) => { p.hidden = p.dataset.mapxPane !== m; });
+  l.querySelector(".mapx-card").classList.toggle("is-g", m === "g");
+  const use = l.querySelector("[data-mapx-use]"), sel = l.querySelector("[data-mapx-sel]"), g = l.querySelector("[data-mapx-g]");
+  if (m === "g") { use.textContent = "Use these details"; use.disabled = !MAPX.g?.any; sel.textContent = ""; g.hidden = true; return; }
+  use.textContent = "Use this address"; use.disabled = !MAPX.pick; sel.textContent = MAPX.pick?.full || "";
+  if (!MAPX.map) mapxLoad().then((L) => {
+    if (MAPX.layer !== l) return;
+    MAPX.map = L.map("mapx-map").setView([42.33, -83.05], 9);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(MAPX.map);
+    setTimeout(() => MAPX.map?.invalidateSize(), 220);
+    const q = l.querySelector("[data-mapx-q]").value.trim(); if (q && !MAPX.res?.length) mapxSearch(q);
+  }).catch((e) => { l.querySelector("#mapx-map").innerHTML = `<p class="mapx-hint">${esc(e.message)}</p>`; });
+}
+function mapxGoogle(q) {   // Google Maps in its own window (no key, no card: it's simply Google Maps)
+  q = String(q || "").trim();
+  const url = q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : "https://www.google.com/maps";
+  const w = Math.min(1100, Math.round(screen.availWidth * 0.55)), h = Math.min(900, screen.availHeight - 80);
+  const win = window.open(url, "hra_gmaps", `width=${w},height=${h},left=${screen.availWidth - w - 20},top=40`);
+  if (!win) window.open(url, "_blank", "noopener");
+  setTimeout(() => MAPX.layer?.querySelector("[data-mapx-paste]")?.focus(), 400);
+}
+/* What someone copies from Google Maps: the name, "12345 Haggerty Rd, Novi, MI 48375", the website, the phone,
+   plus things to ignore (rating, category, "Open ⋅ Closes 5 PM"). Split it into fields. */
+function mapxParse(text) {
+  const out = { name: "", street: "", city: "", state: "", zip: "", full: "", website: "", phone: "" };
+  const lines = String(text || "").replace(/\r/g, "").split(/\n|·|⋅|•/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const stName = Object.fromEntries(Object.entries(US_STATES).map(([k, v]) => [v.toLowerCase(), k]));
+  const addrRe = /^(.*?\d[^,]*),\s*([^,]+?),\s*([A-Za-z]{2}|[A-Za-z ]{4,})\s+(\d{5})(?:-\d{4})?(?:,\s*(?:USA|United States))?$/i;
+  const skip = /^(open|closed|opens|closes|temporarily|permanently|directions|save|nearby|send to|share|website|call|claim this business|suggest an edit|reviews?|\(?\d+(\.\d)?\)?$|\d\.\d\s*\(|·)/i;
+  for (const raw of lines) {
+    const ln = raw.replace(/^(address|website|phone|located in)\s*:\s*/i, "");
+    if (!out.full) { const m = ln.match(addrRe); if (m) { const st = m[3].length === 2 ? m[3].toUpperCase() : stName[m[3].trim().toLowerCase()] || m[3]; Object.assign(out, { street: m[1].trim(), city: m[2].trim(), state: st, zip: m[4], full: `${m[1].trim()}, ${m[2].trim()}, ${st} ${m[4]}` }); continue; } }
+    const ph = ln.match(/^(?:\+?1[\s.-]?)?\(?(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})$/); if (ph) { if (!out.phone) out.phone = `(${ph[1]}) ${ph[2]}-${ph[3]}`; continue; }
+    const url = ln.match(/^(https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(\/[^\s]*)?$/i);
+    if (url) { if (!/google\.|goo\.gl|g\.page|maps\.app/i.test(url[2]) && !out.website) out.website = (url[1] ? url[1] : "https://") + url[2] + (url[3] && url[3] !== "/" ? url[3] : ""); continue; }
+    if (/google\.|goo\.gl|maps\.app/i.test(ln) || skip.test(ln) || !/[a-z]/i.test(ln) || ln.length > 90) continue;
+    if (!out.name && !/^\d/.test(ln) && !/^(plumber|electrician|contractor|manufacturer|general contractor|hvac contractor|heating contractor|[a-z ]+ (company|service|store|shop|supplier|contractor))$/i.test(ln)) out.name = ln.replace(/\s*\(\d+\)\s*$/, "");
+  }
+  out.any = Boolean(out.name || out.full || out.website || out.phone);
+  return out;
+}
+function mapxGRender() {
+  const box = MAPX.layer?.querySelector("[data-mapx-found]"); if (!box) return;
+  const g = MAPX.g = mapxParse(MAPX.layer.querySelector("[data-mapx-paste]").value);
+  const row = (icon, label, v) => `<div class="mapx-fr${v ? " is-on" : ""}"><span>${svgI(icon, 15)}</span><small>${label}</small><b>${v ? esc(v) : "—"}</b></div>`;
+  box.innerHTML = g.any ? row('<path d="M3 21h18M6 21V5h12v16M9 9h2M13 9h2M9 13h2M13 13h2"/>', "Company", g.name) + row('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', "Address", g.full) + row('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.5 5.4 3.5 8.5s-1 5.9-3.5 8.5c-2.5-2.6-3.5-5.4-3.5-8.5s1-5.9 3.5-8.5z"/>', "Website", g.website) + row('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>', "Phone", g.phone)
+    : `<p class="mapx-hint">Nothing recognized yet. Paste the company's address from Google Maps (for example "12345 Haggerty Rd, Novi, MI 48375").</p>`;
+  const use = MAPX.layer.querySelector("[data-mapx-use]"); if (MAPX.mode === "g") use.disabled = !g.any;
+}
+function mapxFill(form, x) {   // put what was found into the form; only fields that were found
+  const set = (k, v) => { const el = form.querySelector(`[data-f="${k}"]`); if (!el || !v) return; el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.closest(".sdx-f")?.classList.remove("is-bad"); el.classList.add("is-filled"); setTimeout(() => el.classList.remove("is-filled"), 1200); };
+  if (form.dataset.sdxForm === "nco") {
+    set("name", x.name); set("address", x.street || (!x.city ? x.full : "")); set("city", x.city); set("state", x.state); set("zip", x.zip); set("website", x.website); set("phone", x.phone);
+  } else {
+    if (x.name) { const box = form.querySelector('[data-f="client"]')?.closest(".sd-csel"); const desk = (SD.data?.co || []).find((c) => sameName(c.name, x.name) || hbKey(c.name) === hbKey(x.name)); if (box) { sdxSetPick(box, desk?.name || x.name); box.closest(".sdx-f")?.classList.remove("is-bad"); } }
+    set(MAPX.field, x.full); set("website", x.website);
+  }
+}
 function mapxUse() {
-  const x = MAPX.pick, form = MAPX.form; if (!x || !form) return;
-  const set = (k, v) => { const el = form.querySelector(`[data-f="${k}"]`); if (el && v != null) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.closest(".sdx-f")?.classList.remove("is-bad"); el.classList.add("is-filled"); setTimeout(() => el.classList.remove("is-filled"), 1200); } };
-  if (form.dataset.sdxForm === "nco") { set("address", [x.street, x.zip && !x.city ? x.zip : ""].filter(Boolean).join(" ") || x.full); set("city", x.city); set("state", x.state); if (x.zip) set("zip", x.zip); }
-  else set(MAPX.field, x.full);
+  const form = MAPX.form; if (!form) return;
+  if (MAPX.mode === "g") { if (!MAPX.g?.any) return; mapxFill(form, MAPX.g); mapxClose(); toast("Details added", "var(--s-done)"); return; }
+  const x = MAPX.pick; if (!x) return;
+  mapxFill(form, { name: "", street: [x.street, x.zip && !x.city ? x.zip : ""].filter(Boolean).join(" ") || x.full, city: x.city, state: x.state, zip: x.zip, full: x.full });
   mapxClose(); toast("Address added", "var(--s-done)");
 }
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t || !MAPX.layer || !t.closest(".mapx")) return;
+  const md = t.closest("[data-mapx-mode]"); if (md) { mapxMode(md.dataset.mapxMode); return; }
+  if (t.closest("[data-mapx-clip]")) {   // read the clipboard when the browser allows it; otherwise Ctrl+V in the box
+    const ta = MAPX.layer.querySelector("[data-mapx-paste]");
+    try { const txt = await navigator.clipboard.readText(); if (txt) { ta.value = (ta.value ? ta.value + "\n" : "") + txt; mapxGRender(); } } catch { ta.focus(); toast("Press Ctrl+V in the box to paste", "var(--s-done)"); }
+  }
+});
+document.addEventListener("submit", (e) => { if (!e.target.matches?.("[data-mapx-gform]")) return; e.preventDefault(); mapxGoogle(e.target.querySelector("[data-mapx-gq]").value); }, true);
+document.addEventListener("input", (e) => { if (e.target?.matches?.("[data-mapx-paste]")) mapxGRender(); });
+document.addEventListener("paste", (e) => { if (!e.target?.matches?.("[data-mapx-paste]")) return; const ta = e.target, txt = e.clipboardData?.getData("text") || ""; if (!txt) return; e.preventDefault(); const start = ta.selectionStart, end = ta.selectionEnd, before = ta.value.slice(0, start), sep = before && !before.endsWith("\n") ? "\n" : ""; ta.value = before + sep + txt + "\n" + ta.value.slice(end); ta.selectionStart = ta.selectionEnd = (before + sep + txt + "\n").length; mapxGRender(); });
 document.addEventListener("click", (e) => {
   const t = e.target instanceof Element ? e.target : null; if (!t) return;
   const mb = t.closest("[data-sdx-map]"); if (mb) { mapxOpen(mb); return; }
