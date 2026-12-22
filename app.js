@@ -9208,12 +9208,25 @@ const SDN_BACK = { leads: "tips", contacts: "visits", subacts: "subs", docrep: "
 function sdnRail() {
   $$("#rail .rail-subnav").forEach((x) => x.remove());
   if (!state.staffOnly) return;
-  const item = (k, l) => `<button type="button" class="rail-subitem" data-sdn="${k}"><span>${esc(l)}</span></button>`;
-  $('#rail [data-tool="staffing"]')?.insertAdjacentHTML("afterend", `<div class="rail-subnav" role="group" aria-label="Staffing desk pages">${SDN.map(([k, l]) => item(k, l)).join("")}</div>`);
-  const calc = $('#rail [data-tool="calc"]'); if (calc && !calc.hidden) calc.insertAdjacentHTML("afterend", `<div class="rail-subnav" role="group" aria-label="Margin calculator pages">${item("jobs", "Job orders")}</div>`);
+  const item = (k, l, i) => `<button type="button" class="rail-subitem" data-sdn="${k}" style="--i:${i}"><span>${esc(l)}</span></button>`;
+  const glow = `<span class="rail-subglow" aria-hidden="true"></span>`;
+  $('#rail [data-tool="staffing"]')?.insertAdjacentHTML("afterend", `<div class="rail-subnav" role="group" aria-label="Staffing desk pages">${glow}${SDN.map(([k, l], i) => item(k, l, i)).join("")}</div>`);
+  const calc = $('#rail [data-tool="calc"]'); if (calc && !calc.hidden) calc.insertAdjacentHTML("afterend", `<div class="rail-subnav" role="group" aria-label="Margin calculator pages">${glow}${item("jobs", "Job orders", SDN.length)}</div>`);
   sdnSync();
 }
-function sdnSync() { $$("#rail [data-sdn]").forEach((b) => { const on = currentTool === "staffing" && SD.tab === b.dataset.sdn; b.classList.toggle("is-on", on); b.setAttribute("aria-current", on ? "page" : "false"); }); }
+function sdnSync() {
+  $$("#rail [data-sdn]").forEach((b) => { const on = currentTool === "staffing" && SD.tab === b.dataset.sdn; b.classList.toggle("is-on", on); b.setAttribute("aria-current", on ? "page" : "false"); });
+  $$("#rail .rail-subnav").forEach((nav) => {   // one highlight that glides to the page you're on
+    const g = nav.querySelector(".rail-subglow"), b = nav.querySelector(".rail-subitem.is-on"); if (!g) return;
+    if (!b) { g.classList.remove("is-on"); return; }
+    const y = b.offsetTop, h = b.offsetHeight; if (!h) return;
+    const moved = g.dataset.y !== String(y);
+    if (!g.classList.contains("is-on")) { g.style.transition = "none"; g.style.transform = `translateY(${y}px)`; g.style.height = h + "px"; void g.offsetWidth; g.style.transition = ""; g.classList.add("is-on"); }
+    else { g.style.transform = `translateY(${y}px)`; g.style.height = h + "px"; }
+    if (moved && !reduceMotion) { g.classList.remove("is-sweep"); void g.offsetWidth; g.classList.add("is-sweep"); }
+    g.dataset.y = String(y);
+  });
+}
 document.addEventListener("click", (e) => {
   const t = e.target instanceof Element ? e.target : null; if (!t) return;
   const sub = t.closest("[data-sdn]");
@@ -9328,7 +9341,7 @@ function renderStaffing() {
       ${SD_TABS.map(([k, l]) => `<button type="button" role="tab" class="sd-tab${SD.tab === k ? " is-on" : ""}" data-sd-tab="${k}" aria-selected="${SD.tab === k}">${l}${k === "subs" ? `<span class="sd-tcount">${v.subs.filter((s) => sdInPeriod(s.sent)).length}</span>` : k === "jobs" ? `<span class="sd-tcount">${v.jobs.filter((j) => j.status === "Open").length}</span>` : k === "tips" ? `<span class="sd-tcount">${sdxRecs("tip").filter(sdxTipOpen).length}</span>` : ""}</button>`).join("")}
     </nav>`}${SD.hist.length ? `<button type="button" class="sdx-tback" data-sd-tback>${svgI('<path d="M15 6l-6 6 6 6"/>', 15)}Back to ${esc(([...SDN_ALL, ...SD_TABS].find(([k]) => k === (state.staffOnly ? SDN_MAP[SD.hist.at(-1)] || SD.hist.at(-1) : SD.hist.at(-1))) || [, "previous"])[1])}</button>` : ""}`;
   const sec = (id, title, html) => `<section class="sdn-sec" id="sdn-${id}"><h2 class="sdn-h">${esc(title)}</h2>${html}</section>`;
-  const body = { leads: (x) => sec("tips", "Hot tips", sdxTips(false)) + sec("pipeline", "Pipeline", sdPipeline(x)), contacts: (x) => sdxContacts(x) + sec("visits", "Client visits", sdxVisits(x)), subacts: (x) => sec("subs", "Submittals", sdSubs(x)) + sec("ivs", "Interviews", sdIvs(x)), docrep: (x) => sec("docs", "Documents", sdDocs(x)) + sec("reports", "Reports", sdReports(x)),
+  const body = { leads: (x) => { const aw = sdxAwardsHtml(); return sec("pipeline", "Pipeline", sdPipeline(x)) + sec("tips", "Hot tips", sdxTips(false, true)) + (aw ? `<section class="sdn-sec" id="sdn-aw">${aw}</section>` : ""); }, contacts: (x) => sdxContacts(x) + sec("visits", "Client visits", sdxVisits(x)), subacts: (x) => sec("subs", "Submittals", sdSubs(x)) + sec("ivs", "Interviews", sdIvs(x)), docrep: (x) => sec("docs", "Documents", sdDocs(x)) + sec("reports", "Reports", sdReports(x)),
     overview: sdOverview, tips: () => sdxTips(false), ends: sdxEnds, visits: sdxVisits, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, cands: sdCands, subs: sdSubs, ivs: sdIvs, starts: sdStarts, docs: sdDocs, reports: sdReports }[SD.tab](v);
   root.innerHTML = `<div class="sd${SD.animate ? " is-anim" : ""}">${head}<div class="sd-body" data-sd-body="${SD.tab}">${body}</div></div>`;
   if (SD.animate) sdCountUp(root);
@@ -10006,7 +10019,7 @@ function sdxMetricsHtml() {
 /* ---------- Hot tips ---------- */
 const sdxTipOpen = (r) => r.stage !== "Won" && r.stage !== "Lost";
 const sdxTipDue = (r) => sdxTipOpen(r) && r.follow && sdxDays(sdxD(r.follow)) <= 0;
-function sdxTips(compact) {   // compact must be exactly true
+function sdxTips(compact, noAw) {   // compact must be exactly true; noAw: Suggested leads shown elsewhere (Leads page)
   compact = compact === true;   // the Hot tips tab, and (compact) the top of the Overview, where Ryan starts his day
   const all = sdxRecs("tip").sort((a, b) => String(b.created || b.at).localeCompare(String(a.created || a.at)));
   const me = sdxMe();
@@ -10018,7 +10031,7 @@ function sdxTips(compact) {   // compact must be exactly true
   return `<div class="sd-tools"><div class="sd-sf">${Object.entries(F).map(([k, [l, fn]]) => `<button type="button" class="sd-pbtn${!compact && SDX.tipF === k ? " is-on" : ""}" data-sdx-tipf="${k}"${compact ? ` data-sdx-tipgo` : ""}>${l}<span>${all.filter(fn).length}</span></button>`).join("")}</div>
     <div class="sdx-tools-r"><label class="sd-search">${svgI(SD_I.search, 16)}<input ${compact ? `data-sdx-tipsearch` : `id="sd-q"`} type="search" placeholder="Search tips…" value="${compact ? "" : esc(SD.q)}" autocomplete="off" /></label>${sdxNew("tip", "New hot tip")}</div></div>
   
-  ${sdxAwardsHtml()}
+  ${noAw === true ? "" : sdxAwardsHtml()}
   <section class="sdx-stages">${stages.map(([s, n]) => `<div class="tone-${SDX_TIP_TONE[s]}"><b>${n}</b><span>${esc(s)}</span></div>`).join("")}</section>
   ${compact ? "" : `<section class="sd-card sd-wide">${list.length ? `<div class="sd-tablewrap"><table class="sd-table">
     <thead><tr><th>Company</th><th>What they need</th><th>Contact</th><th>From</th><th>Owner · tagged</th><th>Stage</th><th>Follow-up</th></tr></thead>
@@ -13365,27 +13378,67 @@ function mapxOpen(btn) {
   mapxClose(true);
   const l = document.createElement("div"); l.className = "mapx"; l.setAttribute("role", "dialog"); l.setAttribute("aria-modal", "true"); l.setAttribute("aria-label", "Find the company");
   l.innerHTML = `<div class="mapx-card is-g"><div class="mapx-h"><b>Find the company</b>
-      <div class="mapx-tabs" role="tablist"><button type="button" role="tab" class="is-on" data-mapx-mode="g" aria-selected="true">Google Maps</button><button type="button" role="tab" data-mapx-mode="osm" aria-selected="false">Street search</button></div>
       <button type="button" class="mapx-x" data-mapx-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div>
-    <div class="mapx-g" data-mapx-pane="g">
-      <ol class="mapx-steps">
-        <li><span>1</span><div><b>Search on Google Maps</b><small>Opens Google Maps in a window next to this one.</small>
-          <form class="mapx-gs" data-mapx-gform><input type="search" data-mapx-gq value="${esc(MAPX.q)}" placeholder="Company name and city" autocomplete="off" /><button type="submit" class="sdx-btn is-primary">${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open Google Maps</button></form></div></li>
-        <li><span>2</span><div><b>Copy the details</b><small>Click the company in Google Maps, then copy its name, address and website (the copy icon next to the address copies it in one click). You can copy them one at a time.</small></div></li>
-        <li><span>3</span><div><b>Paste them here</b><small>Press Ctrl+V in the box, once for each thing you copied.</small>
-          <textarea class="mapx-paste" data-mapx-paste rows="4" placeholder="Paste here (Ctrl+V)"></textarea>
-          <button type="button" class="sd-link mapx-clip" data-mapx-clip>${svgI('<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2"/>', 14)}Paste what I copied</button></div></li>
-      </ol>
-      <div class="mapx-found" data-mapx-found><p class="mapx-hint">What you paste shows up here, already split into company, address and website.</p></div>
-    </div>
+    <div class="mapx-g" data-mapx-pane="g">${mapxGHtml()}</div>
     <div class="mapx-osm" data-mapx-pane="osm" hidden>
       <form class="mapx-s" data-mapx-form><span>${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}</span><input type="search" data-mapx-q value="${esc(MAPX.q)}" placeholder="Street address or city" autocomplete="off" /><button type="submit" class="sdx-btn is-primary">Search</button></form>
+      <button type="button" class="sd-link mapx-back" data-mapx-mode="g">${svgI('<path d="M15 6l-6 6 6 6"/>', 14)}Back to Google Maps</button>
       <div class="mapx-b"><div class="mapx-list" data-mapx-list><p class="mapx-hint">Search by street address or city.</p></div><div class="mapx-map" id="mapx-map"></div></div>
     </div>
     <div class="mapx-f"><span class="mapx-sel" data-mapx-sel></span><a class="sdx-btn is-ghost" data-mapx-g target="_blank" rel="noopener" hidden>${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open in Google Maps</a><button type="button" class="sdx-btn is-primary" data-mapx-use disabled>Use these details</button></div></div>`;
   document.body.appendChild(l); MAPX.layer = l; requestAnimationFrame(() => l.classList.add("is-open"));
-  setTimeout(() => l.querySelector("[data-mapx-gq]")?.focus(), 60);
+  if (mapxBmReady() && MAPX.q) mapxGoogle(MAPX.q);   // set up already: straight to Google Maps
+  else setTimeout(() => l.querySelector("[data-mapx-gq]")?.focus(), 60);
 }
+/* The "Use in HRA" bookmark: runs on the Google Maps page, reads the company the person clicked
+   (name, address, website, phone) and sends it back to the dashboard. Free, no key, no card. */
+const mapxBmReady = () => { try { return localStorage.getItem("hra_gm_bm") === "1"; } catch { return false; } };
+function mapxBmCode() {
+  const js = `(function(){var q=function(s){return document.querySelector(s)};var h=q('[role=main] h1')||q('h1.DUwDvf')||q('h1');var n=h?h.textContent.trim():'';var a=q('[data-item-id=address]');var ad=a?(a.getAttribute('aria-label')||a.textContent).replace(/^Address:\\s*/i,'').trim():'';var w=q('a[data-item-id=authority]');var ws=w?w.href:'';try{var u=new URL(ws);if(/google\\./.test(u.hostname)&&u.searchParams.get('q'))ws=u.searchParams.get('q')}catch(e){}var p=q('[data-item-id^="phone:tel:"]');var ph=p?p.getAttribute('data-item-id').slice(10):'';if(!n&&!ad){alert('Click a company on the map first, then click Use in HRA again.');return}var d={hra:'gmaps',v:1,name:n,address:ad,website:ws,phone:ph};var sent=false;try{if(window.opener){window.opener.postMessage(d,${JSON.stringify(location.origin)});sent=true}}catch(e){}var fin=function(){var b=document.createElement('div');b.textContent=sent?'Sent to HRA':'Sent to HRA. Go back to the dashboard.';b.style.cssText='position:fixed;z-index:2147483647;top:18px;left:50%;transform:translateX(-50%);background:#0A1E3F;color:#fff;font:600 15px Arial,sans-serif;padding:12px 20px;border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.35)';document.body.appendChild(b);setTimeout(function(){try{window.close()}catch(e){}},sent?500:1400);setTimeout(function(){b.remove()},5000)};try{navigator.clipboard.writeText('HRA-MAPS:'+JSON.stringify(d)).then(fin,fin)}catch(e){fin()}})()`;
+  return "javascript:" + encodeURIComponent(js);
+}
+function mapxGHtml() {
+  const pin = '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>';
+  if (!mapxBmReady()) return `<div class="mapx-setup">
+      <div class="mapx-bbar" aria-hidden="true"><span class="mapx-bdots"><i></i><i></i><i></i></span><span class="mapx-bslot">${svgI(pin, 13)}Use in HRA</span><span class="mapx-bfake"></span><span class="mapx-bfake"></span></div>
+      <div class="mapx-arrow" aria-hidden="true">${svgI('<path d="M12 19V5M6 11l6-6 6 6"/>', 22)}</div>
+      <b class="mapx-st">One-time setup</b>
+      <p class="mapx-sp">Drag this button to your bookmarks bar.</p>
+      <a class="mapx-bm" href="${esc(mapxBmCode())}" data-mapx-bm draggable="true" title="Drag me to your bookmarks bar">${svgI(pin, 16)}Use in HRA</a>
+      <small class="mapx-sk">No bookmarks bar? Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>B</kbd></small>
+      <button type="button" class="sdx-btn is-primary mapx-done" data-mapx-bmdone>It's on my bar</button>
+      <button type="button" class="sd-link mapx-alt" data-mapx-mode="osm">Use street search instead</button>
+    </div>`;
+  return `<div class="mapx-go">
+      <form class="mapx-gs" data-mapx-gform><span>${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}</span><input type="search" data-mapx-gq value="${esc(MAPX.q || "")}" placeholder="Company name and city" autocomplete="off" /><button type="submit" class="sdx-btn is-primary">${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open Google Maps</button></form>
+      <div class="mapx-wait" data-mapx-wait hidden><span class="mapx-ring" aria-hidden="true"><i></i><i></i></span><div><b>Waiting for Google Maps</b><small>Click the company, then <span class="mapx-chip">${svgI(pin, 12)}Use in HRA</span> on your bookmarks bar.</small></div></div>
+      <div class="mapx-links"><button type="button" class="sd-link" data-mapx-mode="osm">Street search</button><span aria-hidden="true">·</span><button type="button" class="sd-link" data-mapx-bmagain>Bookmark setup</button></div>
+    </div>`;
+}
+function mapxGRedraw() { const pane = MAPX.layer?.querySelector('[data-mapx-pane="g"]'); if (pane) pane.innerHTML = mapxGHtml(); }
+function mapxReceive(d) {
+  if (!MAPX.layer || !MAPX.form || !d) return false;
+  const a = mapxParse(String(d.address || "")), ph = mapxParse(String(d.phone || "")).phone;
+  let web = String(d.website || "").trim(); if (/google\.|goo\.gl/i.test(web)) web = ""; web = web.replace(/\/$/, "");
+  const x = { name: String(d.name || "").trim(), street: a.street, city: a.city, state: a.state, zip: a.zip, full: a.full || String(d.address || "").trim(), website: web, phone: ph || String(d.phone || "") };
+  if (!x.name && !x.full) return false;
+  MAPX.waiting = false; mapxFill(MAPX.form, x); mapxClose(); window.focus();
+  toast(x.name ? `${x.name} added from Google Maps` : "Address added from Google Maps", "var(--s-done)");
+  return true;
+}
+const mapxFromText = (t) => { t = String(t || ""); if (!t.startsWith("HRA-MAPS:")) return null; try { const d = JSON.parse(t.slice(9)); return d?.hra === "gmaps" ? d : null; } catch { return null; } };
+window.addEventListener("message", (e) => { if (!/^https:\/\/(www\.)?google\.[a-z.]+$/i.test(e.origin)) return; if (e.data?.hra === "gmaps") mapxReceive(e.data); });
+window.addEventListener("focus", () => {   // the bookmark also copies what it found, for when Google keeps the windows apart
+  if (!MAPX.layer || !MAPX.waiting || !navigator.clipboard?.readText) return;
+  setTimeout(() => navigator.clipboard.readText().then((t) => { const d = mapxFromText(t); if (d) mapxReceive(d); }).catch(() => {}), 150);
+});
+document.addEventListener("paste", (e) => { if (!MAPX.layer) return; const d = mapxFromText(e.clipboardData?.getData("text")); if (d) { e.preventDefault(); mapxReceive(d); } }, true);
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t || !MAPX.layer || !t.closest(".mapx")) return;
+  if (t.closest("[data-mapx-bm]")) { e.preventDefault(); toast("Drag it to your bookmarks bar (don't click it here)", "var(--s-done)"); return; }
+  if (t.closest("[data-mapx-bmdone]")) { try { localStorage.setItem("hra_gm_bm", "1"); } catch {} mapxGRedraw(); if (MAPX.q) mapxGoogle(MAPX.q); else setTimeout(() => MAPX.layer?.querySelector("[data-mapx-gq]")?.focus(), 60); return; }
+  if (t.closest("[data-mapx-bmagain]")) { try { localStorage.removeItem("hra_gm_bm"); } catch {} mapxGRedraw(); }
+});
 function mapxMode(m) {
   const l = MAPX.layer; if (!l || MAPX.mode === m) return; MAPX.mode = m;
   l.querySelectorAll("[data-mapx-mode]").forEach((b) => { b.classList.toggle("is-on", b.dataset.mapxMode === m); b.setAttribute("aria-selected", b.dataset.mapxMode === m); });
@@ -13407,8 +13460,8 @@ function mapxGoogle(q) {   // Google Maps in its own window (no key, no card: it
   const url = q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : "https://www.google.com/maps";
   const w = Math.min(1100, Math.round(screen.availWidth * 0.55)), h = Math.min(900, screen.availHeight - 80);
   const win = window.open(url, "hra_gmaps", `width=${w},height=${h},left=${screen.availWidth - w - 20},top=40`);
-  if (!win) window.open(url, "_blank", "noopener");
-  setTimeout(() => MAPX.layer?.querySelector("[data-mapx-paste]")?.focus(), 400);
+  if (!win) window.open(url, "_blank");
+  MAPX.waiting = true; const w8 = MAPX.layer?.querySelector("[data-mapx-wait]"); if (w8) w8.hidden = false;
 }
 /* What someone copies from Google Maps: the name, "12345 Haggerty Rd, Novi, MI 48375", the website, the phone,
    plus things to ignore (rating, category, "Open ⋅ Closes 5 PM"). Split it into fields. */
