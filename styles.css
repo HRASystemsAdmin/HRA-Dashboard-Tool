@@ -6698,3 +6698,19 @@ body.sv-lock { overflow: hidden; }
 .sv-pfq input { flex: 1; border: 0; outline: none; font: inherit; font-size: 13px; background: transparent; color: #0B1B33; }
 .sv-pfq:focus-within { border-color: #2F6FE4; box-shadow: 0 0 0 3px rgba(47,111,228,.14); }
 .sv-stp { margin: -6px 0 12px; }
+/* Scheduler: filter by pod */
+.hbs-pod { position: relative; }
+.hbs-pod.is-loading { display: inline-block; width: 120px; height: 34px; border-radius: 8px; background: linear-gradient(90deg, #EEF2F7, #F7F9FC, #EEF2F7); background-size: 200% 100%; animation: hbsShim 1.2s infinite linear; }
+@keyframes hbsShim { to { background-position: -200% 0; } }
+.hbs-podbtn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 8px; border: 1px solid #D5DFEC; border-radius: 8px; background: #fff; color: #0B1B33; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.hbs-podbtn:hover { border-color: #AFC2DB; }
+.hbs-podbtn.is-on { border-color: var(--pc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 18%, transparent); }
+.hbs-podbtn > svg:last-child { color: #7A8BA3; transition: transform .2s; } .hbs-pod.is-open .hbs-podbtn > svg:last-child { transform: rotate(180deg); }
+.hbs-podmenu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; width: 290px; max-height: 360px; overflow: auto; padding: 5px; background: #fff; border: 1px solid #E1E7EF; border-radius: 10px; box-shadow: 0 14px 34px rgba(11,27,51,.16); opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity .16s, transform .16s, visibility .16s; }
+.hbs-pod.is-open .hbs-podmenu { opacity: 1; visibility: visible; transform: none; }
+.hbs-podo { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 9px; border: 0; border-radius: 7px; background: none; font: inherit; text-align: left; cursor: pointer; color: #44556F; }
+.hbs-podo:hover { background: #F6F8FC; } .hbs-podo.is-on { background: #EEF4FE; }
+.hbs-podo span { display: grid; } .hbs-podo b { font-size: 13px; color: #0B1B33; } .hbs-podo small { font-size: 11.5px; color: #6B7C95; }
+.hbs-podo .sv-av { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px var(--pc, transparent); }
+.hbs-head { gap: 12px; }
+.hbs-pod { margin-right: auto; }

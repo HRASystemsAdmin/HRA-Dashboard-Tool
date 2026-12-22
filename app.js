@@ -11126,9 +11126,66 @@ function hbsRerender() { const el = $("#hb-sched"); if (!el) return; const y = w
 /* --- client view: one row per client; the bar is that client's hours left --- */
 const HBS_SHADES = ["#0A1E3F", "#2B4A7A", "#4F6E9E", "#7C95BC", "#A7B9D4"];
 const hbsFirst = (who) => String(who || "").replace(/["“”]/g, "").trim().split(/\s+/)[0] || who;
+/* --- Pod filter (pods from Simple view): only that pod's clients and people --- */
+HBS.pod = (() => { try { return localStorage.getItem("hra_hbs_pod") || ""; } catch { return ""; } })();
+async function hbsEnsurePods() {
+  if (SV.podsReady || SV.podsLoading) return;
+  SV.podsLoading = true;
+  try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.links = d?.links?.map || SV.links || {}; if (!SV.contracts) SV.contracts = d?.contracts || null; } catch (e) { console.warn("pods", e?.code || e); }
+  if (!(SV.setup?.pods?.length) && !PL.ams.length) {   // no saved pods: one per account manager, from the Client Pipeline
+    const mine = !PL.started; if (mine) startPipeline();
+    for (let i = 0; i < 60 && !PL.ams.length; i++) await new Promise((r) => setTimeout(r, 250));
+    if (mine && currentTool !== "am" && !SV.open) pausePipeline();
+  }
+  SV.podsReady = true; SV.podsLoading = false;
+  if (HBS.pod && !svPods().some((p) => p.id === HBS.pod)) HBS.pod = "";
+  if (currentTool === "hours") hbsRerender();
+}
+const hbsNameKey = (n) => String(n || "").toLowerCase().replace(/["“”'’()]/g, "").replace(/[^a-z ]+/g, " ").split(/\s+/).filter(Boolean);
+function hbsSamePerson(a, b) {
+  const x = hbsNameKey(a), y = hbsNameKey(b); if (!x.length || !y.length) return false;
+  if (x.join(" ") === y.join(" ")) return true;
+  const [sm, lg] = x.length <= y.length ? [x, y] : [y, x];
+  return sm.length >= 2 && sm.every((w) => lg.includes(w)) || (x[0] === y[0] && x[x.length - 1] === y[y.length - 1]);
+}
+let hbsPodCache = null;
+function hbsPodFilter(wk) {
+  if (!HBS.pod || !SV.podsReady) return null;
+  const pod = svPods().find((p) => p.id === HBS.pod); if (!pod) return null;
+  const names = pod.list.map((c) => svBase(c.name)), keys = new Set();
+  for (const cl of HB.data.clients) {
+    const cb = svBase(cl.name), k = hbKey(cb), b = hbTokens(cb);
+    if (names.some((n) => { const a = hbTokens(n); if (hbKey(n) === k) return true; const ov = a.filter((w) => b.includes(w)).length; return ov && (a[0] === b[0] || ov >= 2); })) keys.add(cl.key);
+  }
+  for (const ck of Object.keys(hbsWeekPlan(wk))) if (ck.startsWith("new:") && names.some((n) => hbKey(n) === hbKey(ck.slice(4)))) keys.add(ck);
+  const crew = [pod.lead, ...(pod.members || [])].filter(Boolean);
+  const plan = hbsWeekPlan(wk), onPod = new Set();
+  for (const ck of keys) for (const [who, h] of Object.entries(plan[ck] || {})) if (Number(h) > 0) onPod.add(who);   // anyone planned on the pod's clients this week
+  const isPerson = (who) => onPod.has(who) || crew.some((m) => hbsSamePerson(m, who));
+  return { pod, keys, isPerson };
+}
+function hbsPodHtml() {
+  if (!SV.podsReady) { hbsEnsurePods(); return `<span class="hbs-pod is-loading"></span>`; }
+  const pods = svPods(); if (!pods.length) return "";
+  const cur = pods.find((p) => p.id === HBS.pod);
+  return `<div class="hbs-pod${HBS.podOpen ? " is-open" : ""}"><button type="button" class="hbs-podbtn${cur ? " is-on" : ""}" data-hbs-podbtn aria-haspopup="listbox" aria-expanded="${Boolean(HBS.podOpen)}" ${cur ? `style="--pc:${cur.color}"` : ""}>
+      ${cur ? svAv(cur.lead, "is-xs") : svgI('<circle cx="9" cy="8" r="3.2"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S13.9 16 14.5 19M14 15.2c.8-.5 1.6-.7 2.5-.7 2.2 0 3.6 1.4 4 4.5"/>', 15)}<span>${esc(cur ? cur.name : "All pods")}</span>${svgI('<path d="M6 9l6 6 6-6"/>', 14)}</button>
+    <div class="hbs-podmenu" role="listbox">
+      <button type="button" class="hbs-podo${!cur ? " is-on" : ""}" data-hbs-pod="">${svgI('<circle cx="9" cy="8" r="3.2"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S13.9 16 14.5 19M14 15.2c.8-.5 1.6-.7 2.5-.7 2.2 0 3.6 1.4 4 4.5"/>', 15)}<span><b>All pods</b><small>Every client and person</small></span></button>
+      ${pods.map((p) => `<button type="button" class="hbs-podo${cur?.id === p.id ? " is-on" : ""}" data-hbs-pod="${esc(p.id)}" style="--pc:${p.color}">${svAv(p.lead, "is-xs")}<span><b>${esc(p.name)}</b><small>${esc(p.lead)} · ${p.list.length} client${p.list.length === 1 ? "" : "s"}${(p.members || []).length ? ` · ${p.members.length} member${p.members.length === 1 ? "" : "s"}` : ""}</small></span></button>`).join("")}
+    </div></div>`;
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  if (t.closest("[data-hbs-podbtn]")) { HBS.podOpen = !HBS.podOpen; const w = t.closest(".hbs-pod"); w.classList.toggle("is-open", HBS.podOpen); t.closest("[data-hbs-podbtn]").setAttribute("aria-expanded", HBS.podOpen); return; }
+  const o = t.closest("[data-hbs-pod]"); if (o) { HBS.pod = o.dataset.hbsPod; HBS.podOpen = false; HBS.hl = ""; try { localStorage.setItem("hra_hbs_pod", HBS.pod); } catch {} hbsRerender(); return; }
+  if (HBS.podOpen && !t.closest(".hbs-pod")) { HBS.podOpen = false; $(".hbs-pod")?.classList.remove("is-open"); }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && HBS.podOpen) { HBS.podOpen = false; $(".hbs-pod")?.classList.remove("is-open"); } });
 function hbsClientRows(wk) {
   const plan = hbsWeekPlan(wk), cap = hbsCapacity(wk);
-  const keys = [...hbsActive().map((c) => c.key), ...Object.keys(plan).filter((k) => k.startsWith("new:"))];
+  const pf = hbsPodFilter(wk);
+  const keys = [...hbsActive().map((c) => c.key), ...Object.keys(plan).filter((k) => k.startsWith("new:"))].filter((k) => !pf || pf.keys.has(k));
   return keys.map((ck) => {
     const cl = ck.startsWith("new:") ? null : HB.data.clients.find((c) => c.key === ck);
     const ppl = Object.entries(plan[ck] || {}).map(([who, h]) => { const c = cap.get(who) || { sched: 0, can: 40, pto: 0, days: [] }; return { who, h: Number(h) || 0, cap: c, over: c.sched > c.can }; });
@@ -11170,7 +11227,8 @@ function hbsBannerHtml(rows) {
   return `<div class="hbs-banner is-bad">${svgI('<path d="M12 3l9.5 16.5h-19z"/><path d="M12 10v4M12 17.5v.01"/>', 18)}<span><b>${parts.join(" · ")}.</b> They're at the top.</span></div>`;
 }
 function hbsPeopleHtml(wk) {
-  const cap = [...hbsCapacity(wk).values()].filter((c) => c.sched > c.can).sort((a, b) => (b.sched - b.can) - (a.sched - a.can));
+  const pf = hbsPodFilter(wk);
+  const cap = [...hbsCapacity(wk).values()].filter((c) => c.sched > c.can && (!pf || pf.isPerson(c.who))).sort((a, b) => (b.sched - b.can) - (a.sched - a.can));
   return cap.length ? `<h4>People who don't fit this week</h4><div class="hbs-overl">${cap.map((c) => `<span class="hbs-overi"><b>${esc(c.who)}</b><span>${hbH(c.sched)} of ${hbH(c.can)} h${c.pto ? ` · off ${esc(hbsDaysTxt(c.days))}` : ""} · move ${hbH(c.sched - c.can)} h</span></span>`).join("")}</div>`
     : `<h4>People</h4><p class="hbs-allgood">Everyone fits in their week with this plan, PTO included.</p>`;
 }
@@ -11178,7 +11236,8 @@ const hbsInit = (who) => String(who || "").replace(/["“”]/g, "").trim().spli
 function hbsChipsHtml(r) { const on = r.ppl.filter((p) => p.h > 0); return on.length ? `<span class="hbs-chips">${on.slice(0, 5).map((p, i) => `<span class="hbs-chip${p.over ? " is-bad" : p.cap.pto ? " is-pto" : ""}" style="background:${HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(p.who)}: ${hbH(p.h)} h">${esc(hbsInit(p.who))}</span>`).join("")}${on.length > 5 ? `<span class="hbs-chip is-more">+${on.length - 5}</span>` : ""}</span><span class="hbs-chipt">${on.length} ${on.length === 1 ? "person" : "people"}${r.clash.length ? ` · <em>${r.clash.length} doesn't fit</em>` : ""}</span>` : `<span class="hbs-chipt is-none">No one assigned yet</span>`; }
 /* --- Team panel (right side of the Clients view): everyone's week at a glance while scheduling --- */
 function hbsTeamHtml(wk, pop) {
-  const cap = [...hbsCapacity(wk).values()].sort((a, b) => (Number(b.sched > b.can) - Number(a.sched > a.can)) || a.who.localeCompare(b.who));
+  const pf = pop ? null : hbsPodFilter(wk);
+  const cap = [...hbsCapacity(wk).values()].filter((c) => !pf || pf.isPerson(c.who)).sort((a, b) => (Number(b.sched > b.can) - Number(a.sched > a.can)) || a.who.localeCompare(b.who));
   const over = cap.filter((c) => c.sched > c.can).length, free = cap.reduce((a, c) => a + Math.max(0, c.free), 0);
   return `<div class="hbs-team-h"><b>Team this week</b><small>${over ? `<em class="is-bad">${over} over</em> · ` : ""}${hbH(free)} h free</small></div>
     <div class="hbs-team-l">${cap.map((c) => { const on = pop ? HBS.asg?.who === c.who : HBS.hl === c.who;
@@ -11192,7 +11251,8 @@ function hbsTeamHtml(wk, pop) {
 }
 /* --- Recruiters view: one row per person; the bar is their 40 h week split by client --- */
 function hbsPeopleView(wk) {
-  const cap = [...hbsCapacity(wk).values()].sort((a, b) => (Number(b.sched > b.can) - Number(a.sched > a.can)) || a.who.localeCompare(b.who));
+  const pf = hbsPodFilter(wk);
+  const cap = [...hbsCapacity(wk).values()].filter((c) => !pf || pf.isPerson(c.who)).sort((a, b) => (Number(b.sched > b.can) - Number(a.sched > a.can)) || a.who.localeCompare(b.who));
   const plan = hbsWeekPlan(wk), clients = hbsActive();
   const row = (c) => { const open = HBS.openP.has(c.who); const bad = c.sched > c.can; const by = c.by.filter((x) => x.h > 0).sort((a, b) => b.h - a.h);
     return `<div class="hbs-cr hbs-pr${bad ? " is-bad" : c.pto ? " is-pto" : " is-ok"}${open ? " is-exp" : ""}" data-hbs-person="${esc(c.who)}">
@@ -11208,7 +11268,7 @@ function hbsPeopleView(wk) {
 }
 function hbsHtml() {
   hbsLoad();
-  const wk = HBS.week, rows = hbsClientRows(wk), people = hbsPeople();
+  const wk = HBS.week, rows = hbsClientRows(wk), pf0 = hbsPodFilter(wk), people = hbsPeople().filter((p) => !pf0 || pf0.isPerson(p.who));
   const fmtWk = (w) => `${hbDay(w)} – ${hbDay(hbsAdd(w, 4))}`;
   const shortDay = (w) => new Date(w + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const fc = Array.from({ length: 8 }, (_, i) => { const w = hbsAdd(hbsAdd(HB.data.week, 7), i * 7); return { w, h: people.reduce((a, p) => a + hbsPtoFor(p.who, w).h, 0) }; });
@@ -11226,7 +11286,7 @@ function hbsHtml() {
   return `<section class="hb-sec hbs${HB.open.sched ? " is-open" : ""}" id="hb-sched">
     <button type="button" class="hb-sec-h" data-hb-sec="sched" aria-expanded="${HB.open.sched ? "true" : "false"}"><span><b>Scheduler <span class="hbs-demo">Demo</span></b><small>${sum}</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 18)}</button>
     <div class="hb-sec-b"><div class="hb-sec-in">
-    <div class="hbs-head"><div class="hbs-viewsw" role="tablist" aria-label="View"><button type="button" role="tab" class="${HBS.view === "clients" ? "is-on" : ""}" data-hbs-view="clients" aria-selected="${HBS.view === "clients"}">Clients</button><button type="button" role="tab" class="${HBS.view === "people" ? "is-on" : ""}" data-hbs-view="people" aria-selected="${HBS.view === "people"}">Recruiters</button></div>
+    <div class="hbs-head"><div class="hbs-viewsw" role="tablist" aria-label="View"><button type="button" role="tab" class="${HBS.view === "clients" ? "is-on" : ""}" data-hbs-view="clients" aria-selected="${HBS.view === "clients"}">Clients</button><button type="button" role="tab" class="${HBS.view === "people" ? "is-on" : ""}" data-hbs-view="people" aria-selected="${HBS.view === "people"}">Recruiters</button></div>${hbsPodHtml()}
       
       <div class="hbs-week"><button type="button" class="hcard-btn" data-hbs-wk="-7" aria-label="Previous week">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button><span><small>Week of</small><b>${esc(fmtWk(wk))}</b></span><button type="button" class="hcard-btn" data-hbs-wk="7" aria-label="Next week">${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</button></div></div>
     <div class="hbs-strip" aria-label="PTO in the next 8 weeks">${fc.map((x) => `<button type="button" class="${x.w === wk ? "is-cur" : ""}${x.h ? " has-pto" : ""}" data-hbs-goto="${esc(x.w)}" title="${esc(fmtWk(x.w))}: ${hbH(x.h)} h PTO"><small>${esc(shortDay(x.w))}</small><span><i style="width:${x.h ? Math.max(8, (x.h / fmax) * 100) : 0}%"></i></span><b>${x.h ? `${hbH(x.h)} h PTO` : "No PTO"}</b></button>`).join("")}</div>
