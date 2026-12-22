@@ -9806,9 +9806,11 @@ function sdxMerge(D, getCo, partOf, first, daysSince) {
   for (const o of SDL.p?.orgs || []) { const c = getCo(o.name); for (const pp of o.people || []) if (!c.contacts.some((x) => x.name === pp.name)) c.contacts.push({ name: pp.name, role: pp.title || "", em: pp.email || "", ph: pp.phone || "", src: "Pipedrive", title: pp.title || "" }); }
   for (const r of sdxRecs("nco")) {   // companies created in Pipedrive from the desk: shown right away, before the next sync
     const c = getCo(r.name), who = r.owner || r.by || ""; if (who) c.owners[partOf(who)] = c.owners[partOf(who)] || first(who);
-    if (c.status === "New lead") c.status = "Prospect"; if (!c.city && r.city) { c.city = r.city; c.state = (r.state || "").toUpperCase(); }
+    if (r.status && SDX_CO_ST_MAP[r.status]) { c.status = SDX_CO_ST_MAP[r.status]; c.statusLabel = r.status; } else if (c.status === "New lead") c.status = "Prospect";
+    if (!c.city && r.city) { c.city = r.city; c.state = (r.state || "").toUpperCase(); }
+    if (r.linkedin && !c.linkedin) c.linkedin = r.linkedin;
     if (!c.pdId && r.pdId) { c.pdId = r.pdId; if (SDL.p?.domain) c.pdUrl = `https://${SDL.p.domain}.pipedrive.com/organization/${r.pdId}`; }
-    for (const x of r.contacts || []) if (x.name && !c.contacts.some((y) => y.name === x.name)) c.contacts.push({ name: x.name, role: x.title || "", em: x.email || "", ph: x.phone || "", src: "Pipedrive", title: x.title || "" });
+    for (const x of r.contacts || []) if (x.name && !c.contacts.some((y) => y.name === x.name)) c.contacts.push({ name: x.name, role: x.title || "", em: x.email || "", ph: x.phone || "", li: x.linkedin || "", src: "Pipedrive", title: x.title || "" });
   }
   for (const r of sdxRecs("con")) { const c = getCo(r.client); if (!c.contacts.some((x) => x.name === r.name)) c.contacts.push({ name: r.name, role: r.role || "", em: r.em || "", ph: r.ph || "", src: "Desk", rid: r._id, title: r.role || "" }); }
   // job orders made on the desk (Option A: they live here; Workable is for candidates)
@@ -9956,6 +9958,7 @@ function sdxAwCard(x, i, dismissed) {
       <div class="sdx-awc-top"><b>${esc(sdxCoName(x.co))}</b><span class="sdx-awc-amt">${sdxMoneyShort(x.amt)}</span></div>
       <p class="sdx-awc-d">${esc(x.desc ? x.desc.charAt(0) + x.desc.slice(1).toLowerCase() : "")}</p>
       ${SDX_ST_NOTE(x.st) ? `<span class="sdx-awc-blk" title="${esc(SDX_ST_NOTE(x.st))}">${esc(x.st)} · contract blocked</span>` : ""}<p class="sdx-awc-m">${esc([x.sub || x.agency, x.st, x.dt ? "awarded " + sdDay(sdxD(x.dt)) : x.start ? "starts " + sdDay(sdxD(x.start)) : ""].filter(Boolean).join(" · "))}${!dismissed && x.seen >= sdLocalDay(new Date(Date.now() - 7 * 864e5)) ? ` <em class="sdx-awc-new">New</em>` : ""}</p>
+      ${dismissed ? (() => { const w = SDL.edits["aw_" + x.id] || {}; return `<p class="sdx-awc-why"><b>${esc(w.reason || "Dismissed")}</b>${w.note ? ` · ${esc(w.note)}` : ""}<small>${esc(sdxFirst(w.by || ""))}${w.at ? ` · ${esc(sdDay(new Date(w.at)))}` : ""}</small></p>`; })() : ""}
       <div class="sdx-awc-a">${dismissed ? sdxBtn("Restore", `data-sdx-awres="${esc(x.id)}"`, "ghost") : sdxBtn("Add as hot tip", `data-sdx-awadd="${esc(x.id)}"`, "primary")}${x.url ? `<a class="sdx-btn is-ghost" href="${esc(x.url)}" target="_blank" rel="noopener">Award record</a>` : ""}${dismissed ? "" : `<button type="button" class="sdx-awx" data-sdx-awdis="${esc(x.id)}" aria-label="Dismiss ${esc(sdxCoName(x.co))}" title="Dismiss">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>`}</div>
     </article>`;
 }
@@ -9988,14 +9991,15 @@ function sdxAwardsHtml() {
 }
 function sdxTipCard(r, top, grid) {
   const fd = sdxD(r.follow), dd = sdxDays(fd);
-  return top(initials(r.company || "?"), r.company || "Hot tip", `Hot tip · added ${sdAgo(sdxD(r.created || r.at))}${r.by ? " by " + esc(sdxFirst(r.by)) : ""}`, `${sdChip(r.stage || "New", SDX_TIP_TONE[r.stage || "New"])}${r.lost && r.stage === "Lost" ? sdChip(r.lost, "gray") : ""}${r.jo ? sdChip("Job order " + r.jo, "green") : ""}`)
+  return top(initials(r.company || "?"), r.company || "Hot tip", `Hot tip · added ${sdAgo(sdxD(r.created || r.at))}${r.by ? " by " + esc(sdxFirst(r.by)) : ""}`, `${sdChip(r.stage || "New", SDX_TIP_TONE[r.stage || "New"])}${r.lost && r.stage === "Lost" ? sdChip(r.lost, "gray") : ""}${r.client ? sdChip("Client: " + r.client, "green") : ""}${r.jo ? sdChip("Job order " + r.jo, "green") : ""}`)
     + `<div class="sdx-need">${esc(r.need || "")}</div>`
     + grid([["Contact", esc([r.cname, r.ctitle].filter(Boolean).join(" · "))], ["Phone", sdxPhoneA(r.cphone)], ["Email", sdxEmailA(r.cemail, r.company)], ["From", esc(r.source || "")], ["Owner", esc(r.owner || r.by || "")], ["Tagged", esc((r.tags || []).join(", "))], ["Follow-up", fd ? `<span class="sd-due tone-${sdxTipOpen(r) && dd < 0 ? "red" : dd === 0 ? "amber" : "gray"}">${sdDay(fd)}${sdxTipOpen(r) && dd < 0 ? ` · ${-dd}d late` : dd === 0 ? " · today" : ""}</span>` : ""]])
     + `<div class="sdx-box"><h4>Stage</h4><div class="sdx-seg is-wrap">${SDX_TIP_ST.map((s) => `<button type="button" class="${(r.stage || "New") === s ? "is-on" : ""}" data-sdx-tipst="${esc(s)}" data-rid="${esc(r._id)}">${esc(s)}</button>`).join("")}</div>
       ${r.stage === "Lost" ? `<div class="sdx-row"><span>Why it was lost</span><select class="pf-in is-sm" data-sdx-quick="lost" data-rid="${esc(r._id)}">${["", ...SDX_LOST].map((o) => `<option${r.lost === o ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></div>` : ""}
       <div class="sdx-row"><span>Next follow-up</span><input type="date" class="pf-in is-sm" data-sdx-quick="follow" data-rid="${esc(r._id)}" value="${esc(r.follow || "")}" /></div></div>`
     + sdxNotesHtml(r)
-    + `<div class="sdx-actions">${!r.jo ? sdxBtn("Turn into a job order", `data-sdx-wnew data-pre="${sdxPre({ client: r.company, contact: r.cname, title: (r.need || "").split(/\n/)[0].slice(0, 80), fromTip: r._id })}"`, "primary") : ""}${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Delete", `data-sdx-del="${esc(r._id)}"`, "danger")}</div>`;
+    + sdxTipClientHtml(r)
+    + `<div class="sdx-actions">${!r.client ? sdxBtn("Move to clients", `data-sdx-tipmove="${esc(r._id)}"`, SDX.tipMove === r._id ? "primary" : "ghost") : ""}${!r.jo ? sdxBtn("Turn into a job order", `data-sdx-wnew data-pre="${sdxPre({ client: r.company, contact: r.cname, title: (r.need || "").split(/\n/)[0].slice(0, 80), fromTip: r._id })}"`, "primary") : ""}${sdxBtn("Edit", `data-sdx-edit="${esc(r._id)}"`, "ghost")}${sdxBtn("Delete", `data-sdx-del="${esc(r._id)}"`, "danger")}</div>`;
 }
 function sdxNotesHtml(r) {
   const notes = (r.notes || []).slice().reverse();
@@ -10112,12 +10116,12 @@ async function sdxNcoSubmit(form, v) {
   if (!PD_HELPER) { toast("The Pipedrive helper isn't set up yet (config.js → pipedriveHelper).", "#E2632B"); return; }
   const ownerEmail = SDX_OWNER_EMAILS[v.owner] || "";
   if (!ownerEmail) { toast(`Add ${sdxFirst(v.owner)}'s email in config.js → staffingDesk.ownerEmails first.`, "#E2632B"); return; }
-  const contacts = [1, 2, 3].map((n) => v["c" + n] || {}).filter((c) => c.name);
+  const contacts = Array.from({ length: 10 }, (_, i) => v["c" + (i + 1)] || {}).filter((c) => c.name);
   const name = v.name.replace(/\s+/g, " ").trim(), force = form.dataset.force === name;
   const btn = form.querySelector('button[type="submit"]'), label = btn.textContent; btn.disabled = true; btn.textContent = "Creating in Pipedrive…";
   try {
     const token = await state.store.idToken();
-    const r = await fetch(PD_HELPER + "/company", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ name, address: v.address, city: v.city, state: v.state, phone: v.phone, website: v.website, notes: v.notes, ownerEmail, contacts, force }) });
+    const r = await fetch(PD_HELPER + "/company", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ name, status: v.status, address: v.address, city: v.city, state: v.state, zip: v.zip, phone: v.phone, website: v.website, linkedin: v.linkedin, notes: v.notes, ownerEmail, contacts, force }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.message || "Pipedrive didn't answer. Try again.");
     if (d.dupes?.length) {
@@ -10127,7 +10131,9 @@ async function sdxNcoSubmit(form, v) {
       btn.disabled = false; btn.textContent = "Create anyway"; return;
     }
     const now = new Date().toISOString(), me = sdxMe(), id = sdxId("nco");
-    const rec = { type: "nco", name, address: v.address, city: v.city, state: v.state, phone: v.phone, website: v.website, owner: v.owner, contacts, notes: v.notes, pdId: d.orgId, by: me, at: now, created: now };
+    const rec = { type: "nco", name, status: v.status || "Prospect", address: v.address, city: v.city, state: v.state, zip: v.zip, phone: v.phone, website: v.website, linkedin: v.linkedin, owner: v.owner, contacts, notes: v.notes, pdId: d.orgId, by: me, at: now, created: now };
+    const tipId = SDX.pre?.fromTip;
+    if (tipId && SDL.edits[tipId]) { const t = SDL.edits[tipId], up = { ...t, client: name, clientHow: "created", clientBy: me, clientAt: now, stage: "Won", notes: [...(t.notes || []), { t: `Created in Pipedrive as ${name}`, by: me, at: now }] }; delete up._id; try { await state.store.saveStaffingEdit(tipId, up); SDL.edits[tipId] = up; } catch (e) { console.warn(e); } }
     await sdxPut(id, rec, `${name} created in Pipedrive · owner ${d.owner || sdxFirst(v.owner)}`, null);
   } catch (e) { console.error(e); toast(e.message || "That didn't work. Try again.", "#E2632B"); btn.disabled = false; btn.textContent = label; }
 }
@@ -10155,7 +10161,7 @@ function sdxSpec(type, r) {
     ...(wf && !r.wsc ? [["Workable", [["wlink", "Workable job address (optional)", "text", { full: 1, ph: "https://…workable.com/backend/jobs/…" }]]]] : wf ? [] : [])
   ].concat(wf ? [] : [["Workable", [["wsc", "Linked Workable job", "select", { opts: [["", "Not linked yet"], ...(SDL.w?.jobs || []).filter((x) => x.sc === r.wsc || !sdxRecs("jo").some((o) => o.wsc === x.sc && o._id !== r._id)).map((x) => [x.sc, x.title])], full: 1 }]]]]);
   if (type === "vis") return [
-    ["Visit", [["client", "Client", "client", { req: 1 }], ["contact", "Meeting with", "contact"], ["date", "Date", "date", { req: 1, def: sdxToday() }], ["time", "Time", "time"], ["status", "Status", "select", { opts: SDX_VIS_ST, def: "Scheduled" }], ["owner", "Who's going", "select", { opts: people, def: meTeam }], ["whereType", "Where", "select", { opts: [["", "Choose…"], "On site", "Remote", "Other"], change: "where" }], ["remote", "Remote by", "seg", { opts: ["Video call", "Phone call"], def: "Video call", when: ["whereType", "Remote"] }], ["addr", "Address", "text", { full: 1, when: ["whereType", "On site"] }], ["whereOther", "Where exactly", "text", { full: 1, when: ["whereType", "Other"] }], ["purpose", "Purpose", "text", {}], ["notes0", "Notes", "area", { full: 1 }]]]
+    ["Visit", [["client", "Client", "client", { req: 1 }], ["contact", "Meeting with", "contact"], ["date", "Date", "date", { req: 1, def: sdxToday() }], ["time", "Time", "time"], ["status", "Status", "select", { opts: SDX_VIS_ST, def: "Scheduled" }], ["owner", "Who's going", "select", { opts: people, def: meTeam }], ["whereType", "Where", "select", { opts: [["", "Choose…"], "On site", "Remote", "Other"], change: "where" }], ["remote", "Remote by", "seg", { opts: ["Video call", "Phone call"], def: "Video call", when: ["whereType", "Remote"] }], ["addr", "Address", "addr", { full: 1, when: ["whereType", "On site"] }], ["whereOther", "Where exactly", "text", { full: 1, when: ["whereType", "Other"] }], ["purpose", "Purpose", "text", {}], ["notes0", "Notes", "area", { full: 1 }]]]
   ];
   if (type === "end") return [
     ["Who", [["plc", "Placement", "select", { opts: [["", "Not in the list (type it below)"], ...(SD.data?.starts || []).map((s) => [s.id, `${s.name} · ${s.title} · ${sdCo(s.co).name}`])], full: 1, change: "plc" }], ["cand", "Person", "text", { req: 1 }], ["client", "Client", "client"], ["position", "Position", "text"], ["jo", "Job order", "select", { opts: [["", "—"], ...jobs] }]]],
@@ -10170,9 +10176,9 @@ function sdxSpec(type, r) {
     ["Compliance", [["drug", "Drug screen", "select", { opts: ["", "Not required", "Pending", "Passed", "Failed"] }], ["bg", "Background", "select", { opts: ["", "Not required", "Pending", "Passed", "Failed"] }], ["follow", "Follow-up needed", "text", { full: 1 }], ["notes0", "Notes", "area", { full: 1 }]]]
   ];
   if (type === "nco") { const owners = SDX_TEAM.map((n) => [n, n]), om = sdxOwnerMe(), mine = Boolean(om); return [
-    ["Company", [["name", "Company name", "text", { req: 1, full: 1 }], ["address", "Street address", "text", { full: 1 }], ["city", "City", "text"], ["state", "State", "text", { max: 2 }], ["phone", "Main phone", "tel"], ["website", "Website", "text"],
+    ["Status", [["status", "Status", "seg", { opts: SDX_CO_STATUS, def: "Prospect", full: 1 }]]],
+    ["Company", [["name", "Company name", "text", { req: 1, full: 1 }], ["address", "Street address", "addr", { full: 1, ph: "Street address" }], ["city", "City", "text"], ["state", "State", "text", { max: 2 }], ["zip", "ZIP", "text", { max: 10 }], ["phone", "Main phone", "tel"], ["website", "Website", "text"], ["linkedin", "Company LinkedIn", "url", { ph: "https://www.linkedin.com/company/…" }],
       mine ? ["owner", "Owner in Pipedrive", "select", { opts: [[om, om]], def: om }] : ["owner", "Owner in Pipedrive", "select", { opts: owners, def: owners[0]?.[0], req: 1 }]]],
-    ...[1, 2, 3].map((n) => [n === 1 ? "Contact" : `Contact ${n}`, [[`c${n}.name`, "Name", "text"], [`c${n}.title`, "Title", "text"], [`c${n}.email`, "Email", "email"], [`c${n}.phone`, "Phone", "tel"]]]),
     ["Notes", [["notes", "Notes", "area", { full: 1 }]]]
   ]; }
   if (type === "con") return [
@@ -10191,6 +10197,7 @@ function sdxFieldHtml([k, l, t, o = {}], r) {
   else if (t === "area") inp = `<textarea id="${id}" class="pf-in" rows="${o.rows || 3}" data-f="${esc(k)}"${o.change ? ` data-sdx-change="${o.change}"` : ""} placeholder="${esc(o.ph || "")}">${esc(v)}</textarea>`;
   else if (t === "people") inp = `<div class="sdx-chips">${o.opts.map((p) => `<label class="sdx-chk"><input type="checkbox" data-fm="${esc(k)}" value="${esc(p)}"${(r[k] || []).includes(p) ? " checked" : ""} /><span>${esc(p)}</span></label>`).join("")}</div>`;
   else if (t === "client") inp = sdxPickHtml(k, v);
+  else if (t === "addr") inp = `<div class="sdx-addr"><input id="${id}" class="pf-in" type="text" data-f="${esc(k)}" value="${esc(v)}" placeholder="${esc(o.ph || "Street, city, state")}" autocomplete="off" /><button type="button" class="sdx-btn is-ghost sdx-mapbtn" data-sdx-map="${esc(k)}">${svgI('<path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>', 15)}Find on map</button></div>`;
   else if (t === "contact") { const all = [...new Set((SD.data?.co || []).flatMap((c) => c.contacts.map((x) => x.name)))]; inp = `<input id="${id}" class="pf-in" data-f="${esc(k)}" value="${esc(v)}" list="sdx-ctl" autocomplete="off" placeholder="Name" /><datalist id="sdx-ctl">${all.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>`; }
   else inp = `<input id="${id}" class="pf-in" type="${t === "money" ? "number" : t}" data-f="${esc(k)}" value="${esc(v)}"${t === "money" ? ` step="0.01" min="0"` : ""}${o.step ? ` step="${o.step}"` : ""}${o.min != null ? ` min="${o.min}"` : ""}${o.max ? ` maxlength="${o.max}"` : ""} placeholder="${esc(o.ph || "")}" />`;
   return `<div class="sdx-f${o.full || t === "people" ? " is-full" : ""}"${when}><label for="${id}">${esc(l)}${o.req ? ` <i class="sdx-req-i">*</i>` : ""}</label>${inp}${o.help ? `<small>${esc(o.help)}</small>` : ""}</div>`;
@@ -10226,13 +10233,17 @@ function sdxWeeklyHtml() {
     <h4 class="sdx-h4">Logged this week</h4>${acts.length ? `<ul class="sdx-acts">${acts.map((r) => `<li><span>${sdDay(sdxD(r.date))}</span><b>${r.n} ${r.kind === "call" ? "phone contact" : "email"}${r.n === 1 ? "" : "s"}</b><span class="sd-muted">${esc(sdxFirst(r.who || r.by))}${r.note ? " · " + esc(r.note) : ""}</span>${sdxBtn("Delete", `data-sdx-del="${esc(r._id)}"`, "danger")}</li>`).join("")}</ul>` : `<p class="sd-muted">Nothing logged yet this week. Use “+ Log” on the Overview.</p>`}
   </section>`;
 }
+function sdxNcoContactsHtml(base) {   // contact 1, any extra ones already filled in, and "+ Add contact"
+  const n = Math.max(1, ...[2, 3, 4, 5, 6, 7, 8, 9, 10].filter((i) => base["c" + i]?.name));
+  return Array.from({ length: n }, (_, i) => sdxConSet(i + 1, base)).join("") + `<div class="sdx-addcon"><button type="button" class="sdx-btn is-ghost" data-sdx-addcon>${svgI('<path d="M12 5v14M5 12h14"/>', 14)}Add contact</button></div>`;
+}
 function sdxFormCard(type, rid, top) {
   const base = rid && SDL.edits[rid] ? { ...SDL.edits[rid], _id: rid, ...(SDX.pre?._reopen ? SDX.pre : {}) } : { ...(SDX.pre || {}) };
   const isNew = !(rid && SDL.edits[rid]);
   const reopen = base._reopen;
   const secs = sdxSpec(type, base);
   return top(isNew ? "+" : "✎", `${isNew ? (type === "act" ? "Log" : type === "goals" ? "Edit" : "New") : reopen ? "Reopen" : "Edit"} ${SDX_TITLES[type]}`, reopen ? "Update anything that changed, then save to reopen it." : base.fromTip ? "From a hot tip. The tip moves to Won when you save." : base._dup ? "A clean copy: no candidates, no history." : "", "")
-    + `<form class="sdx-form" data-sdx-form="${type}" data-rid="${esc(rid || "")}" novalidate>${secs.map(([h, fs]) => `<fieldset><legend>${esc(h)}</legend><div class="sdx-fgrid">${fs.map((f) => sdxFieldHtml(f, base)).join("")}</div></fieldset>`).join("")}
+    + `<form class="sdx-form" data-sdx-form="${type}" data-rid="${esc(rid || "")}" novalidate>${secs.map(([h, fs]) => `${type === "nco" && h === "Notes" ? sdxNcoContactsHtml(base) : ""}<fieldset><legend>${esc(h)}</legend><div class="sdx-fgrid">${fs.map((f) => sdxFieldHtml(f, base)).join("")}</div></fieldset>`).join("")}
       <div class="sdx-formbar">${sdxBtn("Cancel", `data-sdx-cancel`, "ghost")}<button type="submit" class="sdx-btn is-primary">${reopen ? "Save and reopen" : isNew && type !== "goals" ? (type === "nco" ? "Create in Pipedrive" : type === "act" ? "Log it" : "Save " + SDX_TITLES[type]) : "Save changes"}</button></div></form>`;
 }
 function sdxCollect(form) {
@@ -10321,7 +10332,7 @@ document.addEventListener("click", async (e) => {
   if (t.closest("[data-sdx-awdisv]")) { SDX.awDis = !SDX.awDis; SDX.awAll = false; renderStaffing(); return; }
   const ar = t.closest("[data-sdx-awres]"); if (ar) { const id = "aw_" + ar.dataset.sdxAwres; try { await state.store.deleteStaffingEdit(id); delete SDL.edits[id]; if (!(SDL.a?.items || []).some((x) => SDL.edits["aw_" + x.id]?.status === "dismissed")) SDX.awDis = false; SD.data = null; renderStaffing(); toast("Restored", "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); } return; }
   const aa = sdxAwOn() && t.closest("[data-sdx-awadd]"); if (aa) { const x = (SDL.a?.items || []).find((y) => y.id === aa.dataset.sdxAwadd); if (!x) return; sdxOpenForm("tip", { company: sdxCoName(x.co), need: `Won a ${sdxMoneyShort(x.amt)} federal contract${x.desc ? ": " + x.desc.charAt(0) + x.desc.slice(1).toLowerCase() : ""}${x.start ? ` (starts ${sdDay(sdxD(x.start))})` : ""}`, source: `Contract award · ${x.sub || x.agency}`, owner: SDX_TEAM.find((n) => sdxFirst(n) === sdxFirst(sdxMe())) || SDX_TEAM[0], stage: "New", note0: x.url ? `Award record: ${x.url}` : "", _award: x.id }); return; }
-  const ad = t.closest("[data-sdx-awdis]"); if (ad) { const id = "aw_" + ad.dataset.sdxAwdis, rec = { type: "awd", status: "dismissed", by: sdxMe(), at: new Date().toISOString() }; try { await state.store.saveStaffingEdit(id, rec); SDL.edits[id] = rec; SD.data = null; renderStaffing(); toast("Dismissed", "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); } return; }
+  const ad = t.closest("[data-sdx-awdis]"); if (ad) { sdxAwDisOpen(ad); return; }
   if (t.closest("[data-sdx-awall]")) { SDX.awAll = !SDX.awAll; renderStaffing(); return; }
   const tf = t.closest("[data-sdx-tipf]"); if (tf) { SDX.tipF = tf.dataset.sdxTipf; if (tf.hasAttribute("data-sdx-tipgo")) { sdGo("tips"); return; } renderStaffing(); return; }
   const jf = t.closest("[data-sdx-jof]"); if (jf) { SDX.joF = jf.dataset.sdxJof; renderStaffing(); return; }
@@ -13151,3 +13162,166 @@ document.addEventListener("keydown", (e) => {
 });
 addEventListener("resize", () => { if (SV.pop) svPopClose(); });
 document.addEventListener("input", (e) => { const q = e.target?.matches?.("[data-sv-pfq]") ? lower(e.target.value) : null; if (q === null) return; $$("#sv-pop .sv-pfall .sv-pfo").forEach((o) => { o.hidden = q && !lower(o.textContent).includes(q); }); });
+
+/* ==========================================================================
+   Staffing desk add-ons: find an address on a map (OpenStreetMap, free), new company status + contacts,
+   hot tip → client (create in Pipedrive or merge), and a reason when dismissing a suggested lead.
+   ========================================================================== */
+const SDX_CO_STATUS = ["Prospect", "Lead", "New account"];
+const SDX_CO_ST_MAP = { Prospect: "Prospect", Lead: "New lead", "New account": "Active customer" };
+
+/* ---------- map picker (OpenStreetMap search + Leaflet map; free, with attribution) ---------- */
+const MAPX = { layer: null, map: null, marker: null, res: [], pick: null, field: "", form: null, busy: false, last: 0 };
+let mapxLib = null;
+function mapxLoad() {
+  if (window.L) return Promise.resolve(window.L);
+  return (mapxLib ||= new Promise((res, rej) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"; document.head.appendChild(css);
+    const sc = document.createElement("script"); sc.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"; sc.onload = () => res(window.L); sc.onerror = () => { mapxLib = null; rej(new Error("The map didn't load.")); }; document.head.appendChild(sc);
+  }));
+}
+function mapxAddr(r) {   // a clean US address from a search result
+  const a = r.address || {}, st = (a["ISO3166-2-lvl4"] || "").replace(/^US-/, "") || a.state || "";
+  const street = [a.house_number, a.road].filter(Boolean).join(" ") || a.pedestrian || a.industrial || "";
+  const city = a.city || a.town || a.village || a.hamlet || a.suburb || a.county || "";
+  const name = r.name && !street.includes(r.name) && r.name !== city ? r.name : "";
+  return { name, street, city, state: st.length === 2 ? st : Object.keys(US_STATES).find((k) => US_STATES[k] === st) || st, zip: a.postcode || "", lat: Number(r.lat), lon: Number(r.lon),
+    full: [street, city, [st.length === 2 ? st : "", a.postcode].filter(Boolean).join(" ")].filter(Boolean).join(", ") || r.display_name };
+}
+function mapxOpen(btn) {
+  const form = btn.closest("form"), field = btn.dataset.sdxMap; if (!form) return;
+  MAPX.form = form; MAPX.field = field; MAPX.pick = null; MAPX.res = [];
+  const val = (k) => form.querySelector(`[data-f="${k}"]`)?.value?.trim() || "";
+  const q = form.dataset.sdxForm === "nco" ? [val("name"), val("city"), val("state")].filter(Boolean).join(" ") : [val("client"), val(field)].filter(Boolean).join(" ");
+  mapxClose(true);
+  const l = document.createElement("div"); l.className = "mapx"; l.setAttribute("role", "dialog"); l.setAttribute("aria-modal", "true"); l.setAttribute("aria-label", "Find the address");
+  l.innerHTML = `<div class="mapx-card"><div class="mapx-h"><b>Find the address</b><button type="button" class="mapx-x" data-mapx-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div>
+    <form class="mapx-s" data-mapx-form><span>${svgI('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>', 16)}</span><input type="search" data-mapx-q value="${esc(q)}" placeholder="Company name, address or city" autocomplete="off" /><button type="submit" class="sdx-btn is-primary">Search</button></form>
+    <div class="mapx-b"><div class="mapx-list" data-mapx-list><p class="mapx-hint">Search for the company or its address.</p></div><div class="mapx-map" id="mapx-map"></div></div>
+    <div class="mapx-f"><span class="mapx-sel" data-mapx-sel></span><a class="sdx-btn is-ghost" data-mapx-g target="_blank" rel="noopener" hidden>${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open in Google Maps</a><button type="button" class="sdx-btn is-primary" data-mapx-use disabled>Use this address</button></div></div>`;
+  document.body.appendChild(l); MAPX.layer = l; requestAnimationFrame(() => l.classList.add("is-open"));
+  const inp = l.querySelector("[data-mapx-q]"); inp.focus(); inp.select();
+  mapxLoad().then((L) => {
+    if (MAPX.layer !== l) return;
+    MAPX.map = L.map("mapx-map", { zoomControl: true, attributionControl: true }).setView([42.33, -83.05], 9);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(MAPX.map);
+    setTimeout(() => MAPX.map?.invalidateSize(), 220);
+    if (q) mapxSearch(q);
+  }).catch((e) => { l.querySelector("#mapx-map").innerHTML = `<p class="mapx-hint">${esc(e.message)}</p>`; if (q) mapxSearch(q); });
+}
+function mapxClose(silent) {
+  const l = MAPX.layer; if (!l) return; MAPX.layer = null;
+  try { MAPX.map?.remove(); } catch {} MAPX.map = null; MAPX.marker = null;
+  l.classList.remove("is-open"); setTimeout(() => l.remove(), silent ? 0 : 200);
+}
+async function mapxSearch(q) {
+  q = String(q || "").trim(); const list = MAPX.layer?.querySelector("[data-mapx-list]"); if (!q || !list || MAPX.busy) return;
+  const wait = 1100 - (Date.now() - MAPX.last); if (wait > 0) await new Promise((r) => setTimeout(r, wait));   // OpenStreetMap asks for at most one search per second
+  MAPX.busy = true; MAPX.last = Date.now(); list.innerHTML = `<p class="mapx-hint">Searching…</p>`;
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=us&limit=8&q=${encodeURIComponent(q)}`, { headers: { "Accept-Language": "en" } });
+    MAPX.res = r.ok ? (await r.json()).map((x) => ({ ...mapxAddr(x), raw: x.display_name })) : [];
+  } catch { MAPX.res = null; }
+  MAPX.busy = false;
+  if (!MAPX.layer) return;
+  if (MAPX.res === null) { list.innerHTML = `<p class="mapx-hint">The map search didn't answer. Try again in a moment.</p>`; return; }
+  list.innerHTML = MAPX.res.length ? MAPX.res.map((x, i) => `<button type="button" class="mapx-r" data-mapx-r="${i}" style="--i:${i}">${svgI('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', 15)}<span><b>${esc(x.name || x.street || x.city)}</b><small>${esc(x.full)}</small></span></button>`).join("")
+    : `<p class="mapx-hint">Nothing found. Try the street address, or the company name with its city.</p>`;
+  if (MAPX.res.length) mapxSelect(0, true);
+}
+function mapxSelect(i, quiet) {
+  const x = MAPX.res?.[i]; if (!x || !MAPX.layer) return; MAPX.pick = x;
+  MAPX.layer.querySelectorAll(".mapx-r").forEach((b, j) => b.classList.toggle("is-on", j === i));
+  MAPX.layer.querySelector("[data-mapx-sel]").textContent = x.full;
+  const g = MAPX.layer.querySelector("[data-mapx-g]"); g.hidden = false; g.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([x.name, x.full].filter(Boolean).join(", "))}`;
+  MAPX.layer.querySelector("[data-mapx-use]").disabled = false;
+  if (MAPX.map && window.L && Number.isFinite(x.lat)) { MAPX.map.setView([x.lat, x.lon], 16, { animate: !quiet }); if (MAPX.marker) MAPX.marker.setLatLng([x.lat, x.lon]); else MAPX.marker = window.L.circleMarker([x.lat, x.lon], { radius: 9, color: "#0A1E3F", weight: 3, fillColor: "#2F6FE4", fillOpacity: .9 }).addTo(MAPX.map); }
+}
+function mapxUse() {
+  const x = MAPX.pick, form = MAPX.form; if (!x || !form) return;
+  const set = (k, v) => { const el = form.querySelector(`[data-f="${k}"]`); if (el && v != null) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.closest(".sdx-f")?.classList.remove("is-bad"); el.classList.add("is-filled"); setTimeout(() => el.classList.remove("is-filled"), 1200); } };
+  if (form.dataset.sdxForm === "nco") { set("address", [x.street, x.zip && !x.city ? x.zip : ""].filter(Boolean).join(" ") || x.full); set("city", x.city); set("state", x.state); if (x.zip) set("zip", x.zip); }
+  else set(MAPX.field, x.full);
+  mapxClose(); toast("Address added", "var(--s-done)");
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const mb = t.closest("[data-sdx-map]"); if (mb) { mapxOpen(mb); return; }
+  if (!MAPX.layer || !t.closest(".mapx")) return;
+  if (t.closest("[data-mapx-close]") || t === MAPX.layer) { mapxClose(); return; }
+  const r = t.closest("[data-mapx-r]"); if (r) { mapxSelect(Number(r.dataset.mapxR)); return; }
+  if (t.closest("[data-mapx-use]")) { mapxUse(); return; }
+});
+document.addEventListener("submit", (e) => { if (!e.target.matches?.("[data-mapx-form]")) return; e.preventDefault(); mapxSearch(e.target.querySelector("[data-mapx-q]").value); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && MAPX.layer) { e.stopImmediatePropagation(); e.preventDefault(); mapxClose(); } }, true);
+
+/* ---------- new client company: one contact, more on demand ---------- */
+const sdxRefreshCard = () => { renderStaffing(); if (SD.stack.length) sdOpen(SD.stack.at(-1), false); };
+const sdxConFields = (n) => [[`c${n}.name`, "Name", "text"], [`c${n}.title`, "Title", "text"], [`c${n}.email`, "Email", "email"], [`c${n}.phone`, "Phone", "tel"], [`c${n}.linkedin`, "LinkedIn profile", "url", { full: 1, ph: "https://www.linkedin.com/in/…" }]];
+function sdxConSet(n, r) {
+  return `<fieldset class="sdx-conset" data-sdx-conset="${n}"><legend>${n === 1 ? "Contact" : `Contact ${n}`}</legend>${n > 1 ? `<button type="button" class="sdx-conrm" data-sdx-conrm="${n}" aria-label="Remove contact ${n}">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 14)}</button>` : ""}<div class="sdx-fgrid">${sdxConFields(n).map((f) => sdxFieldHtml(f, r || {})).join("")}</div></fieldset>`;
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const ad = t.closest("[data-sdx-addcon]"); if (ad) { const form = ad.closest("form"), sets = form.querySelectorAll("[data-sdx-conset]"), n = Math.max(0, ...[...sets].map((s) => Number(s.dataset.sdxConset))) + 1; if (sets.length >= 10) return; ad.closest(".sdx-addcon").insertAdjacentHTML("beforebegin", sdxConSet(n)); form.querySelector(`[data-f="c${n}.name"]`)?.focus(); if (sets.length + 1 >= 10) ad.hidden = true; return; }
+  const rm = t.closest("[data-sdx-conrm]"); if (rm) { const form = rm.closest("form"); rm.closest("[data-sdx-conset]").remove(); const a = form.querySelector("[data-sdx-addcon]"); if (a) a.hidden = false; }
+});
+
+/* ---------- hot tip → client ---------- */
+function sdxTipClientHtml(r) {
+  if (r.client) return `<div class="sdx-box sdx-tipcl"><h4>Client</h4><p><span class="sdx-tipcl-ok">${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 14)}</span>${r.clientHow === "created" ? "Created in Pipedrive as" : "Merged into"} <button type="button" class="sd-colink" data-sd-open="co:${esc(sdxCoByName(r.client)?.id || "")}">${esc(r.client)}</button> <small class="sd-muted">· ${esc(sdxFirst(r.clientBy || ""))} ${esc(r.clientAt ? sdDay(new Date(r.clientAt)) : "")}</small></p></div>`;
+  if (!SDX.tipMove || SDX.tipMove !== r._id) return "";
+  const list = (SD.data?.co || []).filter((x) => x.name !== SD_NOCLIENT).sort((a, b) => a.name.localeCompare(b.name));
+  const guess = list.find((x) => sameName(x.name, r.company) || hbKey(x.name) === hbKey(r.company));
+  return `<div class="sdx-box sdx-tipmove"><h4>Move to clients</h4>
+    <div class="sdx-tipmove-g">
+      ${sdxCanNco() ? `<div class="sdx-tm-opt"><b>Create a new client</b><small>Opens the new client form with this tip's company and contact, and creates it in Pipedrive.</small>${sdxBtn("Create in Pipedrive", `data-sdx-tipnew="${esc(r._id)}"`, "primary")}</div>` : ""}
+      <div class="sdx-tm-opt"><b>Merge with an existing client</b><small>Adds this tip's contact and notes to a company that's already on the desk.</small>
+        <div class="sdx-tm-row">${sdxPickHtml("mergeTo", guess?.name || "")}${sdxBtn("Merge", `data-sdx-tipmerge="${esc(r._id)}"`, "ghost")}</div></div>
+    </div></div>`;
+}
+async function sdxTipMerge(tipId, box) {
+  const r = SDL.edits[tipId], to = box.querySelector('[data-f="mergeTo"]')?.value?.trim(); if (!r) return;
+  if (!to) { toast("Choose the client to merge into", "#E2632B"); return; }
+  const now = new Date().toISOString(), me = sdxMe();
+  try {
+    if (r.cname) { const cid = sdxId("con"), con = { type: "con", client: to, name: r.cname, role: r.ctitle || "", em: r.cemail || "", ph: r.cphone || "", fromTip: tipId, by: me, at: now, created: now }; await state.store.saveStaffingEdit(cid, con); SDL.edits[cid] = con; }
+    const notes = [...(r.notes || []), { t: `Merged into ${to}`, by: me, at: now }];
+    const up = { ...r, client: to, clientHow: "merged", clientBy: me, clientAt: now, stage: "Won", notes }; delete up._id;
+    await state.store.saveStaffingEdit(tipId, up); SDL.edits[tipId] = up; SDX.tipMove = ""; SD.data = null; sdxRefreshCard(); toast(`Merged into ${to}`, "var(--s-done)");
+  } catch (e) { console.error(e); toast("That didn't save.", "#E2632B"); }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const mv = t.closest("[data-sdx-tipmove]"); if (mv) { SDX.tipMove = SDX.tipMove === mv.dataset.sdxTipmove ? "" : mv.dataset.sdxTipmove; sdxRefreshCard(); setTimeout(() => $(".sdx-tipmove")?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 60); return; }
+  const nw = t.closest("[data-sdx-tipnew]"); if (nw) { const r = SDL.edits[nw.dataset.sdxTipnew]; if (!r) return; SDX.tipMove = ""; sdxOpenForm("nco", { name: r.company || "", status: "Lead", c1: { name: r.cname || "", title: r.ctitle || "", email: r.cemail || "", phone: r.cphone || "" }, notes: [r.need, ...(r.notes || []).map((n) => n.t)].filter(Boolean).join("\n").slice(0, 2000), fromTip: nw.dataset.sdxTipnew }); return; }
+  const mg = t.closest("[data-sdx-tipmerge]"); if (mg) { sdxTipMerge(mg.dataset.sdxTipmerge, mg.closest(".sdx-tipmove")); return; }
+});
+
+/* ---------- dismissing a suggested lead: why ---------- */
+const SDX_AW_WHY = ["Not a fit", "Already a client", "Outside our area", "Too small", "Other"];
+function sdxAwDisOpen(btn) {
+  $(".sdx-awwhy")?.remove();
+  const id = btn.dataset.sdxAwdis, card = btn.closest(".sdx-awc"); if (!card) return;
+  card.insertAdjacentHTML("beforeend", `<div class="sdx-awwhy" data-awwhy="${esc(id)}"><b>Why dismiss it?</b><div class="sdx-awwhy-c">${SDX_AW_WHY.map((w) => `<button type="button" data-awwhy-r="${esc(w)}">${esc(w)}</button>`).join("")}</div>
+    <textarea class="pf-in" rows="2" placeholder="Notes (optional)" data-awwhy-n maxlength="500"></textarea>
+    <div class="sdx-awwhy-a">${sdxBtn("Cancel", "data-awwhy-x", "ghost")}<button type="button" class="sdx-btn is-primary" data-awwhy-go disabled>Dismiss</button></div></div>`);
+  card.classList.add("has-why");
+}
+async function sdxAwDisSave(box) {
+  const id = "aw_" + box.dataset.awwhy, reason = box.querySelector("[data-awwhy-r].is-on")?.dataset.awwhyR || "", note = box.querySelector("[data-awwhy-n]").value.trim();
+  if (!reason) return;
+  const rec = { type: "awd", status: "dismissed", reason, note, by: sdxMe(), at: new Date().toISOString() };
+  try { await state.store.saveStaffingEdit(id, rec); SDL.edits[id] = rec; SD.data = null; renderStaffing(); toast("Dismissed", "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const box = t.closest(".sdx-awwhy");
+  if (box) {
+    const r = t.closest("[data-awwhy-r]"); if (r) { box.querySelectorAll("[data-awwhy-r]").forEach((x) => x.classList.toggle("is-on", x === r)); box.querySelector("[data-awwhy-go]").disabled = false; return; }
+    if (t.closest("[data-awwhy-x]")) { box.closest(".sdx-awc")?.classList.remove("has-why"); box.remove(); return; }
+    if (t.closest("[data-awwhy-go]")) { sdxAwDisSave(box); return; }
+    return;
+  }
+  if ($(".sdx-awwhy") && !t.closest("[data-sdx-awdis]")) { $(".sdx-awwhy").closest(".sdx-awc")?.classList.remove("has-why"); $(".sdx-awwhy").remove(); }
+});

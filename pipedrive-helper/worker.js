@@ -68,20 +68,22 @@ async function createCompany(b, user, isSuper, env) {
     const same = found.filter((o) => { const b = words(o.name); if (!a.length || !b.length) return false; const [sm, lg] = a.length <= b.length ? [a, b] : [b, a]; return sm.every((w) => lg.includes(w)); });
     if (same.length) return { dupes: same.map((o) => ({ id: o.id, name: o.name, owner: o.owner?.name || "", address: o.address || "" })) };
   }
-  const address = [b.address, b.city, b.state].map((x) => clean(x, 200)).filter(Boolean).join(", ");
+  const address = [b.address, b.city, [b.state, b.zip].map((x) => clean(x, 20)).filter(Boolean).join(" ")].map((x) => clean(x, 200)).filter(Boolean).join(", ");
   const org = (await pd(env, "POST", "/organizations", { name, owner_id: owner.id, ...(address ? { address } : {}) })).data;
   const people = [];
   for (const c of (Array.isArray(b.contacts) ? b.contacts : []).slice(0, 10)) {
     const pn = clean(c.name, 200); if (!pn) continue;
     const em = clean(c.email, 200), ph = clean(c.phone, 60);
     const p = (await pd(env, "POST", "/persons", { name: pn, org_id: org.id, owner_id: owner.id, ...(em ? { email: [{ value: em, primary: true, label: "work" }] } : {}), ...(ph ? { phone: [{ value: ph, primary: true, label: "work" }] } : {}) })).data;
-    people.push({ id: p.id, name: pn, title: clean(c.title, 200) });
+    people.push({ id: p.id, name: pn, title: clean(c.title, 200), linkedin: clean(c.linkedin, 300) });
   }
   // phone, website, contact titles and notes go into one note pinned to the company
   const lines = [];
+  if (b.status) lines.push(`Status: ${clean(b.status, 40)}`);
   if (b.phone) lines.push(`Phone: ${clean(b.phone, 60)}`);
   if (b.website) lines.push(`Website: ${clean(b.website, 300)}`);
-  for (const p of people) if (p.title) lines.push(`${p.name}: ${p.title}`);
+  if (b.linkedin) lines.push(`LinkedIn: ${clean(b.linkedin, 300)}`);
+  for (const p of people) if (p.title || p.linkedin) lines.push(`${p.name}: ${[p.title, p.linkedin].filter(Boolean).join(" · ")}`);
   if (b.notes) lines.push("", clean(b.notes, 4000));
   lines.push("", `Added from the HRA Dashboard by ${user.email}`);
   await pd(env, "POST", "/notes", { org_id: org.id, content: lines.map((l) => esc(l)).join("<br>"), pinned_to_organization_flag: 1 }).catch(() => null);
