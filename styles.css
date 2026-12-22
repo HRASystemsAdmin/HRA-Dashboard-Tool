@@ -6807,3 +6807,45 @@ body.sv-lock { overflow: hidden; }
 .mapx-fr > span { grid-row: span 2; display: grid; place-items: center; color: #8A99AF; } .mapx-fr.is-on > span { color: #1E9E57; }
 .mapx-fr small { font-size: 11px; font-weight: 700; color: #8A99AF; text-transform: uppercase; letter-spacing: .05em; } .mapx-fr b { font-size: 13.5px; color: #0B1B33; overflow-wrap: anywhere; }
 @media (max-width: 760px) { .mapx-g { grid-template-columns: 1fr; } }
+
+/* ---------- Staffing desk pages in the left menu (Dec 22) ---------- */
+.rail-subnav { display: flex; flex-direction: column; gap: 1px; margin: -2px 0 6px 62px; padding-left: 12px; border-left: 1px solid rgba(255,255,255,.14); animation: sdnIn .32s var(--ease-out) both; }
+.rail-subitem { position: relative; border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: 8px; font: 500 13px var(--body); color: rgba(255,255,255,.6); cursor: pointer; white-space: nowrap; transition: color .18s, background .18s; }
+.rail-subitem:hover { color: #fff; background: rgba(255,255,255,.06); }
+.rail-subitem.is-on { color: #fff; background: rgba(255,255,255,.1); }
+.rail-subitem.is-on::before { content: ""; position: absolute; left: -13px; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: #FFB088; }
+.rail-subitem:focus-visible { outline: 2px solid #FFB088; outline-offset: 1px; }
+html.rail-collapsed .rail-subnav { display: none; }
+@keyframes sdnIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.sdn-mtabs { display: none; }
+html.rail-collapsed .sdn-mtabs { display: flex; }
+@media (max-width: 760px) { .rail-subnav { display: none; } .sdn-mtabs { display: flex; } }
+.sdn-viewbtn { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.sdn-sec + .sdn-sec { margin-top: 34px; }
+.sdn-h { font: 600 17px var(--display, var(--body)); color: var(--ink); margin: 0 0 12px; letter-spacing: -.01em; scroll-margin-top: 90px; }
+.sdn-sec { scroll-margin-top: 90px; }
+.sdn-sel { width: auto; min-width: 150px; height: 38px; padding: 0 10px; }
+.sdn-cts { padding: 6px 18px 14px; }
+.sdn-letter { margin: 16px 0 4px; font: 700 12px var(--body); letter-spacing: .08em; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.sdn-ct { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); animation: sdnIn .3s var(--ease-out) both; }
+.sdn-ct:last-child { border-bottom: 0; }
+.sdn-ct-t { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.sdn-ct-t b { font-size: 14px; }
+.sdn-ct-t small { color: var(--muted); font-size: 12.5px; }
+.sdn-ct-l { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); }
+.sdn-ct-l a { color: var(--blue, #2563eb); text-decoration: none; }
+.sdn-ct-l a:hover { text-decoration: underline; }
+.sdn-last { color: var(--s-done, #0E9F7E); }
+.sdn-ct-a { display: flex; gap: 8px; }
+.sdn-ct-a .sdx-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.sdn-ct-a .sdx-btn[disabled] { opacity: .4; cursor: not-allowed; }
+@media (max-width: 640px) { .sdn-ct { grid-template-columns: auto 1fr; } .sdn-ct-a { grid-column: 1 / -1; } }
+#sdn-callbox { position: fixed; right: 24px; bottom: 24px; z-index: 10030; width: min(360px, calc(100vw - 32px)); background: var(--card, #fff); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 24px 60px -24px rgba(0,25,70,.45); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; opacity: 0; transform: translateY(10px); transition: opacity .2s, transform .28s var(--ease-out); }
+#sdn-callbox.is-in { opacity: 1; transform: none; }
+body.has-viewas #sdn-callbox { bottom: 84px; }
+.sdn-cb-h { display: grid; grid-template-columns: 1fr auto; align-items: start; }
+.sdn-cb-h small { grid-column: 1; color: var(--muted); font-size: 12.5px; }
+.sdn-cb-x { grid-row: 1 / span 2; grid-column: 2; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 4px; border-radius: 6px; }
+.sdn-cb-x:hover { color: var(--ink); background: var(--line); }
+.sdn-cb-r { display: flex; gap: 6px; flex-wrap: wrap; }
+.sdn-cb-a { display: flex; justify-content: flex-end; gap: 8px; }

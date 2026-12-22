@@ -683,8 +683,23 @@ function setViewAs(v) {
   if (state.authUser) handleUser(state.authUser);
   if (!v) toast("Back to your own view", "var(--s-done)");
 }
+let DESKVIEW = false; try { DESKVIEW = sessionStorage.getItem("hra_deskview") === "1"; } catch {}
+function setDeskView(on) {   // super admins: see the Staffing desk exactly as Ryan and John do
+  if (state.realOwner) { SD.tab = "overview"; setViewAs(on ? "staff" : ""); if (!on) setTimeout(() => setTool("staffing"), 0); return; }
+  DESKVIEW = Boolean(on); try { on ? sessionStorage.setItem("hra_deskview", "1") : sessionStorage.removeItem("hra_deskview"); } catch {}
+  SD.tab = "overview";
+  if (state.authUser) handleUser(state.authUser);
+  if (!on) { setTimeout(() => setTool("staffing"), 0); toast("Back to your own view", "var(--s-done)"); }
+}
+document.addEventListener("click", (e) => { const t = e.target instanceof Element && e.target.closest("[data-sdn-view]"); if (!t) return; setDeskView(t.dataset.sdnView === "1"); });
 function renderViewAsBar() {
   let bar = $("#viewas-bar");
+  if (state.deskView) {
+    if (!bar) { bar = document.createElement("div"); bar.id = "viewas-bar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
+    document.body.classList.add("has-viewas");
+    bar.innerHTML = `<span class="va-dot"></span><span class="va-t">Viewing as <b>Staffing desk</b><small>What Ryan and John see. Anything you save is still saved as you.</small></span><button type="button" class="va-exit" data-sdn-view="0">Exit</button>`;
+    return;
+  }
   if (!VIEW_AS || !state.realOwner) { bar?.remove(); document.body.classList.remove("has-viewas"); return; }
   if (!bar) { bar = document.createElement("div"); bar.id = "viewas-bar"; bar.setAttribute("role", "status"); document.body.appendChild(bar); }
   document.body.classList.add("has-viewas");
@@ -721,10 +736,11 @@ function handleUser(u) {
   const isMember = isAdmin || (u.role ? true : MEMBERS.includes(email));
   state.realOwner = isAdmin && SUPERS.includes(email) && OWNERS.includes(email);
   const VA = state.realOwner ? VIEW_AS : "";
+  state.deskView = Boolean(DESKVIEW && !state.realOwner && isAdmin && SUPERS.includes(email));
   if (VA === "member") isAdmin = false;
 
   // Staffing desk people (config.js staffingDesk.users) who aren't on the team lists: they see only the Staffing desk.
-  if ((STAFF.includes(email) && !ADMINS.includes(email) && !MEMBERS.includes(email) && u.role !== "admin" && SDC.enabled !== false) || VA === "staff") {
+  if ((STAFF.includes(email) && !ADMINS.includes(email) && !MEMBERS.includes(email) && u.role !== "admin" && SDC.enabled !== false) || VA === "staff" || state.deskView) {
     state.user = { uid: u.uid, email, name: u.name || nameFromEmail(email) };
     state.user.baseName = state.user.name;
     state.isAdmin = false; state.isSuper = false; state.isOwner = false; state.staffOnly = true;
@@ -2539,6 +2555,7 @@ function setRailMore(open, quiet) {
 (() => { let v = "0"; try { v = localStorage.getItem("hra_rail_more") || "0"; } catch {} setRailMore(v === "1", true); })();
 
 function moveRailGlow() {
+  sdnSync();
   const active = $("#rail .rail-item.is-active"), glow = $("#rail .rail-glow");
   if (!active || !glow) return;
   const horizontal = getComputedStyle($("#rail")).flexDirection === "row";
@@ -2644,6 +2661,7 @@ function applyAccess() {
     const more = $("[data-rail-more]"); if (more) more.hidden = true;
     const h = $("#helper"); if (h) h.hidden = true;
   }
+  sdnRail();
   const oj = $("#pl-openjobs"); if (oj) oj.hidden = !state.isAdmin;
   if (currentTool && currentTool !== "super" && toolAccess(currentTool) === "hidden") setTool(firstOpenTool(), true);
   moveRailGlow();
@@ -9181,16 +9199,113 @@ const SD_I = {
 };
 
 /* ---------- render ---------- */
+/* ---------- Staffing desk pages in the left menu (Ryan and John; super admins through "Staffing desk view") ---------- */
+const SDN = [["leads", "Leads"], ["companies", "Companies"], ["contacts", "Contacts"], ["cands", "Candidates"], ["subacts", "Submittal activities"], ["starts", "Placements"], ["ends", "Ends"], ["docrep", "Documents / Reports"]];
+const SDN_ALL = [["overview", "Overview"], ...SDN, ["jobs", "Job orders"]];
+const SDN_MAP = { tips: "leads", pipeline: "leads", visits: "contacts", subs: "subacts", ivs: "subacts", docs: "docrep", reports: "docrep" };
+const SDN_SEC = { pipeline: "pipeline", visits: "visits", ivs: "ivs", reports: "reports" };
+const SDN_BACK = { leads: "tips", contacts: "visits", subacts: "subs", docrep: "docs" };
+function sdnRail() {
+  $$("#rail .rail-subnav").forEach((x) => x.remove());
+  if (!state.staffOnly) return;
+  const item = (k, l) => `<button type="button" class="rail-subitem" data-sdn="${k}"><span>${esc(l)}</span></button>`;
+  $('#rail [data-tool="staffing"]')?.insertAdjacentHTML("afterend", `<div class="rail-subnav" role="group" aria-label="Staffing desk pages">${SDN.map(([k, l]) => item(k, l)).join("")}</div>`);
+  const calc = $('#rail [data-tool="calc"]'); if (calc && !calc.hidden) calc.insertAdjacentHTML("afterend", `<div class="rail-subnav" role="group" aria-label="Margin calculator pages">${item("jobs", "Job orders")}</div>`);
+  sdnSync();
+}
+function sdnSync() { $$("#rail [data-sdn]").forEach((b) => { const on = currentTool === "staffing" && SD.tab === b.dataset.sdn; b.classList.toggle("is-on", on); b.setAttribute("aria-current", on ? "page" : "false"); }); }
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const sub = t.closest("[data-sdn]");
+  if (sub) { e.preventDefault(); const k = sub.dataset.sdn; SD.hist = []; SD.tab = k; SD.q = ""; SD.animate = true; if (currentTool !== "staffing") setTool("staffing"); else { renderStaffing(); moveRailGlow(); } window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" }); return; }
+  if (state.staffOnly && t.closest('#rail .rail-item[data-tool="staffing"]')) { SD.tab = "overview"; SD.hist = []; }
+}, true);
+
+/* Contacts: every contact from every company, like an agenda. Call opens Zoom Phone; Email adds the Pipedrive Bcc. */
+const SDN_CT = { q: "", co: "all", own: "all" };
+const SDN_RES = ["Answered", "Voicemail", "No answer"];
+function sdnContactRows() {
+  const out = [];
+  for (const c of SD.data?.co || []) { if (c.name === SD_NOCLIENT) continue; for (const p of c.contacts || []) out.push({ p, c }); }
+  return out.sort((a, b) => a.p.name.localeCompare(b.p.name));
+}
+function sdnLastCall(name, co) { return sdxRecs("act").filter((r) => r.kind === "call" && r.contact === name && (!r.client || r.client === co)).sort((a, b) => String(b.at || b.date).localeCompare(String(a.at || a.date)))[0]; }
+function sdnCtList() {
+  const q = SDN_CT.q.trim().toLowerCase();
+  const rows = sdnContactRows().filter(({ p, c }) => (SDN_CT.co === "all" || c.id === SDN_CT.co) && (SDN_CT.own === "all" || Object.values(c.owners || {}).some((o) => sdxFirst(o) === SDN_CT.own)) && (!q || `${p.name} ${p.role || ""} ${p.title || ""} ${p.em || ""} ${p.ph || ""} ${c.name}`.toLowerCase().includes(q)));
+  if (!rows.length) return `<p class="sd-empty">${sdnContactRows().length ? "No contacts match." : "No contacts yet. Run the Pipedrive sync, or add one."}</p>`;
+  let letter = "", html = "";
+  for (const { p, c } of rows) {
+    const L = (p.name[0] || "#").toUpperCase(); if (L !== letter) { letter = L; html += `<h4 class="sdn-letter">${esc(/[A-Z]/.test(L) ? L : "#")}</h4>`; }
+    const tel = sdxTel(p.ph), last = sdnLastCall(p.name, c.name), li = p.li || p.linkedin || "";
+    html += `<div class="sdn-ct">
+      <span class="sd-csel-av">${esc(initials(p.name))}</span>
+      <span class="sdn-ct-t"><b>${esc(p.name)}</b><small>${esc(p.role || (p.em || p.ph ? "" : p.title) || "")}${p.role || (!p.em && !p.ph && p.title) ? " · " : ""}<button type="button" class="sd-colink" data-sd-open="co:${esc(c.id)}">${esc(c.name)}</button></small>
+        <span class="sdn-ct-l">${p.em ? `<span>${esc(p.em)}</span>` : ""}${p.ph ? `<span>${esc(p.ph)}</span>` : ""}${li ? `<a href="${esc(/^https?:/i.test(li) ? li : "https://" + li)}" target="_blank" rel="noopener">LinkedIn</a>` : ""}${last ? `<span class="sdn-last">Last call ${esc(sdDay(sdxD(last.date)))} · ${esc(last.result || "Logged")}</span>` : ""}</span></span>
+      <span class="sdn-ct-a">${tel ? `<button type="button" class="sdx-btn" data-sdn-call="${esc(tel)}" data-name="${esc(p.name)}" data-co="${esc(c.name)}">${svgI('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>', 14)}Call</button>` : `<button type="button" class="sdx-btn" disabled title="No phone number">Call</button>`}${p.em ? `<a class="sdx-btn is-ghost" href="${esc(sdxMail(p.em, ""))}">${svgI(SD_I.send, 14)}Email</a>` : `<button type="button" class="sdx-btn is-ghost" disabled title="No email">Email</button>`}</span>
+    </div>`;
+  }
+  return html;
+}
+function sdxContacts() {
+  const all = sdnContactRows(), cos = [...new Map(all.map(({ c }) => [c.id, c.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  return `<section class="sdn-sec" id="sdn-contacts">
+    <div class="sd-tools"><span class="sd-muted">${all.length} contact${all.length === 1 ? "" : "s"}</span>
+      <div class="sdx-tools-r">
+        <select class="pf-in sdn-sel" data-sdn-f="co" aria-label="Company"><option value="all">All companies</option>${cos.map(([id, n]) => `<option value="${esc(id)}"${SDN_CT.co === id ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>
+        <select class="pf-in sdn-sel" data-sdn-f="own" aria-label="Owner"><option value="all">Everyone</option>${SDX_TEAM.map((n) => `<option value="${esc(sdxFirst(n))}"${SDN_CT.own === sdxFirst(n) ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>
+        <label class="sd-search">${svgI(SD_I.search, 16)}<input id="sdn-cq" type="search" placeholder="Search contacts…" value="${esc(SDN_CT.q)}" autocomplete="off" /></label>
+        ${sdxNew("con", "Add contact", {})}
+      </div></div>
+    <div class="sd-card sd-wide sdn-cts" id="sdn-ctlist">${sdnCtList()}</div>
+  </section>`;
+}
+document.addEventListener("input", (e) => { if (e.target.id !== "sdn-cq") return; SDN_CT.q = e.target.value; const l = $("#sdn-ctlist"); if (l) l.innerHTML = sdnCtList(); });
+document.addEventListener("change", (e) => { const f = e.target instanceof Element && e.target.closest("[data-sdn-f]"); if (!f) return; SDN_CT[f.dataset.sdnF] = f.value; const l = $("#sdn-ctlist"); if (l) l.innerHTML = sdnCtList(); });
+function sdnDial(tel) {   // Zoom Phone first; if Zoom doesn't open, the computer's phone app
+  let left = false; const onBlur = () => { left = true; };
+  window.addEventListener("blur", onBlur, { once: true });
+  const a = document.createElement("a"); a.href = "zoomphonecall://" + encodeURIComponent(tel); a.style.display = "none"; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => { window.removeEventListener("blur", onBlur); if (!left && document.hasFocus()) location.href = "tel:" + tel; }, 1500);
+}
+function sdnCallBox(name, co) {
+  $("#sdn-callbox")?.remove();
+  const box = document.createElement("div"); box.id = "sdn-callbox"; box.setAttribute("role", "dialog"); box.setAttribute("aria-label", "How did the call go?");
+  box.dataset.name = name; box.dataset.co = co;
+  box.innerHTML = `<div class="sdn-cb-h"><b>How did it go?</b><small>${esc(name)} · ${esc(co)}</small><button type="button" class="sdn-cb-x" data-sdn-cbx aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 16)}</button></div>
+    <div class="sdn-cb-r">${SDN_RES.map((r, i) => `<button type="button" class="sd-pbtn${i === 0 ? " is-on" : ""}" data-sdn-res="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+    <textarea class="pf-in" id="sdn-cb-note" rows="2" placeholder="Note"></textarea>
+    <div class="sdn-cb-a"><button type="button" class="sdx-btn is-ghost" data-sdn-cbx>Skip</button><button type="button" class="sdx-btn is-primary" data-sdn-cbsave>Log the call</button></div>`;
+  document.body.appendChild(box); requestAnimationFrame(() => box.classList.add("is-in"));
+}
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  const call = t.closest("[data-sdn-call]"); if (call) { sdnDial(call.dataset.sdnCall); setTimeout(() => sdnCallBox(call.dataset.name || "", call.dataset.co || ""), 400); return; }
+  const res = t.closest("[data-sdn-res]"); if (res) { $$("#sdn-callbox [data-sdn-res]").forEach((b) => b.classList.toggle("is-on", b === res)); return; }
+  if (t.closest("[data-sdn-cbx]")) { const b = $("#sdn-callbox"); b?.classList.remove("is-in"); setTimeout(() => b?.remove(), 200); return; }
+  const sv = t.closest("[data-sdn-cbsave]"); if (sv) {
+    const box = $("#sdn-callbox"); if (!box || sv.disabled) return; sv.disabled = true;
+    const me = sdxMe(), now = new Date().toISOString(), result = $("#sdn-callbox [data-sdn-res].is-on")?.dataset.sdnRes || "Answered", note = $("#sdn-cb-note")?.value.trim() || "";
+    const rec = { type: "act", kind: "call", n: 1, date: sdxToday(), who: SDX_TEAM.includes(me) ? me : me || SDX_TEAM[0], contact: box.dataset.name, client: box.dataset.co, result, note: [result, note].filter(Boolean).join(" · "), by: me, at: now, upBy: me, created: now };
+    const ok = await sdxPut(sdxId("act"), rec, "Call logged", null);
+    if (ok) { box.classList.remove("is-in"); setTimeout(() => box.remove(), 200); } else sv.disabled = false;
+  }
+});
+
 function renderStaffing() {
   const root = $("#sd-root"); if (!root || !sdCanSee()) return;
   if (!SDL.loaded) { if (!SD.data) root.innerHTML = `<div class="sd"><p class="sd-empty">Loading the Staffing desk…</p></div>`; sdLoadLive().then(() => { SD.data = null; renderStaffing(); }); if (!SD.data) return; }
   if (!SD.data) SD.data = SD.src !== "sample" && sdHasLive() ? sdLive(SDL.w, SDL.p) : sdSample();
+  let sdnWant = "";
+  if (state.staffOnly) { if (SDN_MAP[SD.tab]) { sdnWant = SDN_SEC[SD.tab] || ""; SD.tab = SDN_MAP[SD.tab]; } }
+  else if (SDN_BACK[SD.tab]) SD.tab = SDN_BACK[SD.tab];
   const v = sdView();
   const owners = [...new Set(SD.data.jobs.map((j) => j.owner))];
+  const sdnTitle = state.staffOnly && SD.tab !== "overview" ? (SDN_ALL.find(([k]) => k === SD.tab) || [, "Staffing desk"])[1] : "Staffing desk";
   const head = `
     <header class="sd-head">
       <div>
-        <h1 class="hero-title">Staffing desk</h1>
+        <h1 class="hero-title">${esc(sdnTitle)}</h1>
         
       </div>
       ${SD.data.live ? `<div class="sd-sample is-live" title="Read only. Pipedrive: Ryan's and John's deals. Workable: Staffing Services jobs and candidates."><span class="sd-pulse"></span>Live <small>Pipedrive ${esc(SD.data.syncedP ? hbAgo(SD.data.syncedP) : "not synced")} · Workable ${esc(SD.data.syncedW ? hbAgo(SD.data.syncedW) : "not synced")}</small>${state.isOwner ? `<button type="button" class="pf-link" data-sd-src="sample">Show sample</button>` : ""}</div>`
@@ -9206,16 +9321,20 @@ function renderStaffing() {
         ${ddHTML("sd-rec", { label: "Recruiter", value: SD.rec, options: [{ value: "all", label: "All" }, ...[...new Set(SD.data.subs.map((x) => x.by))].map((r) => ({ value: r, label: r }))] })}
         ${ddHTML("sd-service", { label: "Service", value: SD.service, options: [{ value: "all", label: "All" }, ...["Direct", "Contract", "Contract to hire", "RPO"].map((s) => ({ value: s, label: s }))] })}
         ${ddHTML("sd-period", { label: "", value: SD.period, align: "right", options: Object.entries(SD_PERIOD).map(([k, [l]]) => ({ value: k, label: l })) })}
-        <span class="sd-upd">${svgI(SD_I.clock, 14)}Updated ${SD.data.updated.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>
+        <span class="sd-upd">${svgI(SD_I.clock, 14)}Updated ${SD.data.updated.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>${state.staffOnly ? "" : `<button type="button" class="sdx-btn is-ghost sdn-viewbtn" data-sdn-view="1">${svgI('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', 15)}Staffing desk view</button>`}
       </div>
     </div>
-    <nav class="sd-tabs" role="tablist" aria-label="Staffing desk sections">
+    ${state.staffOnly ? `<nav class="sd-tabs sdn-mtabs" aria-label="Staffing desk pages">${SDN_ALL.map(([k, l]) => `<button type="button" class="sd-tab${SD.tab === k ? " is-on" : ""}" data-sdn="${k}">${esc(l)}</button>`).join("")}</nav>` : `<nav class="sd-tabs" role="tablist" aria-label="Staffing desk sections">
       ${SD_TABS.map(([k, l]) => `<button type="button" role="tab" class="sd-tab${SD.tab === k ? " is-on" : ""}" data-sd-tab="${k}" aria-selected="${SD.tab === k}">${l}${k === "subs" ? `<span class="sd-tcount">${v.subs.filter((s) => sdInPeriod(s.sent)).length}</span>` : k === "jobs" ? `<span class="sd-tcount">${v.jobs.filter((j) => j.status === "Open").length}</span>` : k === "tips" ? `<span class="sd-tcount">${sdxRecs("tip").filter(sdxTipOpen).length}</span>` : ""}</button>`).join("")}
-    </nav>${SD.hist.length ? `<button type="button" class="sdx-tback" data-sd-tback>${svgI('<path d="M15 6l-6 6 6 6"/>', 15)}Back to ${esc((SD_TABS.find(([k]) => k === SD.hist.at(-1)) || [, "previous"])[1])}</button>` : ""}`;
-  const body = { overview: sdOverview, tips: () => sdxTips(false), ends: sdxEnds, visits: sdxVisits, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, cands: sdCands, subs: sdSubs, ivs: sdIvs, starts: sdStarts, docs: sdDocs, reports: sdReports }[SD.tab](v);
+    </nav>`}${SD.hist.length ? `<button type="button" class="sdx-tback" data-sd-tback>${svgI('<path d="M15 6l-6 6 6 6"/>', 15)}Back to ${esc(([...SDN_ALL, ...SD_TABS].find(([k]) => k === (state.staffOnly ? SDN_MAP[SD.hist.at(-1)] || SD.hist.at(-1) : SD.hist.at(-1))) || [, "previous"])[1])}</button>` : ""}`;
+  const sec = (id, title, html) => `<section class="sdn-sec" id="sdn-${id}"><h2 class="sdn-h">${esc(title)}</h2>${html}</section>`;
+  const body = { leads: (x) => sec("tips", "Hot tips", sdxTips(false)) + sec("pipeline", "Pipeline", sdPipeline(x)), contacts: (x) => sdxContacts(x) + sec("visits", "Client visits", sdxVisits(x)), subacts: (x) => sec("subs", "Submittals", sdSubs(x)) + sec("ivs", "Interviews", sdIvs(x)), docrep: (x) => sec("docs", "Documents", sdDocs(x)) + sec("reports", "Reports", sdReports(x)),
+    overview: sdOverview, tips: () => sdxTips(false), ends: sdxEnds, visits: sdxVisits, pipeline: sdPipeline, companies: sdCompanies, jobs: sdJobs, cands: sdCands, subs: sdSubs, ivs: sdIvs, starts: sdStarts, docs: sdDocs, reports: sdReports }[SD.tab](v);
   root.innerHTML = `<div class="sd${SD.animate ? " is-anim" : ""}">${head}<div class="sd-body" data-sd-body="${SD.tab}">${body}</div></div>`;
   if (SD.animate) sdCountUp(root);
   SD.animate = false;
+  sdnSync();
+  if (sdnWant) requestAnimationFrame(() => $("#sdn-" + sdnWant)?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" }));
 }
 function sdCountUp(root) {
   if (reduceMotion) return;
@@ -10119,7 +10238,7 @@ const sdxOwnerMe = () => {   // the Pipedrive owner this person is (by email, so
   const em = String(state.user?.email || "").toLowerCase(), hit = Object.entries(SDX_OWNER_EMAILS).find(([, e]) => e && e.toLowerCase() === em);
   return hit ? hit[0] : SDX_TEAM.includes(sdxMe()) ? sdxMe() : "";
 };
-const sdxCanNco = () => state.isOwner || (SDL.edits.nco_share?.on === true && (Boolean(sdxOwnerMe()) || (state.realOwner && VIEW_AS === "staff")));   // experimental: Super J admin only until shared from Super J admin
+const sdxCanNco = () => state.isOwner || (SDL.edits.nco_share?.on === true && (Boolean(sdxOwnerMe()) || (state.realOwner && VIEW_AS === "staff") || state.deskView));   // experimental: Super J admin only until shared from Super J admin
 async function sdxNcoSubmit(form, v) {
   if (!sdxCanNco()) return;
   if (!PD_HELPER) { toast("The Pipedrive helper isn't set up yet (config.js → pipedriveHelper).", "#E2632B"); return; }
@@ -10475,7 +10594,7 @@ function calcDirect(D, d) {
    they live in Firestore calc/data, loaded from the workbook by the Super J admin ("Update rates").
    ========================================================================== */
 const CALC_USERS = (CFG.calc?.users || ["rszymanski@hunterrecruitment.net"]).map((e) => e.toLowerCase());
-const calcCanSee = () => Boolean(state.user) && (state.isOwner || CALC_USERS.includes(String(state.user.email || "").toLowerCase()) || (state.realOwner && VIEW_AS === "staff") || (state.isSuper && !state.staffOnly && !sjHidden("calc")));
+const calcCanSee = () => Boolean(state.user) && (state.isOwner || CALC_USERS.includes(String(state.user.email || "").toLowerCase()) || (state.realOwner && VIEW_AS === "staff") || state.deskView || (state.isSuper && !state.staffOnly && !sjHidden("calc")));
 const CALC_KEY = "hra_calc_v1";
 const CALC_DEF = { state: "Michigan", role: "Engineering / Professional", title: "Controls Engineer", client: "", pay: 40, reg: 40, ot: 0, weeks: 13, other: 0, vms: 0, method: "State build", broker: "", proposed: "", startCost: "", payDays: 15, ladder: [0.2, 0.25, 0.3, 0.35, 0.4] };
 const CALC_DH_DEF = { position: "Controls Engineer", payType: "Salary", base: 115000, fee: 0.2, window: 30, offer: 105000, hours: 600, r1: "", r2: "" };
