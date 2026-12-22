@@ -8,7 +8,7 @@ name: Workable sync
 
 on:
   schedule:
-    - cron: "7,37 11-23 * * 1-5"   # UTC: 11:07–23:37 = about 6am–7pm Eastern
+    - cron: "12,42 11-23 * * 1-5"   # UTC: 11:07–23:37 = about 6am–7pm Eastern
   workflow_dispatch:
     inputs:
       mode:
