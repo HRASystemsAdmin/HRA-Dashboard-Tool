@@ -209,6 +209,9 @@ function createDemoStore() {
     async saveNeeds(data) { localStorage.setItem("hra_demo_needs", JSON.stringify(data)); },
     // Hours bank (demo)
     async getHoursBank() { try { return JSON.parse(localStorage.getItem("hra_demo_hours") || "null") || {}; } catch { return {}; } },
+    async getHbSched() { try { return { plan: JSON.parse(localStorage.getItem("hra_demo_hbs_plan") || "null"), off: JSON.parse(localStorage.getItem("hra_demo_hbs_off") || "null") }; } catch { return {}; } },
+    async saveHbPlan(d) { localStorage.setItem("hra_demo_hbs_plan", JSON.stringify(d)); },
+    async saveHbOff(d) { localStorage.setItem("hra_demo_hbs_off", JSON.stringify(d)); },
     async saveHoursBank(part) { const cur = JSON.parse(localStorage.getItem("hra_demo_hours") || "{}"); localStorage.setItem("hra_demo_hours", JSON.stringify({ ...cur, ...part })); },
     // Video call (demo: two tabs of the same browser talk through BroadcastChannel)
     async callJoin(code, me, isNew) { const k = "hra_demo_call_" + code; const r = JSON.parse(localStorage.getItem(k) || "null"); if (!r && !isNew) throw { code: "missing" }; const peers = Object.fromEntries(Object.entries(r?.peers || {}).filter(([, p]) => Date.now() - new Date(p.at).getTime() < 75000)); if (!peers[me.id] && Object.keys(peers).length >= 2) throw { code: "full" }; peers[me.id] = { name: me.name, uid: me.uid, at: new Date().toISOString() }; localStorage.setItem(k, JSON.stringify({ ...(r || { createdAt: new Date().toISOString() }), peers })); new BroadcastChannel("hra-call-" + code).postMessage({ kind: "room" }); },
@@ -508,6 +511,12 @@ async function createFirebaseStore() {
       const [a, b, l] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "hours_bank", "main")), fsMod.getDoc(fsMod.doc(db, "hours_bank", "manual")), fsMod.getDoc(fsMod.doc(db, "hours_bank", "live")).catch(() => null)]);
       return { main: a.exists() ? a.data() : null, manual: b.exists() ? b.data() : null, live: l?.exists() ? l.data() : null };
     },
+    async getHbSched() {
+      const [a, b] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "hb_sched", "plan")), fsMod.getDoc(fsMod.doc(db, "hb_sched", "timeoff"))]);
+      return { plan: a.exists() ? a.data() : null, off: b.exists() ? b.data() : null };
+    },
+    saveHbPlan(d) { return fsMod.setDoc(fsMod.doc(db, "hb_sched", "plan"), d); },
+    saveHbOff(d) { return fsMod.setDoc(fsMod.doc(db, "hb_sched", "timeoff"), d); },
     async saveHoursBank(part) {
       if (part.main) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "main"), part.main);
       if (part.manual) await fsMod.setDoc(fsMod.doc(db, "hours_bank", "manual"), part.manual);
@@ -10948,10 +10957,28 @@ function hbParseSchedule(wb, today = new Date()) {
       cl.team = team;
     }
   }
+  // Team block (Team Member · Training · PTO · Can Work · Scheduled) and the staffing totals under it
+  const crew = []; let staff = null;
+  if (tab) {
+    const hdr = tab.getRow(1); const cx = {}; for (let c = 25; c <= 40; c++) { const h = String(hbVal(hdr.getCell(c)) ?? "").trim(); if (h && !cx[h]) cx[h] = c; }
+    const cTm = cx["Team Member"] || 29, cTr = cx["Training"] || cTm + 1;
+    const cPto = Object.entries(cx).find(([h]) => /^pto/i.test(h))?.[1] || cTm + 2, cCan = Object.entries(cx).find(([h]) => /^can work/i.test(h))?.[1] || cTm + 3, cSch = cx["Hours Scheduled"] || cTm + 5;
+    const LAB = { avail: /^available staff/i, need: /^hours needing/i, remain: /^remaining need/i, notUsed: /not used for client/i, total: /^total hours scheduled/i, us: /^us contractors/i, php: /^php team/i };
+    for (let r = 2; r <= Math.min(tab.rowCount, 520); r++) {
+      const n = String(hbVal(tab.getRow(r).getCell(cTm)) ?? "").trim(); if (!n) continue;
+      if (LAB.avail.test(n)) {
+        staff = {};
+        for (let k = r; k < r + 14; k++) { const l = String(hbVal(tab.getRow(k).getCell(cTm)) ?? "").trim(); for (const [key, re] of Object.entries(LAB)) if (re.test(l) && staff[key] == null) staff[key] = hbNum(hbVal(tab.getRow(k).getCell(cTr))); }
+        break;
+      }
+      crew.push({ who: n, train: hbNum(hbVal(tab.getRow(r).getCell(cTr))), pto: hbNum(hbVal(tab.getRow(r).getCell(cPto))), can: hbNum(hbVal(tab.getRow(r).getCell(cCan))), sched: hbNum(hbVal(tab.getRow(r).getCell(cSch))) });
+      if (crew.length > 120) break;
+    }
+  }
   // Full team (Master List) so anyone can be scheduled, not only people already on a client.
   const team = []; const tn = wb.worksheets.find((w) => /team names/i.test(w.name));
   if (tn) for (let r = 2; r <= Math.min(tn.rowCount, 400); r++) { const n = String(hbVal(tn.getRow(r).getCell(1)) ?? "").trim(); if (!n) break; if (!team.includes(n)) team.push(n); }
-  return { clients: out, week: cur ? hbIso(cur.d) : "", weekLabel: cur?.label || "", team };
+  return { clients: out, week: cur ? hbIso(cur.d) : "", weekLabel: cur?.label || "", team, crew, staff };
 }
 function hbParseOps(wb) {
   const dated = wb.worksheets.map((w) => ({ w, d: hbWeekDate(w.name) })).filter((x) => x.d).sort((a, b) => b.d - a.d);
@@ -11010,7 +11037,7 @@ function renderHours() {
   const root = $("#hb-root"); if (!root) return;
   const D = HB.data;
   const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1></div>
-    ${D && !HB.imp ? `<div class="hb-headr"><button type="button" class="btn btn-ghost hb-svbtn" data-sv-open>${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 16)}Simple view</button><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hb-import>${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/>', 16)}Update from spreadsheets</button></div>` : ""}</header>`;
+    ${D && !HB.imp ? `<div class="hb-headr"><button type="button" class="btn btn-ghost hb-svbtn" data-sv-open>${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 16)}Simple view</button><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hbo-open>${svgI('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M9 14.5h2M13 14.5h2M9 17.5h2"/>', 16)}Time off &amp; holidays</button></div>` : ""}</header>`;
   if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
   if (HB.liveSetup && !state.isOwner) HB.liveSetup = false;   // the setup (IDs and link) is for the Super J admin only
   if (HB.liveSetup) { root.innerHTML = `<div class="sd hb">${head}${hbLiveSetupHtml()}</div>`; return; }
@@ -11018,12 +11045,66 @@ function renderHours() {
   const rows = D.clients.map((cl) => ({ cl, v: hbView(cl) }));
   const act = rows.filter((r) => r.cl.active);
   const k = { active: act.length, week: act.reduce((a, r) => a + (r.cl.thisWeek || 0), 0), over: act.filter((r) => r.v.status === "over").length, low: act.filter((r) => r.v.status === "low").length, ending: rows.filter((r) => r.v.daysToEnd != null && r.v.daysToEnd >= 0 && r.v.daysToEnd <= 30).length };
-  const kpi = (n, l) => `<div class="sd-kpi hb-kpi"><b>${n}</b><span>${l}</span></div>`;
+  const kpi = (n, l, key) => key ? `<button type="button" class="sd-kpi hb-kpi is-btn${HB.kpi === key ? " is-on" : ""}" data-hb-kpi="${key}" aria-expanded="${HB.kpi === key}"><b>${n}</b><span>${l}</span>${svgI('<path d="M6 9l6 6 6-6"/>', 14)}</button>` : `<div class="sd-kpi hb-kpi"><b>${n}</b><span>${l}</span></div>`;
   root.innerHTML = `<div class="sd hb">${head}
-    <section class="sd-kpis">${kpi(k.active, "Active clients", "active")}${kpi(hbH(k.week), "Hours scheduled this week", "active")}${kpi(k.over, "Over their hours", "over")}${kpi(k.low, "Under 2 weeks left", "low")}${kpi(k.ending, "Minimum term ends ≤ 30 days", "all")}</section>
+    <section class="sd-kpis">${kpi(k.active, "Active clients")}${kpi(hbH(k.week), "Hours scheduled this week")}${kpi(k.over, "Over their hours", "over")}${kpi(k.low, "Under 2 weeks left", "low")}${kpi(k.ending, "Minimum term ends ≤ 30 days")}</section>
+    ${HB.kpi ? hbKpiListHtml(rows) : ""}
+    <section class="hb-bal" id="hb-bal">${hbBalHtml()}</section>
     ${hbsHtml()}
   </div>`;
 }
+/* KPI lists: click "Over their hours" or "Under 2 weeks left" to see exactly which clients */
+function hbKpiListHtml(rows) {
+  const k = HB.kpi, list = rows.filter((r) => r.cl.active && r.v.status === k).sort((a, b) => k === "over" ? a.cl.left - b.cl.left : (a.v.weeksLeft ?? 99) - (b.v.weeksLeft ?? 99));
+  const t = k === "over" ? "Over their hours" : "Under 2 weeks left";
+  return `<section class="sd-card hb-kl" aria-label="${t}"><div class="hb-kl-h"><b>${t}</b><small>${list.length} client${list.length === 1 ? "" : "s"}</small><button type="button" class="hb-kl-x" data-hb-kpi="" aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 15)}</button></div>
+    ${list.length ? `<div class="hb-kl-l">${list.map((r, i) => `<button type="button" class="hb-kl-r is-${k}" data-hb-open="${esc(r.cl.key)}" style="--i:${i}"><span class="hb-kl-n">${esc(r.cl.name)}</span><span class="hb-kl-v"><b>${hbH(r.cl.left)} h</b> left</span><span class="hb-kl-w">${r.v.pace ? `${hbH(r.v.pace)} h/week` : "No weekly hours"}${r.v.weeksLeft != null && r.v.weeksLeft >= 0 ? ` · ${hbH(Math.round(r.v.weeksLeft * 10) / 10)} week${r.v.weeksLeft === 1 ? "" : "s"} left` : ""}</span>${svgI('<path d="M9 6l6 6-6 6"/>', 14)}</button>`).join("")}</div>` : `<p class="sd-empty">None right now.</p>`}
+  </section>`;
+}
+/* Staffing balance for the week picked in the Scheduler (the same totals as the Schedule Maker's week tab) */
+function hbsTrainFor(who) { const c = (HB.data?.crew || []).find((x) => hbsSamePerson(x.who, who)); return c ? Number(c.train) || 0 : 0; }
+function hbsRoleOf(who, ck) {
+  const cl = HB.data.clients.find((c) => c.key === ck); const t = cl?.team?.find((x) => x.who === who);
+  if (t) return t.role;
+  for (const c of HB.data.clients) { const x = (c.team || []).find((y) => y.who === who); if (x) return x.role; }
+  return "";
+}
+function hbsBalance(wk) {
+  const D = HB.data; if (!D) return null;
+  hbsLoad();
+  const isSheetWeek = wk === D.week && D.staff;
+  const onTeam = (who) => D.clients.some((c) => (c.team || []).some((t) => hbsSamePerson(t.who, who) && t.h > 0));
+  // people the sheet keeps at 40 h PTO and on no client (managers) aren't scheduled, so they don't add hours
+  const crew = D.crew?.length ? D.crew.filter((c) => !(Number(c.pto) >= 40 && !onTeam(c.who))).map((c) => c.who) : hbsPeople().map((p) => p.who);
+  const need = D.staff?.need ?? hbsActive().reduce((a, c) => a + (Number(c.weeklyAvg) || 0), 0);
+  if (isSheetWeek) { const x = D.staff; return { wk, sheet: true, avail: x.avail ?? 0, need: x.need ?? need, remain: x.remain ?? ((x.avail ?? 0) - (x.need ?? need)), notUsed: x.notUsed ?? 0, total: x.total ?? 0, us: x.us ?? 0, php: x.php ?? 0 }; }
+  let avail = 0, notUsed = 0;
+  for (const who of crew) { const tr = hbsTrainFor(who), pto = hbsPtoFor(who, wk).h; avail += Math.max(0, 40 - tr - pto); notUsed += Math.min(40, tr + pto); }
+  let total = 0, us = 0, php = 0;
+  for (const [ck, ppl] of Object.entries(hbsWeekPlan(wk))) for (const [who, h] of Object.entries(ppl)) { const n = Number(h) || 0; if (!n) continue; total += n; const role = hbsRoleOf(who, ck); if (/^us contractor/i.test(role)) us += n; if (/php|coordinator/i.test(role)) php += n; }
+  const r1 = (x) => Math.round(x * 10) / 10;
+  return { wk, sheet: false, avail: r1(avail), need: r1(need), remain: r1(avail - need), notUsed: r1(notUsed), total: r1(total), us: r1(us), php: r1(php) };
+}
+function hbBalHtml() {
+  const b = hbsBalance(HBS.week || hbsCur()); if (!b) return "";
+  const tight = b.need * 0.05, lots = b.need * 0.2;
+  const st = b.remain < 0 ? "bad" : b.remain < tight || b.remain > lots ? "warn" : "good";
+  const msg = b.remain < 0 ? `Not enough staff hours · short ${hbH(-b.remain)} h` : b.remain > lots ? `More staff hours than needed · ${hbH(b.remain)} h extra` : b.remain < tight ? `Just enough · only ${hbH(b.remain)} h to spare` : `Balanced · ${hbH(b.remain)} h to spare`;
+  const sgn = (x) => (x > 0 ? "+" : "") + hbH(x);
+  const cell = (l, v, cls = "") => `<div class="hb-bal-c${cls}"><b>${v}</b><span>${l}</span></div>`;
+  return `<div class="hb-bal-in is-${st}">
+      <div class="hb-bal-s"><span class="hb-bal-dot"></span><span><b>${esc(msg)}</b><small>Week of ${esc(hbDay(b.wk))}${b.sheet ? " · from the Schedule Maker" : " · from the Scheduler plan"}</small></span></div>
+      <div class="hb-bal-g">
+        ${cell("Available staff hours", hbH(b.avail), b.avail < b.need ? " is-bad" : " is-good")}
+        ${cell("Hours needing scheduled", hbH(b.need))}
+        ${cell("Remaining need (+/−)", sgn(b.remain), ` is-${st} is-key`)}
+        ${cell("Not used for client", hbH(b.notUsed))}
+        ${cell("Total hours scheduled", hbH(b.total))}
+        ${cell("US contractors", hbH(b.us))}
+        ${cell("PHP team", hbH(b.php))}
+      </div></div>`;
+}
+function hbBalRefresh() { const el = $("#hb-bal"); if (el) el.innerHTML = hbBalHtml(); }
 function hbImportHtml() {
   const im = HB.imp || {};
   const slot = (kind, title, sub, req) => { const s = im[kind] || {}; return `<label class="hb-drop${s.ok ? " is-ok" : ""}${s.error ? " is-err" : ""}">
@@ -11056,7 +11137,7 @@ async function hbSave(btn) {
   const s = HB.imp?.sched?.parsed; if (!s) return;
   btn.classList.add("is-loading"); btn.disabled = true;
   if (!HB.imp.ops?.ok && HB.data) { for (const c of s.clients) { const old = HB.data.clients.find((x) => x.key === c.key); if (old?.ops) c.ops = old.ops; } }   // keep earlier Operations dates if only the Schedule Maker was updated
-  const main = { clients: s.clients, team: s.team || [], week: s.week, weekLabel: s.weekLabel, schedFile: HB.imp.sched.name, opsFile: HB.imp.ops?.name || HB.data?.opsFile || "", opsTab: HB.imp.ops?.parsed?.tab || HB.data?.opsTab || "", importedAt: new Date().toISOString(), importedBy: state.user?.email || "" };
+  const main = { clients: s.clients, team: s.team || [], crew: s.crew || [], staff: s.staff || null, week: s.week, weekLabel: s.weekLabel, schedFile: HB.imp.sched.name, opsFile: HB.imp.ops?.name || HB.data?.opsFile || "", opsTab: HB.imp.ops?.parsed?.tab || HB.data?.opsTab || "", importedAt: new Date().toISOString(), importedBy: state.user?.email || "" };
   try { await state.store.saveHoursBank({ main }); HB.data = main; HB.imp = null; HBS.week = ""; renderHours(); toast(`HRA Scheduler updated: ${s.clients.filter((c) => c.active).length} active clients`, "var(--s-done)"); }
   catch (e) { console.error(e); btn.classList.remove("is-loading"); btn.disabled = false; toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
 }
@@ -11100,9 +11181,9 @@ async function hbLiveSync(btn) {
     const ExcelJS = await loadExcel(); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await bin.arrayBuffer());
     const parsed = hbParseSchedule(wb); if (parsed.error) throw new Error(parsed.error);
     if (HB.data) for (const c of parsed.clients) { const old = HB.data.clients.find((x) => x.key === c.key); if (old?.ops) c.ops = old.ops; }   // keep the Operations details
-    const main = { clients: parsed.clients, team: parsed.team || [], week: parsed.week, weekLabel: parsed.weekLabel, schedFile: item.name || "Schedule Maker", source: "live", fileModified: item.lastModifiedDateTime || "", fileModifiedBy: item.lastModifiedBy?.user?.displayName || "", opsFile: HB.data?.opsFile || "", opsTab: HB.data?.opsTab || "", importedAt: new Date().toISOString(), importedBy: state.user?.email || "" };
+    const main = { clients: parsed.clients, team: parsed.team || [], crew: parsed.crew || [], staff: parsed.staff || null, week: parsed.week, weekLabel: parsed.weekLabel, schedFile: item.name || "Schedule Maker", source: "live", fileModified: item.lastModifiedDateTime || "", fileModifiedBy: item.lastModifiedBy?.user?.displayName || "", opsFile: HB.data?.opsFile || "", opsTab: HB.data?.opsTab || "", importedAt: new Date().toISOString(), importedBy: state.user?.email || "" };
     await state.store.saveHoursBank({ main, live: { lastSync: main.importedAt, lastBy: state.user?.name || "", fileName: item.name || "" } });
-    HB.data = main; HB.imp = null; HBS.week = ""; HBS.pto = null; renderHours();
+    HB.data = main; HB.imp = null; HBS.week = ""; renderHours();
     toast(`Synced from ${item.name || "the live file"}: ${parsed.clients.filter((c) => c.active).length} active clients`, "var(--s-done)");
   } catch (e) { console.error(e); btn?.classList.remove("is-loading"); if (btn) btn.disabled = false; toast(hbMsError(e), "#E2632B"); }
 }
@@ -11202,7 +11283,7 @@ document.addEventListener("click", (e) => {
   const op = t.closest("[data-hb-open]"); if (op) { hbCard(op.dataset.hbOpen); return; }
   const sec = t.closest("[data-hb-sec]"); if (sec) { const k = sec.dataset.hbSec; HB.open[k] = !HB.open[k]; try { localStorage.setItem("hra_hb_open", JSON.stringify(HB.open)); } catch {} const el = sec.closest(".hb-sec"); el.classList.toggle("is-open", HB.open[k]); sec.setAttribute("aria-expanded", String(HB.open[k])); return; }
   const f = t.closest("[data-hb-f]"); if (f) { HB.f = f.dataset.hbF; if (f.classList.contains("sd-kpi")) { HB.open.clients = true; try { localStorage.setItem("hra_hb_open", JSON.stringify(HB.open)); } catch {} } renderHours(); return; }
-  if (t.closest("[data-hb-import]")) { HB.imp = {}; renderHours(); return; }
+  const kp = t.closest("[data-hb-kpi]"); if (kp) { const v = kp.dataset.hbKpi; HB.kpi = HB.kpi === v || !v ? "" : v; renderHours(); return; }
   if (t.closest("[data-hb-cancel]")) { HB.imp = null; renderHours(); return; }
   if (t.closest("[data-hb-save]")) { hbSave(t.closest("[data-hb-save]")); return; }
 });
@@ -11218,12 +11299,40 @@ const HBS = { week: "", plan: null, pto: null, addFor: "", addClient: false, new
 const HBS_KEY = "hra_hb_sched_v2";
 const HBS_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const hbsAdd = (iso, days) => { const d = new Date(iso + "T12:00"); d.setDate(d.getDate() + days); return hbIso(d); };
+// The current week = this calendar week (Monday), and the Scheduler shows it plus next week; more weeks only when added.
+const hbsCur = () => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return hbIso(d); };
+const hbsWeeks = () => { const c = hbsCur(), n = Math.max(0, Math.min(10, Number(HBS.extra) || 0)); return Array.from({ length: 2 + n }, (_, i) => hbsAdd(c, i * 7)); };
 function hbsLoad() {
-  if (!HBS.week) HBS.week = hbsAdd(HB.data.week, 7);
-  if (!HBS.plan) { let s = {}; try { s = JSON.parse(localStorage.getItem(HBS_KEY) || "{}"); } catch {} HBS.plan = s.plan || {}; }
-  if (!HBS.pto) HBS.pto = hbsSamplePto();
+  if (!HBS.plan) HBS.plan = {};
+  if (!HBS.off) HBS.off = [];
+  const wks = hbsWeeks(); if (!wks.includes(HBS.week)) HBS.week = wks[0];
 }
-function hbsSave() { try { localStorage.setItem(HBS_KEY, JSON.stringify({ plan: HBS.plan })); } catch {} }
+// Plans and time off are shared (Firestore), so Holly, Jeff and the admins all see the same schedule.
+async function hbsLoadShared(force) {
+  if ((HBS.shared && !force) || HBS.sharedLoading) return;
+  HBS.sharedLoading = true;
+  try {
+    const d = await state.store.getHbSched();
+    const pl = d?.plan || {}; HBS.plan = {}; HBS.touched = new Set();
+    for (const [w, m] of Object.entries(pl.weeks || {})) { if (w >= hbsAdd(hbsCur(), -14)) { HBS.plan[w] = m || {}; HBS.touched.add(w); } }
+    HBS.extra = Number(pl.extra) || 0; HBS.off = Array.isArray(d?.off?.items) ? d.off.items : [];
+    HBS.shared = true;
+  } catch (e) { console.warn("scheduler plan", e?.code || e); HBS.plan = HBS.plan || {}; HBS.off = HBS.off || []; HBS.shared = true; if (e?.code === "permission-denied") toast("The Scheduler can't load the shared plan. Publish the latest firestore.rules.", "#E2632B"); }
+  HBS.sharedLoading = false;
+  if (currentTool === "hours") renderHours();
+}
+let hbsSaveT = 0;
+function hbsSave() {
+  HBS.touched = HBS.touched || new Set(); HBS.touched.add(HBS.week);
+  clearTimeout(hbsSaveT);
+  hbsSaveT = setTimeout(async () => {
+    const weeks = {}; const min = hbsAdd(hbsCur(), -14);
+    for (const w of HBS.touched) if (w >= min && HBS.plan[w]) weeks[w] = HBS.plan[w];
+    try { await state.store.saveHbPlan({ weeks, extra: Number(HBS.extra) || 0, updatedAt: new Date().toISOString(), by: state.user?.name || "" }); }
+    catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "The plan didn't save. Publish the latest firestore.rules." : "The plan didn't save. Check your connection.", "#E2632B"); }
+  }, 700);
+  hbBalRefresh();
+}
 const hbsActive = () => HB.data.clients.filter((c) => c.active && !c.paused);
 function hbsPeople() {
   const m = new Map();
@@ -11231,27 +11340,18 @@ function hbsPeople() {
   for (const who of HB.data.team || []) if (!m.has(who)) m.set(who, 0);
   return [...m.entries()].map(([who, h]) => ({ who, h })).sort((a, b) => a.who.localeCompare(b.who));
 }
-// Example PTO (clearly labeled) chosen so next week shows one conflict and one PTO that still fits.
-function hbsSamplePto() {
-  const ppl = hbsPeople(); if (!ppl.length) return [];
-  const busy = ppl.slice().sort((a, b) => b.h - a.h), light = ppl.filter((p) => p.h > 0 && p.h <= 25).sort((a, b) => b.h - a.h);
-  const w1 = hbsAdd(HB.data.week, 7), xmas = "2026-12-21", ny = "2026-12-28";
-  const pick = (arr, i) => arr[i % Math.max(1, arr.length)]?.who;
-  const list = [
-    { who: pick(busy, 0), from: hbsAdd(w1, 0), to: hbsAdd(w1, 1), type: "Vacation" },             // busy person, 2 days → conflict
-    { who: pick(light, 0) || pick(busy, 3), from: hbsAdd(w1, 4), to: hbsAdd(w1, 4), type: "Sick day" },   // light person, 1 day → still fits
-    { who: pick(busy, 1), from: xmas, to: hbsAdd(xmas, 4), type: "Vacation" },
-    { who: pick(busy, 2), from: hbsAdd(xmas, 3), to: hbsAdd(xmas, 4), type: "Holiday PTO" },
-    { who: pick(light, 1) || pick(busy, 4), from: hbsAdd(ny, 0), to: hbsAdd(ny, 1), type: "Vacation" },
-    { who: pick(busy, 4), from: hbsAdd(w1, 21), to: hbsAdd(w1, 23), type: "Vacation" }
-  ];
-  return list.filter((p, i, a) => p.who && a.findIndex((q) => q.who === p.who && q.from === p.from) === i).map((p, i) => ({ id: "s" + i, hpd: 8, ...p }));
-}
+// Time off for a person in a week: holidays (everyone) + their time off from "Time off & holidays".
+// For the Schedule Maker's current week, the PTO typed in the sheet counts too (whichever is more).
 function hbsPtoFor(who, wk) {
   const days = [];
-  for (const p of HBS.pto) { if (p.who !== who) continue; for (let i = 0; i < 5; i++) { const d = hbsAdd(wk, i); if (d >= p.from && d <= p.to && !days.some((x) => x.i === i)) days.push({ i, d, h: Number(p.hpd) || 8, type: p.type }); } }
+  for (const p of HBS.off || []) {
+    if (p.kind !== "holiday" && !hbsSamePerson(p.who, who)) continue;
+    for (let i = 0; i < 5; i++) { const d = hbsAdd(wk, i); if (d < p.from || d > (p.to || p.from)) continue; const h = Math.min(8, Number(p.hpd) || 8); const ex = days.find((x) => x.i === i); if (ex) { if (h > ex.h) { ex.h = h; ex.type = p.type; } } else days.push({ i, d, h, type: p.kind === "holiday" ? (p.name || "Holiday") : p.type }); }
+  }
   days.sort((a, b) => a.i - b.i);
-  return { h: Math.min(40, days.reduce((a, x) => a + x.h, 0)), days };
+  let h = Math.min(40, days.reduce((a, x) => a + x.h, 0));
+  if (HB.data && wk === HB.data.week) { const c = (HB.data.crew || []).find((x) => hbsSamePerson(x.who, who)); if (c && c.pto > h) h = Math.min(40, c.pto); }
+  return { h, days };
 }
 const hbsDaysTxt = (days) => { if (!days.length) return ""; const idx = days.map((x) => x.i); const run = idx.every((v, k) => k === 0 || v === idx[k - 1] + 1); return run && idx.length > 1 ? `${HBS_DAYS[idx[0]]}–${HBS_DAYS[idx[idx.length - 1]]}` : idx.map((i) => HBS_DAYS[i]).join(", "); };
 function hbsWeekPlan(wk) {
@@ -11259,13 +11359,12 @@ function hbsWeekPlan(wk) {
   return HBS.plan[wk];
 }
 const hbsSum = (o) => Object.values(o || {}).reduce((a, h) => a + (Number(h) || 0), 0);
-// Hours the spreadsheet already took off for this week (it gets replaced by the plan)
-function hbsSheetBack(cl, wk) { const counted = cl.recorded && wk <= cl.recorded; return counted ? (cl.weeks.find((w) => w.w === wk)?.h || 0) : 0; }
-// Weeks chain: each week starts where the week before it ends, from the first week being planned.
+// Weeks chain from the current week: each week starts where the week before it ends.
+// The sheet's hours for the current week and later are taken back out first: the Scheduler plan replaces them.
 function hbsClientAfter(cl, wk, planned) {
-  let left = cl.left + hbsSheetBack(cl, wk);
-  const start = hbsAdd(HB.data.week, 7);
-  for (let w = start, n = 0; w < wk && n < 104; w = hbsAdd(w, 7), n++) left -= hbsSum(hbsWeekPlan(w)[cl.key]) - hbsSheetBack(cl, w);
+  const start = hbsCur();
+  let left = cl.left + (cl.weeks || []).filter((w) => w.w >= start).reduce((a, w) => a + (Number(w.h) || 0), 0);
+  for (let w = start, n = 0; w < wk && n < 104; w = hbsAdd(w, 7), n++) left -= hbsSum(hbsWeekPlan(w)[cl.key]);
   return Math.round((left - planned) * 10) / 10;
 }
 // Everyone's week: planned hours (all clients), PTO, what they can work, and what's left.
@@ -11274,7 +11373,7 @@ function hbsCapacity(wk) {
   for (const p of hbsPeople()) out.set(p.who, { who: p.who, sched: 0, by: [] });
   for (const [ck, ppl] of Object.entries(plan)) for (const [who, h] of Object.entries(ppl)) { if (!out.has(who)) out.set(who, { who, sched: 0, by: [] }); const r = out.get(who); r.sched += Number(h) || 0; r.by.push({ ck, h: Number(h) || 0 }); }
   const m = new Map();
-  for (const r of out.values()) { const pto = hbsPtoFor(r.who, wk); const can = Math.max(0, 40 - pto.h); m.set(r.who, { ...r, pto: pto.h, days: pto.days, can, free: Math.round((can - r.sched) * 10) / 10 }); }
+  for (const r of out.values()) { const pto = hbsPtoFor(r.who, wk); const can = Math.max(0, 40 - pto.h - hbsTrainFor(r.who)); m.set(r.who, { ...r, pto: pto.h, days: pto.days, can, free: Math.round((can - r.sched) * 10) / 10 }); }
   return m;
 }
 const hbsClientName = (ck) => ck.startsWith("new:") ? ck.slice(4) : (HB.data.clients.find((c) => c.key === ck)?.name || ck);
@@ -11428,7 +11527,9 @@ function hbsHtml() {
   const wk = HBS.week, rows = hbsClientRows(wk), pf0 = hbsPodFilter(wk), people = hbsPeople().filter((p) => !pf0 || pf0.isPerson(p.who));
   const fmtWk = (w) => `${hbDay(w)} – ${hbDay(hbsAdd(w, 4))}`;
   const shortDay = (w) => new Date(w + "T12:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  const fc = Array.from({ length: 8 }, (_, i) => { const w = hbsAdd(hbsAdd(HB.data.week, 7), i * 7); return { w, h: people.reduce((a, p) => a + hbsPtoFor(p.who, w).h, 0) }; });
+  if (!HBS.shared) hbsLoadShared();
+  const wks = hbsWeeks(), wi = wks.indexOf(wk);
+  const fc = wks.map((w, i) => ({ w, i, h: people.reduce((a, p) => a + hbsPtoFor(p.who, w).h, 0), hol: (HBS.off || []).filter((p) => p.kind === "holiday" && p.from <= hbsAdd(w, 4) && (p.to || p.from) >= w).map((p) => p.name || "Holiday") }));
   const fmax = Math.max(8, ...fc.map((x) => x.h));
   const need = rows.filter((r) => r.st === "bad" || r.st === "warn").length;
   const sum = `${esc(fmtWk(wk))} · ${need ? `<em class="is-bad">${need} need attention</em>` : `<em class="is-ok">all fit</em>`}`;
@@ -11441,12 +11542,12 @@ function hbsHtml() {
       <div class="hbs-stc"><div data-hbs-cst="${esc(r.ck)}">${hbsCStatusHtml(r)}</div><button type="button" class="hbs-asgbtn" data-hbs-asg="${esc(r.ck)}">${svgI('<path d="M12 5v14M5 12h14"/>', 14)}Assign</button></div>
     </div>`; };
   return `<section class="hb-sec hbs${HB.open.sched ? " is-open" : ""}" id="hb-sched">
-    <button type="button" class="hb-sec-h" data-hb-sec="sched" aria-expanded="${HB.open.sched ? "true" : "false"}"><span><b>Scheduler <span class="hbs-demo">Demo</span></b><small>${sum}</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 18)}</button>
+    <button type="button" class="hb-sec-h" data-hb-sec="sched" aria-expanded="${HB.open.sched ? "true" : "false"}"><span><b>Scheduler</b><small>${sum}</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 18)}</button>
     <div class="hb-sec-b"><div class="hb-sec-in">
     <div class="hbs-head"><div class="hbs-viewsw" role="tablist" aria-label="View"><button type="button" role="tab" class="${HBS.view === "clients" ? "is-on" : ""}" data-hbs-view="clients" aria-selected="${HBS.view === "clients"}">Clients</button><button type="button" role="tab" class="${HBS.view === "people" ? "is-on" : ""}" data-hbs-view="people" aria-selected="${HBS.view === "people"}">Recruiters</button></div>${hbsPodHtml()}
       
-      <div class="hbs-week"><button type="button" class="hcard-btn" data-hbs-wk="-7" aria-label="Previous week">${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button><span><small>Week of</small><b>${esc(fmtWk(wk))}</b></span><button type="button" class="hcard-btn" data-hbs-wk="7" aria-label="Next week">${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</button></div></div>
-    <div class="hbs-strip" aria-label="PTO in the next 8 weeks">${fc.map((x) => `<button type="button" class="${x.w === wk ? "is-cur" : ""}${x.h ? " has-pto" : ""}" data-hbs-goto="${esc(x.w)}" title="${esc(fmtWk(x.w))}: ${hbH(x.h)} h PTO"><small>${esc(shortDay(x.w))}</small><span><i style="width:${x.h ? Math.max(8, (x.h / fmax) * 100) : 0}%"></i></span><b>${x.h ? `${hbH(x.h)} h PTO` : "No PTO"}</b></button>`).join("")}</div>
+      <div class="hbs-week"><button type="button" class="hcard-btn" data-hbs-wk="-7" aria-label="Previous week"${wi <= 0 ? " disabled" : ""}>${svgI('<path d="M15 6l-6 6 6 6"/>', 16)}</button><span><small>Week of</small><b>${esc(fmtWk(wk))}</b></span><button type="button" class="hcard-btn" data-hbs-wk="7" aria-label="Next week"${wi >= wks.length - 1 ? " disabled" : ""}>${svgI('<path d="M9 6l6 6-6 6"/>', 16)}</button></div></div>
+    <div class="hbs-strip" aria-label="Weeks">${fc.map((x) => `<div class="hbs-wkc${x.w === wk ? " is-cur" : ""}${x.h ? " has-pto" : ""}" style="--i:${x.i}"><button type="button" class="hbs-wkb" data-hbs-goto="${esc(x.w)}" title="${esc(fmtWk(x.w))}: ${hbH(x.h)} h time off"><small>${x.i === 0 ? "This week" : x.i === 1 ? "Next week" : "Projection"} · ${esc(shortDay(x.w))}</small><span><i style="width:${x.h ? Math.max(8, (x.h / fmax) * 100) : 0}%"></i></span><b>${x.hol.length ? esc(x.hol[0]) + " · " : ""}${x.h ? `${hbH(x.h)} h off` : "No time off"}</b></button>${x.i >= 2 && x.i === fc.length - 1 ? `<button type="button" class="hbs-wkx" data-hbs-wkdel aria-label="Remove this projection week">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button>` : ""}</div>`).join("")}${wks.length < 12 ? `<button type="button" class="hbs-wkadd" data-hbs-wkadd>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}<span>New week</span></button>` : ""}</div>
     <div id="hbs-banner">${hbsBannerHtml(rows)}</div>
     ${HBS.view === "people" ? `${hbsPeopleView(wk)}<div class="sd-card hbs-over" id="hbs-over">${hbsPeopleHtml(wk)}</div>` : `<div class="hbs-split${HBS.hl ? " has-hl" : ""}"><div class="hbs-splitm">
     <div class="sd-card hbs-people hbs-clients">
@@ -11541,7 +11642,78 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-hbs-asgok]")) { plan[ck] = plan[ck] || {}; plan[ck][who] = Math.max(0, Math.min(60, Number($("#hbs-asg-h")?.value) || 0)); HBS.openC.add(ck); hbsSave(); hbsAsgClose(); hbsRerender(); toast(`${who}: ${hbH(plan[ck][who])} h on ${hbsClientName(ck)}`, "var(--s-done)"); return; }
   if (t.closest("[data-hbs-asgrm]")) { if (plan[ck]) delete plan[ck][who]; hbsSave(); hbsAsgClose(); hbsRerender(); toast(`${who} removed from ${hbsClientName(ck)}`, "var(--s-done)"); }
 });
+/* ---------- Time off & holidays: one place to enter PTO and company holidays (shared, real data) ---------- */
+const HBO = { kind: "pto", saving: false, f: {} };
+const HBO_TYPES = ["Vacation", "Sick", "Personal", "Bereavement", "Other"];
+function hboHolidays(y) {   // common US company holidays, as quick picks
+  const nth = (m, wd, n) => { const d = new Date(y, m, 1); d.setDate(1 + ((wd - d.getDay() + 7) % 7) + (n - 1) * 7); return d; };
+  const last = (m, wd) => { const d = new Date(y, m + 1, 0); d.setDate(d.getDate() - ((d.getDay() - wd + 7) % 7)); return d; };
+  const obs = (d) => { const x = new Date(d); if (x.getDay() === 6) x.setDate(x.getDate() - 1); if (x.getDay() === 0) x.setDate(x.getDate() + 1); return x; };
+  const th = nth(10, 4, 4), fri = new Date(th); fri.setDate(fri.getDate() + 1);
+  return [["New Year's Day", obs(new Date(y, 0, 1))], ["Memorial Day", last(4, 1)], ["Independence Day", obs(new Date(y, 6, 4))], ["Labor Day", nth(8, 1, 1)], ["Thanksgiving", th, fri], ["Christmas Eve", obs(new Date(y, 11, 24))], ["Christmas Day", obs(new Date(y, 11, 25))]].map(([n, a, b]) => ({ name: n, from: hbIso(a), to: hbIso(b || a) }));
+}
+function hboOpen() { HBO.kind = "pto"; HBO.f = { hpd: 8 }; $("#hbo-layer")?.remove(); const l = document.createElement("div"); l.id = "hbo-layer"; l.className = "hbo-layer"; l.innerHTML = hboHtml(); document.body.appendChild(l); requestAnimationFrame(() => l.classList.add("is-open")); document.addEventListener("keydown", hboKey); setTimeout(() => l.querySelector("select, input")?.focus(), 80); }
+function hboClose() { const l = $("#hbo-layer"); if (!l) return; l.classList.remove("is-open"); document.removeEventListener("keydown", hboKey); setTimeout(() => l.remove(), 220); }
+function hboKey(e) { if (e.key === "Escape") { e.stopPropagation(); hboClose(); } }
+function hboRedraw() { const l = $("#hbo-layer"); if (!l) return; const y = l.querySelector(".hbo-list")?.scrollTop || 0; l.innerHTML = hboHtml(); const li = l.querySelector(".hbo-list"); if (li) li.scrollTop = y; }
+function hboHtml() {
+  const f = HBO.f, ppl = [...new Set([...(HB.data?.crew || []).map((c) => c.who.trim()), ...hbsPeople().map((p) => p.who)])].sort((a, b) => a.localeCompare(b));
+  const today = hbIso(new Date()), items = (HBS.off || []).filter((p) => (p.to || p.from) >= hbsAdd(hbsCur(), -7)).sort((a, b) => a.from.localeCompare(b.from));
+  const y = new Date().getFullYear(), picks = [...hboHolidays(y), ...hboHolidays(y + 1)].filter((h) => h.to >= today && !(HBS.off || []).some((p) => p.kind === "holiday" && p.from === h.from)).slice(0, 6);
+  const wd = (a, b) => { let n = 0; for (let d = a; d <= b && n < 400; d = hbsAdd(d, 1)) { const g = new Date(d + "T12:00").getDay(); if (g && g < 6) n++; } return n; };
+  const in4 = items.filter((p) => p.from <= hbsAdd(hbsCur(), 27));
+  const offH = in4.reduce((a, p) => a + (p.kind === "holiday" ? 0 : wd(p.from > hbsCur() ? p.from : hbsCur(), (p.to || p.from) < hbsAdd(hbsCur(), 27) ? (p.to || p.from) : hbsAdd(hbsCur(), 27)) * (Number(p.hpd) || 8)), 0);
+  const holD = in4.filter((p) => p.kind === "holiday").reduce((a, p) => a + wd(p.from, p.to || p.from), 0);
+  const fmt = (p) => p.from === (p.to || p.from) ? hbDay(p.from) : `${hbDay(p.from)} – ${hbDay(p.to)}`;
+  return `<div class="hbo-card" role="dialog" aria-modal="true" aria-labelledby="hbo-t">
+    <header class="hbo-h"><div><h2 id="hbo-t">Time off &amp; holidays</h2><small>Next 4 weeks: <b>${hbH(offH)} h</b> time off · <b>${holD}</b> holiday day${holD === 1 ? "" : "s"}</small></div><button type="button" class="hbo-x" data-hbo-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 18)}</button></header>
+    <div class="hbo-b">
+      <form class="hbo-form" data-hbo-form>
+        <div class="hbo-seg" role="tablist"><button type="button" role="tab" class="${HBO.kind === "pto" ? "is-on" : ""}" data-hbo-kind="pto" aria-selected="${HBO.kind === "pto"}">Time off</button><button type="button" role="tab" class="${HBO.kind === "holiday" ? "is-on" : ""}" data-hbo-kind="holiday" aria-selected="${HBO.kind === "holiday"}">Holiday</button><i aria-hidden="true"></i></div>
+        ${HBO.kind === "pto" ? `<div class="hbo-row"><label class="hbo-f"><span>Person</span><select class="pf-in" data-hbo-f="who" required><option value="">Choose…</option>${ppl.map((n) => `<option${f.who === n ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+          <label class="hbo-f"><span>Type</span><select class="pf-in" data-hbo-f="type">${HBO_TYPES.map((t) => `<option${(f.type || "Vacation") === t ? " selected" : ""}>${t}</option>`).join("")}</select></label></div>`
+        : `<label class="hbo-f"><span>Holiday</span><input class="pf-in" type="text" maxlength="40" placeholder="e.g. New Year's Day" value="${esc(f.name || "")}" data-hbo-f="name" required /></label>
+          ${picks.length ? `<div class="hbo-picks">${picks.map((h) => `<button type="button" class="hbo-pick" data-hbo-pick="${esc(h.name)}|${h.from}|${h.to}">${esc(h.name)} <small>${esc(hbDay(h.from, true))}</small></button>`).join("")}</div>` : ""}`}
+        <div class="hbo-row hbo-row3"><label class="hbo-f"><span>From</span><input class="pf-in" type="date" value="${esc(f.from || "")}" data-hbo-f="from" required /></label>
+          <label class="hbo-f"><span>To</span><input class="pf-in" type="date" value="${esc(f.to || f.from || "")}" min="${esc(f.from || "")}" data-hbo-f="to" /></label>
+          <label class="hbo-f"><span>Hours per day</span><input class="pf-in" type="number" min="1" max="8" step="0.5" value="${esc(String(f.hpd ?? 8))}" data-hbo-f="hpd" /></label></div>
+        ${HBO.kind === "pto" ? `<label class="hbo-f"><span>Note</span><input class="pf-in" type="text" maxlength="120" value="${esc(f.note || "")}" data-hbo-f="note" /></label>` : ""}
+        <button type="submit" class="btn btn-primary hbo-add"${HBO.saving ? " disabled" : ""}>${svgI('<path d="M12 5v14M5 12h14"/>', 15)}${HBO.kind === "pto" ? "Add time off" : "Add holiday"}</button>
+      </form>
+      <div class="hbo-side"><b class="hbo-st">Coming up</b>
+        <div class="hbo-list">${items.length ? items.map((p, i) => `<div class="hbo-it is-${p.kind}" style="--i:${i}"><span class="hbo-ic">${p.kind === "holiday" ? svgI('<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/>', 14) : esc(initials(p.who))}</span><span class="hbo-it-t"><b>${esc(p.kind === "holiday" ? p.name : p.who)}</b><small>${esc(fmt(p))} · ${p.kind === "holiday" ? "Everyone" : esc(p.type)}${Number(p.hpd) && Number(p.hpd) !== 8 ? ` · ${hbH(p.hpd)} h/day` : ""}${p.note ? ` · ${esc(p.note)}` : ""}</small></span><button type="button" class="hbo-del" data-hbo-del="${esc(p.id)}" aria-label="Remove">${svgI('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>', 14)}</button></div>`).join("") : `<p class="hbo-empty">Nothing scheduled yet.</p>`}</div>
+      </div>
+    </div></div>`;
+}
+async function hboPersist(next, okMsg) {
+  const prev = HBS.off; HBS.off = next; HBO.saving = true; hboRedraw();
+  try { await state.store.saveHbOff({ items: next, updatedAt: new Date().toISOString(), by: state.user?.name || "" }); toast(okMsg, "var(--s-done)"); }
+  catch (e) { console.error(e); HBS.off = prev; toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
+  HBO.saving = false; hboRedraw(); if (currentTool === "hours") { hbsRerender(); hbBalRefresh(); }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  if (t.closest("[data-hbo-open]")) { if (!HBS.shared) hbsLoadShared().then(() => hboOpen()); else hboOpen(); return; }
+  if (!t.closest("#hbo-layer")) return;
+  if (t.id === "hbo-layer" || t.closest("[data-hbo-close]")) { hboClose(); return; }
+  const k = t.closest("[data-hbo-kind]"); if (k) { HBO.kind = k.dataset.hboKind; HBO.f = { hpd: 8, from: HBO.f.from, to: HBO.f.to }; hboRedraw(); return; }
+  const pk = t.closest("[data-hbo-pick]"); if (pk) { const [name, from, to] = pk.dataset.hboPick.split("|"); Object.assign(HBO.f, { name, from, to }); hboRedraw(); return; }
+  const d = t.closest("[data-hbo-del]"); if (d) { if (!d.classList.contains("is-armed")) { d.classList.add("is-armed"); d.title = "Click again to remove"; setTimeout(() => d.classList.remove("is-armed"), 2500); return; } hboPersist((HBS.off || []).filter((p) => p.id !== d.dataset.hboDel), "Removed"); }
+});
+document.addEventListener("input", (e) => { const el = e.target instanceof Element && e.target.closest("[data-hbo-f]"); if (!el) return; HBO.f[el.dataset.hboF] = el.value; if (el.dataset.hboF === "from") { const to = $('#hbo-layer [data-hbo-f="to"]'); if (to) { to.min = el.value; if (!HBO.f.to || HBO.f.to < el.value) { HBO.f.to = el.value; to.value = el.value; } } } });
+document.addEventListener("submit", (e) => {
+  if (!e.target.closest?.("[data-hbo-form]")) return; e.preventDefault();
+  const f = HBO.f, from = f.from, to = f.to && f.to >= from ? f.to : from;
+  if (!from || (HBO.kind === "pto" ? !f.who : !String(f.name || "").trim())) { toast(HBO.kind === "pto" ? "Choose the person and the dates" : "Add the holiday name and date", "#E2632B"); return; }
+  const rec = { id: "o" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind: HBO.kind, from, to, hpd: Math.max(1, Math.min(8, Number(f.hpd) || 8)), by: state.user?.name || "", at: new Date().toISOString(),
+    ...(HBO.kind === "pto" ? { who: f.who, type: f.type || "Vacation", note: String(f.note || "").trim().slice(0, 120) } : { name: String(f.name).trim().slice(0, 40), type: "Holiday" }) };
+  const keep = { hpd: 8, ...(HBO.kind === "pto" ? { type: f.type } : {}) };
+  HBO.f = keep;
+  hboPersist([...(HBS.off || []), rec].slice(-500), HBO.kind === "pto" ? `Time off added for ${hbsFirst(rec.who)}` : `${rec.name} added`);
+});
+
 function hbsLive() {
+  hbBalRefresh();
   const rows = hbsClientRows(HBS.week);
   for (const r of rows) {
     const row = $(`.hbs-cr[data-hbs-client="${CSS.escape(r.ck)}"]`); if (!row) continue;
@@ -11596,8 +11768,10 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-hbs-addc]")) { HBS.addClient = false; HBS.newClient = true; hbsRerender(); setTimeout(() => $("[data-hbs-newname]")?.focus(), 30); return; }
   if (t.closest("[data-hbs-newok]")) { const name = ($("[data-hbs-newname]")?.value || "").trim(); if (!name) { toast("Type the new client's name", "#E2632B"); return; } hbsAddNewClient(name); return; }
   const rm = t.closest("[data-hbs-rm]"); if (rm) { e.preventDefault(); const [ck, who] = rm.dataset.hbsRm.split("|"); const plan = hbsWeekPlan(HBS.week); if (plan[ck]) { delete plan[ck][who]; if (!Object.keys(plan[ck]).length && ck.startsWith("new:")) delete plan[ck]; } hbsSave(); hbsRerender(); return; }
-  const wk = t.closest("[data-hbs-wk]"); if (wk) { HBS.week = hbsAdd(HBS.week, Number(wk.dataset.hbsWk)); hbsRerender(); return; }
-  const go = t.closest("[data-hbs-goto]"); if (go) { HBS.week = go.dataset.hbsGoto; hbsRerender(); return; }
+  const wk = t.closest("[data-hbs-wk]"); if (wk) { const n = hbsAdd(HBS.week, Number(wk.dataset.hbsWk)); if (hbsWeeks().includes(n)) { HBS.week = n; hbsRerender(); hbBalRefresh(); } return; }
+  if (t.closest("[data-hbs-wkadd]")) { HBS.extra = (Number(HBS.extra) || 0) + 1; const w = hbsWeeks(); HBS.week = w[w.length - 1]; hbsSave(); hbsRerender(); hbBalRefresh(); return; }
+  if (t.closest("[data-hbs-wkdel]")) { const w = hbsWeeks(), last = w[w.length - 1]; HBS.extra = Math.max(0, (Number(HBS.extra) || 0) - 1); delete HBS.plan[last]; HBS.touched?.delete(last); if (HBS.week === last) HBS.week = w[w.length - 2]; hbsSave(); hbsRerender(); hbBalRefresh(); return; }
+  const go = t.closest("[data-hbs-goto]"); if (go) { HBS.week = go.dataset.hbsGoto; hbsRerender(); hbBalRefresh(); return; }
 });
 
 /* =====================================================================================================
@@ -12898,8 +13072,8 @@ function svPods() {
   }
   return out;
 }
-function svPodClients(p) {
-  const names = Array.isArray(p.clients) ? p.clients : (PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []);
+function svPodClients(p) {   // always the leader's clients in the Client Pipeline (moves happen there)
+  const names = PL.ams.find((a) => sameName(a.name, p.lead))?.clients || [];
   return names.map((n) => clientDoc(n) || { name: n, candidates: [], empty: true });
 }
 function svMyPod(pods) {
@@ -13259,13 +13433,14 @@ function svSetupHtml() {
   return `<div class="sv-setup">
     <datalist id="sv-people">${people.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
     ${E.pods.map((p, i) => { const tk = taken(p.id), open = E.open === p.id; return `<section class="sv-sp${open ? " is-open" : ""}" style="--pc:${SV_COLORS[i % SV_COLORS.length]}">
-      <button type="button" class="sv-sp-h" data-sv-spopen="${esc(p.id)}" aria-expanded="${open}">${svAv(p.lead || "?", "is-sm")}<span><b>${esc(p.name || "New pod")}</b><small>${esc(p.lead || "No leader")} · ${p.members.length} member${p.members.length === 1 ? "" : "s"} · ${p.clients.length} client${p.clients.length === 1 ? "" : "s"}</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 16)}</button>
+      <button type="button" class="sv-sp-h" data-sv-spopen="${esc(p.id)}" aria-expanded="${open}">${svAv(p.lead || "?", "is-sm")}<span><b>${esc(p.name || "New pod")}</b><small>${esc(p.lead || "No leader")} · ${p.members.length} member${p.members.length === 1 ? "" : "s"} · ${(PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []).length} clients</small></span>${svgI('<path d="M6 9l6 6 6-6"/>', 16)}</button>
       ${open ? `<div class="sv-sp-b">
         <div class="sv-f2"><label class="sv-f"><span>Pod name</span><input type="text" maxlength="40" value="${esc(p.name)}" data-sv-sp="${esc(p.id)}|name" /></label>
           <label class="sv-f"><span>Account manager (leader)</span><select data-sv-sp="${esc(p.id)}|lead">${leads.map((n) => `<option${sameName(n, p.lead) ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label></div>
-        <div class="sv-f"><span>Pod members</span><div class="sv-chips">${p.members.map((m, j) => `<span class="sv-chip">${svAv(m, "is-xs")}${esc(m)}<button type="button" data-sv-rmm="${esc(p.id)}|${j}" aria-label="Remove ${esc(m)}">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></span>`).join("")}
-          <input type="text" list="sv-people" placeholder="Add a member…" data-sv-addm="${esc(p.id)}" autocomplete="off" /></div></div>
-        <div class="sv-f"><span>Clients <small>${p.clients.length} selected</small></span><div class="sv-cl">${allC.map((n) => { const on = p.clients.some((x) => sameName(x, n)), other = tk.get(lower(n)); return `<label class="sv-clo${on ? " is-on" : ""}"><input type="checkbox" data-sv-cl="${esc(p.id)}" value="${esc(n)}"${on ? " checked" : ""} /><span>${esc(n)}</span>${other && !on ? `<em>${esc(other)}</em>` : ""}</label>`; }).join("")}</div></div>
+        <div class="sv-f"><span>Pod members</span><div class="sv-chips">${p.members.map((m, j) => { const also = E.pods.filter((o) => o.id !== p.id && o.members.some((x) => sameName(x, m))).map((o) => o.name || "another pod"); return `<span class="sv-chip">${svAv(m, "is-xs")}${esc(m)}${also.length ? `<em class="sv-also" title="Also in ${esc(also.join(", "))}">+${also.length}</em>` : ""}<button type="button" data-sv-rmm="${esc(p.id)}|${j}" aria-label="Remove ${esc(m)}">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></span>`; }).join("")}
+          <select class="sv-addsel" data-sv-addm="${esc(p.id)}" aria-label="Add a member"><option value="">+ Add a member…</option>${people.filter((n) => !p.members.some((m) => sameName(m, n)) && !sameName(n, p.lead)).map((n) => { const inP = E.pods.filter((o) => o.id !== p.id && o.members.some((m) => sameName(m, n))).map((o) => o.name || "another pod"); return `<option value="${esc(n)}">${esc(n)}${inP.length ? ` · in ${esc(inP.join(", "))}` : ""}</option>`; }).join("")}</select></div>
+          ${E.ask?.pod === p.id ? `<div class="sv-ask"><span><b>${esc(E.ask.who)}</b> is already in ${esc(E.ask.from.join(", "))}.</span><button type="button" class="sv-ghost" data-sv-askboth>Keep in both pods</button><button type="button" class="sv-primary" data-sv-askmove>Move to ${esc(p.name || "this pod")}</button><button type="button" class="sv-askx" data-sv-askx aria-label="Cancel">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>` : ""}</div>
+        <div class="sv-f"><span>Clients</span><p class="sv-fromcp">${svgI('<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>', 14)}<b>${(PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []).length}</b> client${(PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []).length === 1 ? "" : "s"} from ${esc(svFirst(p.lead) || "the leader")}'s Client Pipeline. Move clients there.</p></div>
         <div class="sv-sp-foot"><button type="button" class="sv-del" data-sv-delpod="${esc(p.id)}">${svgI('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>', 14)}Delete pod</button></div>
       </div>` : ""}</section>`; }).join("")}
     <div class="sv-setup-foot"><button type="button" class="sv-ghost" data-sv-addpod>+ Add pod</button><span></span><button type="button" class="sv-ghost" data-sv-cancel>Cancel</button><button type="button" class="sv-primary" data-sv-save${SV.saving ? " disabled" : ""}>${SV.saving ? "Saving…" : "Save pods"}</button></div>
@@ -13273,7 +13448,7 @@ function svSetupHtml() {
 }
 async function svSetupSave() {
   if (!svCanSetup() || !SV.edit || SV.saving) return;
-  const pods = SV.edit.pods.map((p) => ({ id: p.id, name: String(p.name || "").trim().slice(0, 40) || `${svFirst(p.lead)}'s Pod`, lead: p.lead || "", members: p.members.filter(Boolean).slice(0, 30), clients: p.clients.slice(0, 80) })).filter((p) => p.lead);
+  const pods = SV.edit.pods.map((p) => ({ id: p.id, name: String(p.name || "").trim().slice(0, 40) || `${svFirst(p.lead)}'s Pod`, lead: p.lead || "", members: p.members.filter(Boolean).slice(0, 30), clients: null })).filter((p) => p.lead);   // clients always come from the Client Pipeline
   const rec = { pods, updatedAt: new Date().toISOString(), by: state.user?.name || "" };
   SV.saving = true; svRender();
   try { await state.store.savePodSetup(rec); SV.setup = rec; SV.edit = null; if (!pods.some((p) => p.id === SV.pod)) SV.pod = pods[0]?.id || ""; toast("Pods saved", "var(--s-done)"); }
@@ -13302,6 +13477,12 @@ document.addEventListener("click", (e) => {
   if (t.closest("[data-sv-addpod]")) { const id = "pod-" + Date.now().toString(36); SV.edit.pods.push({ id, name: "", lead: PL.ams.find((a) => !a.unassigned)?.name || "", members: [], clients: [] }); SV.edit.open = id; svRender(); return; }
   const dp = t.closest("[data-sv-delpod]"); if (dp) { if (!dp.classList.contains("is-armed")) { dp.classList.add("is-armed"); dp.lastChild.textContent = "Click again to delete"; return; } SV.edit.pods = SV.edit.pods.filter((p) => p.id !== dp.dataset.svDelpod); svRender(); return; }
   const rm = t.closest("[data-sv-rmm]"); if (rm) { const [id, j] = rm.dataset.svRmm.split("|"); svEditPod(id)?.members.splice(Number(j), 1); svRender(); return; }
+  if (SV.edit.ask) {
+    const a = SV.edit.ask, p = svEditPod(a.pod);
+    if (t.closest("[data-sv-askboth]")) { if (p && !p.members.some((m) => sameName(m, a.who))) p.members.push(a.who); SV.edit.ask = null; svRender(); return; }
+    if (t.closest("[data-sv-askmove]")) { for (const o of SV.edit.pods) if (o !== p) o.members = o.members.filter((m) => !sameName(m, a.who)); if (p && !p.members.some((m) => sameName(m, a.who))) p.members.push(a.who); SV.edit.ask = null; svRender(); toast(`${svFirst(a.who)} moved to ${p?.name || "the pod"}`, "var(--s-done)"); return; }
+    if (t.closest("[data-sv-askx]")) { SV.edit.ask = null; svRender(); return; }
+  }
 });
 document.addEventListener("change", (e) => {
   const el = e.target instanceof Element ? e.target : null; if (!el || !SV.open) return;
@@ -13309,11 +13490,14 @@ document.addEventListener("change", (e) => {
   if (!SV.edit) return;
   if (el.matches("[data-sv-sp]")) { const [id, f] = el.dataset.svSp.split("|"), p = svEditPod(id); if (!p) return; p[f] = el.value; if (f === "lead" && !p.name) p.name = `${svFirst(el.value)}'s Pod`; if (f === "lead") svRender(); return; }
   if (el.matches("[data-sv-cl]")) { const p = svEditPod(el.dataset.svCl); if (!p) return; const v = el.value; p.clients = el.checked ? [...p.clients.filter((x) => !sameName(x, v)), v] : p.clients.filter((x) => !sameName(x, v)); if (el.checked) for (const o of SV.edit.pods) if (o !== p) o.clients = o.clients.filter((x) => !sameName(x, v)); el.closest(".sv-clo").classList.toggle("is-on", el.checked); const sm = el.closest(".sv-f")?.querySelector("small"); if (sm) sm.textContent = `${p.clients.length} selected`; return; }
-  if (el.matches("[data-sv-addm]")) { const p = svEditPod(el.dataset.svAddm), v = el.value.trim(); if (p && v && !p.members.some((m) => sameName(m, v))) { p.members.push(v); svRender(); $(`[data-sv-addm="${p.id}"]`)?.focus(); } }
+  if (el.matches("[data-sv-addm]")) { const p = svEditPod(el.dataset.svAddm), v = el.value.trim(); if (!p || !v || p.members.some((m) => sameName(m, v))) return;
+    const from = SV.edit.pods.filter((o) => o !== p && o.members.some((m) => sameName(m, v))).map((o) => o.name || "another pod");
+    if (from.length) { SV.edit.ask = { pod: p.id, who: v, from }; svRender(); return; }   // already in a pod: both, or move?
+    p.members.push(v); svRender(); $(`[data-sv-addm="${p.id}"]`)?.focus(); }
 });
 document.addEventListener("keydown", (e) => {
   if (!SV.open) return;
-  if (e.key === "Enter" && e.target.matches?.("[data-sv-addm]")) { e.preventDefault(); e.target.dispatchEvent(new Event("change", { bubbles: true })); return; }
+
   if (e.key === "Escape") { if (SV.pop) { svPopClose(); return; } if (SV.edit) { SV.edit = null; svRender(true); return; } svClose(); }
 });
 addEventListener("resize", () => { if (SV.pop) svPopClose(); });
