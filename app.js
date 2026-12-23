@@ -11259,10 +11259,14 @@ function hbsWeekPlan(wk) {
   return HBS.plan[wk];
 }
 const hbsSum = (o) => Object.values(o || {}).reduce((a, h) => a + (Number(h) || 0), 0);
+// Hours the spreadsheet already took off for this week (it gets replaced by the plan)
+function hbsSheetBack(cl, wk) { const counted = cl.recorded && wk <= cl.recorded; return counted ? (cl.weeks.find((w) => w.w === wk)?.h || 0) : 0; }
+// Weeks chain: each week starts where the week before it ends, from the first week being planned.
 function hbsClientAfter(cl, wk, planned) {
-  const sheetWeek = cl.weeks.find((w) => w.w === wk)?.h || 0;
-  const counted = cl.recorded && wk <= cl.recorded;
-  return Math.round((cl.left + (counted ? sheetWeek : 0) - planned) * 10) / 10;
+  let left = cl.left + hbsSheetBack(cl, wk);
+  const start = hbsAdd(HB.data.week, 7);
+  for (let w = start, n = 0; w < wk && n < 104; w = hbsAdd(w, 7), n++) left -= hbsSum(hbsWeekPlan(w)[cl.key]) - hbsSheetBack(cl, w);
+  return Math.round((left - planned) * 10) / 10;
 }
 // Everyone's week: planned hours (all clients), PTO, what they can work, and what's left.
 function hbsCapacity(wk) {
