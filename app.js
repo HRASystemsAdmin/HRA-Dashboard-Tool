@@ -3322,7 +3322,7 @@ function renderPipeline() {
             <span class="am-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
           </button>`).join("")}
       </div>
-    </div>${amCanMove() && Object.keys(PL.assign?.map || {}).length ? `<button type="button" class="pl-movedbtn" data-am-moved aria-haspopup="dialog">${svgI('<path d="M4 12h12M12 6l6 6-6 6"/><path d="M20 5v14"/>', 14)}Moved clients <em>${Object.keys(PL.assign.map).length}</em></button>` : ""}`;
+    </div>${amCanMove() && Object.keys(PL.assign?.map || {}).length ? `<button type="button" class="pl-movedbtn" data-am-moved aria-haspopup="dialog">${svgI('<path d="M4 12h12M12 6l6 6-6 6"/><path d="M20 5v14"/>', 14)}Moved clients <em>${Object.keys(PL.assign.map).length}</em></button>` : ""}${svCanSetup() ? `<button type="button" class="pl-movedbtn pl-podsbtn" data-sv-podsetup aria-haspopup="dialog">${svgI('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S13.9 16 14.5 19"/><path d="M17 8v6M14 11h6"/>', 14)}Set up pods</button>` : ""}`;
 
   const list = amClients();
   const visible = list.filter((c) => !PL.hidden.has(c.name));
@@ -13129,7 +13129,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && SDX.awSt
    summary (pods/contracts) so everyone can read it without opening the scheduler itself.
    ========================================================================== */
 const SV_SETUP_EMAILS = (CFG.simpleView?.setupEmails || ["hsorge@hunterrecruitment.net", "jbeadles@hunterrecruitment.net"]).map(lower);
-const svCanSetup = () => Boolean(state.user) && (state.isOwner || SV_SETUP_EMAILS.includes(lower(state.user.email)));
+const svCanSetup = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || SV_SETUP_EMAILS.includes(lower(state.user.email)) || (state.realOwner && VIEW_AS === "admin"));
 const SV_COLORS = ["#E8467C", "#F08A24", "#C653C9", "#1BA8E0", "#7CC242", "#4B3FB4", "#12A48B", "#D9A400", "#E5484D", "#2F6FE4"];
 const SV_ST = [["sub", "Submitted"], ["iv", "Interviewing"], ["offer", "Offer"], ["hired", "Hired"], ["passed", "Passed"], ["noshow", "No-show"], ["fell", "Fell off"]];
 const SV_RANGES = [[30, "30 days"], [90, "90 days"], [365, "12 months"], [0, "All time"]];
@@ -13338,8 +13338,22 @@ async function svOpen() {
   const pods = svPods(); if (!pods.some((p) => p.id === SV.pod)) SV.pod = svMyPod(pods)?.id || "";
   svRender(true);
 }
+async function svOpenSetup() {
+  if (!svCanSetup()) return;
+  if (!HBS.shared && hbCanSee()) hbsLoadShared();
+  else if (!HBS.people) { try { const x = await state.store.getHbExtra(); HBS.people = Array.isArray(x?.people?.list) ? x.people.list : null; } catch {} }
+  SV.open = true; SV.pop = null; SV.edit = null; SV.setupOnly = true;
+  let el = $("#sv"); if (!el) { el = document.createElement("div"); el.id = "sv"; el.className = "sv"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Set up pods"); document.body.appendChild(el); }
+  document.body.classList.add("sv-lock"); requestAnimationFrame(() => el.classList.add("is-open"));
+  SV.loading = true; svRender();
+  try { const d = await state.store.getPods(); SV.setup = d?.setup || null; } catch (e) { console.warn("pods", e?.code || e); }
+  if (!PL.assign) await amLoadMoves();
+  SV.loading = false; if (!SV.open) return;
+  svSetupStart();
+}
+document.addEventListener("click", (e) => { const t = e.target instanceof Element && e.target.closest("[data-sv-podsetup]"); if (t) svOpenSetup(); });
 function svClose() {
-  SV.open = false; SV.pop = null; SV.edit = null;
+  SV.open = false; SV.pop = null; SV.edit = null; SV.setupOnly = false;
   if (SV.startedPl && currentTool !== "am") { SV.startedPl = false; pausePipeline(); } const el = $("#sv"); if (!el) return;
   el.classList.remove("is-open"); document.body.classList.remove("sv-lock");
   setTimeout(() => { if (!SV.open) el.remove(); }, 260);
@@ -13548,7 +13562,9 @@ async function svSetupSave() {
   SV.saving = true; svRender();
   try { await state.store.savePodSetup(rec); SV.setup = rec; SV.edit = null; if (!pods.some((p) => p.id === SV.pod)) SV.pod = pods[0]?.id || ""; toast("Pods saved", "var(--s-done)"); }
   catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "Couldn't save the pods.", "#E2632B"); }
-  SV.saving = false; svRender(true);
+  SV.saving = false;
+  if (SV.setupOnly && !SV.edit) { svClose(); return; }
+  svRender(true);
 }
 const svEditPod = (id) => SV.edit?.pods.find((p) => p.id === id);
 
@@ -13566,7 +13582,7 @@ document.addEventListener("click", (e) => {
   const cb = t.closest("[data-sv-client]"); if (cb) { SV.client = cb.dataset.svClient; svRender(true); $("#sv .sv-body")?.scrollTo({ top: 0, behavior: "smooth" }); return; }
   if (t.closest("[data-sv-setup]")) { svSetupStart(); return; }
   if (!SV.edit) return;
-  if (t.closest("[data-sv-cancel]")) { SV.edit = null; svRender(true); return; }
+  if (t.closest("[data-sv-cancel]")) { if (SV.setupOnly) { svClose(); return; } SV.edit = null; svRender(true); return; }
   if (t.closest("[data-sv-save]")) { svSetupSave(); return; }
   const so = t.closest("[data-sv-spopen]"); if (so) { SV.edit.open = SV.edit.open === so.dataset.svSpopen ? "" : so.dataset.svSpopen; svRender(); return; }
   if (t.closest("[data-sv-addpod]")) { const id = "pod-" + Date.now().toString(36); SV.edit.pods.push({ id, name: "", lead: PL.ams.find((a) => !a.unassigned)?.name || "", members: [], clients: [] }); SV.edit.open = id; svRender(); return; }
@@ -13888,7 +13904,7 @@ document.addEventListener("click", (e) => {
    Saved in pipeline_assign/main and applied before config.js and Workable. Nothing is written to Workable.
    ========================================================================== */
 const AM_MOVERS = (CFG.pipelineMovers || ["hsorge@hunterrecruitment.net", "jbeadles@hunterrecruitment.net"]).map(lower);
-const amCanMove = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || AM_MOVERS.includes(lower(state.user.email)));
+const amCanMove = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || AM_MOVERS.includes(lower(state.user.email)) || (state.realOwner && VIEW_AS === "admin"));
 const amMoveKey = (n) => lower(String(n || "").trim());
 function amApplyMoves(ams) {   // called by buildAms: moved clients leave their old list and join the new one
   const map = PL.assign?.map || {};
