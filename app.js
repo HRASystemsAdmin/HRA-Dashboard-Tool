@@ -11327,8 +11327,9 @@ document.addEventListener("change", (e) => { const el = e.target; if (el instanc
 document.addEventListener("change", async (e) => {
   const el = e.target; if (!(el instanceof Element) || !el.matches("[data-hb-emp]") || !el.files?.[0] || !state.isOwner) return;
   const file = el.files[0]; el.value = "";
+  let step = "load";
   try {
-    const X = await loadExcel(); const wb = new X.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+    const X = await loadExcel(); step = "read"; const wb = new X.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
     const ws = wb.worksheets[0]; const hdr = ws.getRow(1); const col = {};
     for (let c = 1; c <= 20; c++) { const h = String(hbVal(hdr.getCell(c)) ?? "").trim().toLowerCase(); if (h) col[h] = c; }
     const cN = col["name"], cS = col["employee status"] || col["status"], cT = col["title"], cM = col["manager"];
@@ -11338,10 +11339,16 @@ document.addEventListener("change", async (e) => {
       list.push({ name: name.slice(0, 80), status: String(hbVal(row.getCell(cS)) ?? "").trim().slice(0, 40), title: cT ? String(hbVal(row.getCell(cT)) ?? "").trim().slice(0, 80) : "", manager: cM ? String(hbVal(row.getCell(cM)) ?? "").trim().slice(0, 60) : "" }); }
     if (!list.length) { toast("No names found in that file", "#E2632B"); return; }
     const at = new Date().toISOString();
+    step = "save";
     await state.store.saveHbPeople({ list, updatedAt: at, by: state.user?.name || "", file: file.name.slice(0, 120) });
-    HBS.people = list; HBS.peopleAt = at; renderHours();
+    HBS.people = list; HBS.peopleAt = at;
     toast(`Employee list saved · ${list.length} people`, "var(--s-done)");
-  } catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "Couldn't read that file", "#E2632B"); }
+    try { renderHours(); } catch (e2) { console.error("render after employee list", e2); }
+  } catch (err) {
+    console.error("employee list", step, err);
+    const why = String(err?.code || err?.message || err || "").slice(0, 80);
+    toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules (2026-12-23c)." : step === "load" ? "The Excel reader didn't load. Refresh the page and try again." : step === "save" ? `Read ${file.name}, but saving failed: ${why}` : `Couldn't read that file: ${why}`, "#E2632B");
+  }
 });
 document.addEventListener("input", (e) => { if (e.target.id !== "hb-q") return; const pos = e.target.selectionStart; HB.q = e.target.value; renderHours(); const i = $("#hb-q"); if (i) { i.focus(); try { i.setSelectionRange(pos, pos); } catch {} } });
 document.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("#hb-root tr[data-hb-open]")) { e.preventDefault(); hbCard(e.target.dataset.hbOpen); } });
@@ -11399,7 +11406,8 @@ const HBS_GROUPS = [["FT EE", "Employees"], ["USC", "US contractors"], ["OSC", "
 const hbsNameParts = (n) => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/["“”'’.]/g, "").toLowerCase().split(/[\s,]+/).filter(Boolean).map((w) => w.replace(/(.)\1+/g, "$1"));
 function hbsNameMatch(a, b) {
   const x = hbsNameParts(a), y = hbsNameParts(b); if (!x.length || !y.length) return false;
-  if (x[0] !== y[0]) return false;
+  const f1 = x[0], f2 = y[0];   // first names: same, or a short form (Jen / Jenn → Jennifer)
+  if (f1 !== f2 && !(Math.min(f1.length, f2.length) >= 3 && (f1.startsWith(f2) || f2.startsWith(f1)))) return false;
   if (x.length === 1 || y.length === 1) return x.length === y.length;
   return y.includes(x[x.length - 1]) || x.includes(y[y.length - 1]) || x.slice(1).some((w) => w.length > 2 && y.slice(1).includes(w));
 }
