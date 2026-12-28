@@ -215,11 +215,13 @@ function createDemoStore() {
     async crGetCfg() { try { return JSON.parse(localStorage.getItem("hra_demo_cr_cfg") || "null"); } catch { return null; } },
     async crSaveCfg(d) { localStorage.setItem("hra_demo_cr_cfg", JSON.stringify(d)); },
     async crSaveShare(t, d, merge) { const k = "hra_demo_cr_share_" + t; const o = merge ? (JSON.parse(localStorage.getItem(k) || "{}")) : {}; localStorage.setItem(k, JSON.stringify({ ...o, ...d })); },
-    async crSaveChunk(t, id, d) { (window.__crDemo ||= {})[t + "/" + id] = d; },
-    async crGetChunks(t, fid, n) { return Array.from({ length: n || 1 }, (_, i) => (window.__crDemo || {})[t + "/" + fid + "_" + i]?.d || ""); },
-    async crSaveCand(t, id, d) { const k = "hra_demo_cr_c_" + t; const o = JSON.parse(localStorage.getItem(k) || "{}"); o[id] = { ...d, id }; localStorage.setItem(k, JSON.stringify(o)); (window.__crSubs || []).forEach((f) => f()); },
-    async crDeleteCand(t, id) { const k = "hra_demo_cr_c_" + t; const o = JSON.parse(localStorage.getItem(k) || "{}"); delete o[id]; localStorage.setItem(k, JSON.stringify(o)); (window.__crSubs || []).forEach((f) => f()); },
-    crWatch(t, cb) { const run = () => cb(Object.values(JSON.parse(localStorage.getItem("hra_demo_cr_c_" + t) || "{}"))); (window.__crSubs ||= []).push(run); setTimeout(run, 0); return () => { window.__crSubs = window.__crSubs.filter((f) => f !== run); }; },
+    async crSavePool(p, d, merge) { const k = "hra_demo_cr_pool_" + p; const o = merge ? (JSON.parse(localStorage.getItem(k) || "{}")) : {}; localStorage.setItem(k, JSON.stringify({ ...o, ...d })); },
+    async crSaveChunk(p, id, d) { (window.__crDemo ||= {})[p + "/" + id] = d; },
+    async crGetChunks(p, fid, n) { return Array.from({ length: n || 1 }, (_, i) => (window.__crDemo || {})[p + "/" + fid + "_" + i]?.d || ""); },
+    async crSaveCand(p, id, d) { const k = "hra_demo_crp_c_" + p; const o = JSON.parse(localStorage.getItem(k) || "{}"); o[id] = { ...d, id }; localStorage.setItem(k, JSON.stringify(o)); (window.__crSubs || []).forEach((f) => f()); },
+    async crUpdateCand(p, id, patch) { const k = "hra_demo_crp_c_" + p; const o = JSON.parse(localStorage.getItem(k) || "{}"); if (o[id]) Object.assign(o[id], patch); localStorage.setItem(k, JSON.stringify(o)); (window.__crSubs || []).forEach((f) => f()); },
+    async crLegacy(t) { const o = JSON.parse(localStorage.getItem("hra_demo_cr_c_" + t) || "{}"); return { cands: Object.values(o), files: Object.entries(window.__crDemo || {}).filter(([k]) => k.startsWith(t + "/")).map(([k, v]) => ({ id: k.split("/")[1], data: v })) }; },
+    crWatch(p, cb) { const run = () => cb(Object.values(JSON.parse(localStorage.getItem("hra_demo_crp_c_" + p) || "{}"))); (window.__crSubs ||= []).push(run); setTimeout(run, 0); return () => { window.__crSubs = window.__crSubs.filter((f) => f !== run); }; },
     async saveHbOff(d) { localStorage.setItem("hra_demo_hbs_off", JSON.stringify(d)); },
     async getHbExtra() { try { return { people: JSON.parse(localStorage.getItem("hra_demo_hbs_people") || "null"), track: JSON.parse(localStorage.getItem("hra_demo_hbs_track") || "null") }; } catch { return {}; } },
     async saveHbPeople(d) { localStorage.setItem("hra_demo_hbs_people", JSON.stringify(d)); },
@@ -531,11 +533,13 @@ async function createFirebaseStore() {
     async crGetCfg() { const x = await fsMod.getDoc(fsMod.doc(db, "cr", "cfg")); return x.exists() ? x.data() : null; },
     crSaveCfg(d) { return fsMod.setDoc(fsMod.doc(db, "cr", "cfg"), d); },
     crSaveShare(t, d, merge) { return fsMod.setDoc(fsMod.doc(db, "cr_share", t), d, merge ? { merge: true } : undefined); },
-    crSaveChunk(t, id, d) { return fsMod.setDoc(fsMod.doc(db, "cr_share", t, "files", id), d); },
-    async crGetChunks(t, fid, n) { const out = []; for (let i = 0; i < (n || 1); i++) { const x = await fsMod.getDoc(fsMod.doc(db, "cr_share", t, "files", `${fid}_${i}`)); out.push(x.exists() ? x.data().d || "" : ""); } return out; },
-    crSaveCand(t, id, d) { return fsMod.setDoc(fsMod.doc(db, "cr_share", t, "cands", id), d); },
-    async crDeleteCand(t, id, chunks) { for (const c of chunks || []) { try { await fsMod.deleteDoc(fsMod.doc(db, "cr_share", t, "files", c)); } catch {} } return fsMod.deleteDoc(fsMod.doc(db, "cr_share", t, "cands", id)); },
-    crWatch(t, cb, err) { return fsMod.onSnapshot(fsMod.collection(db, "cr_share", t, "cands"), (snap) => cb(snap.docs.map((x) => ({ ...x.data(), id: x.id }))), err); },
+    crSavePool(p, d, merge) { return fsMod.setDoc(fsMod.doc(db, "cr_pool", p), d, merge ? { merge: true } : undefined); },
+    crSaveChunk(p, id, d) { return fsMod.setDoc(fsMod.doc(db, "cr_pool", p, "files", id), d); },
+    async crGetChunks(p, fid, n) { const out = []; for (let i = 0; i < (n || 1); i++) { const x = await fsMod.getDoc(fsMod.doc(db, "cr_pool", p, "files", `${fid}_${i}`)); out.push(x.exists() ? x.data().d || "" : ""); } return out; },
+    crSaveCand(p, id, d) { return fsMod.setDoc(fsMod.doc(db, "cr_pool", p, "cands", id), d); },
+    crUpdateCand(p, id, patch) { return fsMod.updateDoc(fsMod.doc(db, "cr_pool", p, "cands", id), patch); },
+    async crLegacy(t) { const [c, f] = await Promise.all([fsMod.getDocs(fsMod.collection(db, "cr_share", t, "cands")), fsMod.getDocs(fsMod.collection(db, "cr_share", t, "files"))]); return { cands: c.docs.map((x) => ({ ...x.data(), id: x.id })), files: f.docs.map((x) => ({ id: x.id, data: x.data() })) }; },
+    crWatch(p, cb, err) { return fsMod.onSnapshot(fsMod.collection(db, "cr_pool", p, "cands"), (snap) => cb(snap.docs.map((x) => ({ ...x.data(), id: x.id }))), err); },
     saveHbOff(d) { return fsMod.setDoc(fsMod.doc(db, "hb_sched", "timeoff"), d); },
     async getHbExtra() {
       const [a, b] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "hb_sched", "people")).catch(() => null), fsMod.getDoc(fsMod.doc(db, "hb_sched", "track")).catch(() => null)]);
@@ -14195,24 +14199,22 @@ function moConfirm(color) {
 
 /* =====================================================================
    Client Review (Dec 28): Megan's team adds candidates (CV, screenshots, the candidate's email);
-   the client sees them on a private link (no sign-in) and answers Interested / Not interested /
-   Need more information, with notes. Everything lives in Firebase (never GitHub).
-     cr/cfg                         { mode: off|leaders|on, users: [emails], clients: [{ name, token }] }
-     cr_share/{token}               { client, on, lastVisit }            (public get when on)
-     cr_share/{token}/cands/{id}    candidate + the client's answer      (public read; client may change status/note only)
-     cr_share/{token}/files/{fid}_{i}  file pieces (base64)              (public read)
+   the client's hiring managers see them on private links (no sign-in) and answer Interested /
+   Need more information / Not interested. Everything lives in Firebase (never GitHub).
+     cr/cfg                          { mode: off|leaders|on, users, clients: [{ name, pool, links: [{ token, lid, manager, on }] }] }
+     cr_pool/{pool}                  { client, on, links: { lid: { name, on } } }        (public get when on)
+     cr_pool/{pool}/cands/{id}       candidate + dec: { lid: { s, note, reason, other, at } }, archived
+     cr_pool/{pool}/files/{fid}_{i}  file pieces (base64)
+     cr_share/{token}                one hiring manager's link: { pool, lid, manager, client, on }
+   First come, first served: Interested / Need more info by one manager takes the candidate away from
+   the others. Not interested only counts once every active manager has said it.
    ===================================================================== */
-const CR = { cfg: null, cfgLoading: false, token: "", cands: [], unsub: null, first: true, prev: new Map(), q: "", st: "", who: "", form: null, saving: false, view: null, seen: {} };
+const CR = { cfg: null, cfgLoading: false, pool: "", cands: [], unsub: null, first: true, prev: new Map(), q: "", st: "", who: "", arch: false, form: null, saving: false, view: null, seen: {}, glow: "", migrating: false, newLink: false };
 const CR_ST = { waiting: { l: "Waiting for client review", s: "Waiting" }, interested: { l: "Interested", s: "Interested" }, not: { l: "Not interested", s: "Not interested" }, info: { l: "Needs more information", s: "Need more info" } };
+const CR_REASON = { salary: "Salary expectations", exp: "Experience related", other: "Other" };
 const CR_MEGAN = "mwhitmyer@hunterrecruitment.net";
 const CR_KIND = { cv: "CV", cover: "Cover letter", shot: "Screenshot", other: "Other" };
 const CR_ICO = { doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>', shot: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>' };
-function crChips(x) {
-  const files = x.files || [], cnt = {};
-  files.forEach((f) => { cnt[f.kind] = (cnt[f.kind] || 0) + 1; });
-  const seenK = {};
-  return files.map((f) => { seenK[f.kind] = (seenK[f.kind] || 0) + 1; const l = (CR_KIND[f.kind] || "File") + (cnt[f.kind] > 1 ? " " + seenK[f.kind] : ""); return `<button type="button" class="cr-fchip is-${esc(f.kind)}" data-cr-file="${esc(x.id)}|${esc(f.fid)}" title="${esc(f.name)}">${svgI(f.kind === "shot" ? CR_ICO.shot : CR_ICO.doc, 13)}${esc(l)}</button>`; }).join("") + (x.email ? `<button type="button" class="cr-fchip is-mail" data-cr-mail="${esc(x.id)}">${svgI(CR_ICO.mail, 13)}Email</button>` : "");
-}
 const CR_CHUNK = 700000;   // base64 characters per piece (~520 KB), well under Firestore's 1 MB per document
 const CR_MAX = 5 * 1024 * 1024;
 try { CR.seen = JSON.parse(localStorage.getItem("hra_cr_seen") || "{}") || {}; } catch {}
@@ -14227,7 +14229,7 @@ function crCanSee() {
   if (m === "on") return state.isSuper || (CR.cfg?.users || [CR_MEGAN]).map(lower).includes(crMe());
   return false;
 }
-const crIsLead = () => state.isOwner || crMe() === CR_MEGAN;   // the link bar and removing candidates: Megan and the Super J admin only
+const crIsLead = () => state.isOwner || crMe() === CR_MEGAN;   // links and archiving: Megan and the Super J admin only
 async function crLoadCfg(force) {
   if ((CR.cfg && !force) || CR.cfgLoading || !state.user) return;
   CR.cfgLoading = true;
@@ -14237,8 +14239,24 @@ async function crLoadCfg(force) {
   if (currentTool === "super") renderSuper();
 }
 function crClient() { return (CR.cfg?.clients || [])[0] || null; }
+const crLinks = (c = crClient()) => c?.links || [];
+const crActive = (c = crClient()) => crLinks(c).filter((l) => l.on !== false);
+const crMgr = (lid, c = crClient()) => crLinks(c).find((l) => l.lid === lid)?.manager || "Hiring manager";
 function crLink(t) { return new URL(`review/?c=${encodeURIComponent(t)}`, location.href.replace(/[#?].*$/, "").replace(/[^/]*$/, "")).href; }
 const crToken = () => { const a = new Uint8Array(18); crypto.getRandomValues(a); return Array.from(a, (b) => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 56]).join(""); };
+const crDate = (iso) => { if (!iso) return ""; const d = new Date(iso); return `${d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; };
+
+/* Where a candidate stands, from every manager's answer (the client page uses the same rule). */
+function crState(x, lids) {
+  const dec = x.dec || {}, act = lids.filter((l) => dec[l]?.s);
+  const takers = act.filter((l) => dec[l].s === "interested" || dec[l].s === "info").sort((a, b) => String(dec[a].at).localeCompare(String(dec[b].at)));
+  if (takers.length) return { st: dec[takers[0]].s, owner: takers[0], nots: [], waiting: [] };
+  const nots = lids.filter((l) => dec[l]?.s === "not"), waiting = lids.filter((l) => dec[l]?.s !== "not");
+  if (lids.length && !waiting.length) return { st: "not", owner: "", nots, waiting };
+  return { st: "waiting", owner: "", nots, waiting };
+}
+const crLids = () => crActive().map((l) => l.lid);
+const crLastAt = (x) => Object.values(x.dec || {}).map((d) => d.at || "").sort().pop() || "";
 
 /* ---------- Super J admin row ---------- */
 function sjCrRow() {
@@ -14264,68 +14282,154 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("change", (e) => { const el = e.target instanceof Element && e.target.closest("[data-sjcr-add]"); if (!el || !el.value || !state.isOwner) return; const v = lower(el.value); crSaveCfg({ users: [...new Set([...(CR.cfg.users || [CR_MEGAN]).map(lower), v])] }, "Added"); });
 
+/* ---------- links (pool + one link per hiring manager) ---------- */
+function crPoolLinks(c) { return Object.fromEntries(crLinks(c).map((l) => [l.lid, { name: l.manager || "", on: l.on !== false }])); }
+async function crSyncPool(c) { await state.store.crSavePool(c.pool, { client: c.name, on: true, links: crPoolLinks(c), at: new Date().toISOString() }, true); }
+async function crCreateClient() {
+  const name = "Phoenix Products", pool = crToken(), token = crToken(), lid = "l" + Date.now().toString(36);
+  const c = { name, pool, links: [{ token, lid, manager: "", on: true }] };
+  try {
+    await crSyncPool(c);
+    await state.store.crSaveShare(token, { pool, lid, manager: "", client: name, on: true, createdAt: new Date().toISOString(), by: state.user?.name || "" });
+  } catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); return; }
+  if (await crSaveCfg({ clients: [c] }, "Client link created")) crWatch(pool);
+}
+async function crAddLink(manager) {
+  const c = crClient(); if (!c) return;
+  const token = crToken(), lid = "l" + Date.now().toString(36), links = [...crLinks(c), { token, lid, manager: manager.trim().slice(0, 80), on: true }], next = { ...c, links };
+  try { await state.store.crSaveShare(token, { pool: c.pool, lid, manager: manager.trim().slice(0, 80), client: c.name, on: true, createdAt: new Date().toISOString(), by: state.user?.name || "" }); await crSyncPool(next); }
+  catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); return; }
+  CR.newLink = false; crSaveCfg({ clients: [next] }, "New link created");
+}
+async function crEditLink(lid, patch, msg) {
+  const c = crClient(); if (!c) return; const l = crLinks(c).find((x) => x.lid === lid); if (!l) return;
+  const nl = { ...l, ...patch }, next = { ...c, links: crLinks(c).map((x) => (x.lid === lid ? nl : x)) };
+  try { await state.store.crSaveShare(l.token, { pool: c.pool, lid, manager: nl.manager || "", client: c.name, on: nl.on !== false, at: new Date().toISOString() }, true); await crSyncPool(next); }
+  catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); return; }
+  crSaveCfg({ clients: [next] }, msg);
+}
+/* The first version kept one link with its candidates under it: move them into a pool once (the old copy stays). */
+async function crMigrate() {
+  const c = crClient(); if (!c || c.pool || !c.token || CR.migrating) return;
+  CR.migrating = true;
+  try {
+    const pool = crToken(), lid = "l1", next = { name: c.name, pool, links: [{ token: c.token, lid, manager: c.manager || "", on: c.on !== false }] };
+    await crSyncPool(next);
+    const old = await state.store.crLegacy(c.token);
+    for (const f of old.files) await state.store.crSaveChunk(pool, f.id, f.data);
+    for (const x of old.cands) {
+      const { id, status, note, statusAt, viewedAt, ...rest } = x;
+      const dec = status && status !== "waiting" ? { [lid]: { s: status, note: note || "", reason: status === "not" ? "other" : "", other: "", at: statusAt || x.at } } : {};
+      await state.store.crSaveCand(pool, id, { ...rest, dec, viewed: viewedAt ? { [lid]: viewedAt } : {} });
+    }
+    await state.store.crSaveShare(c.token, { pool, lid, manager: next.links[0].manager, client: c.name, on: next.links[0].on }, true);
+    await crSaveCfg({ clients: [next] });
+    crWatch(pool);
+  } catch (e) { console.error("client review migrate", e); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "Couldn't update the client link. Try again.", "#E2632B"); }
+  CR.migrating = false;
+}
+
 /* ---------- the page ---------- */
 async function crOpenPage() {
   if (!crCanSee()) return;
   if (!CR.cfg) await crLoadCfg();
-  crRender();
   const c = crClient();
-  if (c?.token && CR.token !== c.token) crWatch(c.token);
+  if (c && !c.pool && c.token) { crRender(); if (crIsLead()) await crMigrate(); return; }
+  crRender();
+  if (c?.pool && CR.pool !== c.pool) crWatch(c.pool);
 }
-function crWatch(token) {
-  CR.unsub?.(); CR.token = token; CR.first = true; CR.prev = new Map(); CR.cands = [];
-  CR.unsub = state.store.crWatch(token, (list) => {
-    if (!CR.first) for (const c of list) { const p = CR.prev.get(c.id); if (p && p !== c.status && c.status !== "waiting") toast(`${crClient()?.name || "Client"}: ${c.name} · ${CR_ST[c.status]?.l || c.status}`, c.status === "interested" ? "var(--s-done)" : c.status === "not" ? "#E5484D" : "#E0A800"); }
-    CR.prev = new Map(list.map((c) => [c.id, c.status])); CR.first = false;
+function crWatch(pool) {
+  CR.unsub?.(); CR.pool = pool; CR.first = true; CR.prev = new Map(); CR.cands = [];
+  CR.unsub = state.store.crWatch(pool, (list) => {
+    const lids = crLids();
+    if (!CR.first) for (const x of list) {
+      if (x.archived) continue;
+      const p = CR.prev.get(x.id), s = crState(x, lids), key = `${s.st}|${s.owner}|${s.nots.join(",")}`;
+      if (p && p !== key) {
+        const who = s.owner ? crMgr(s.owner) : s.nots.length ? crMgr(s.nots[s.nots.length - 1]) : "";
+        const lbl = s.st === "waiting" && s.nots.length ? "Not interested (waiting for the others)" : CR_ST[s.st]?.l || s.st;
+        if (s.st !== "waiting" || s.nots.length) toast(`${who || crClient()?.name || "Client"}: ${x.name} · ${lbl}`, s.st === "interested" ? "var(--s-done)" : s.st === "not" || s.nots.length ? "#E5484D" : "#E0A800");
+      }
+    }
+    CR.prev = new Map(list.map((x) => { const s = crState(x, lids); return [x.id, `${s.st}|${s.owner}|${s.nots.join(",")}`]; })); CR.first = false;
     CR.cands = list.sort((a, b) => String(b.at).localeCompare(String(a.at)));
     if (currentTool === "creview") crRender(true);
   }, (e) => { console.warn("client review", e?.code || e); if (e?.code === "permission-denied") toast("Client Review is blocked. Publish the latest firestore.rules.", "#E2632B"); });
 }
+function crLinksHtml(c) {
+  const row = (l) => `<div class="cr-link${l.on === false ? " is-off" : ""}">
+      <span class="cr-live"><i></i></span>
+      <input class="cr-mgr" data-cr-mgr="${esc(l.lid)}" value="${esc(l.manager || "")}" placeholder="Hiring manager name" maxlength="80" aria-label="Hiring manager" />
+      <code title="${esc(crLink(l.token))}">${esc(crLink(l.token).replace(/^https?:\/\//, ""))}</code>
+      <button type="button" class="sdx-btn" data-cr-copy="${esc(l.token)}">${svgI('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', 14)}Copy</button>
+      <a class="sdx-btn is-ghost" href="${esc(crLink(l.token))}" target="_blank" rel="noopener">${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open</a>
+      <a class="sdx-btn is-ghost cr-test" href="${esc(crLink(l.token))}&nudge=1" target="_blank" rel="noopener" title="Preview the 2-day reminder on this link (test only)">Test note</a>
+      <button type="button" class="sdx-btn is-ghost" data-cr-onoff="${esc(l.lid)}">${l.on === false ? "Turn on" : "Turn off"}</button>
+    </div>`;
+  return `<section class="cr-links">${crLinks(c).map(row).join("")}
+    ${CR.newLink ? `<form class="cr-link is-new" data-cr-newform><input class="cr-mgr" data-cr-newmgr placeholder="Hiring manager name" maxlength="80" required aria-label="Hiring manager for the new link" /><button type="submit" class="sdx-btn is-primary">Create link</button><button type="button" class="sdx-btn is-ghost" data-cr-newcancel>Cancel</button></form>`
+      : `<button type="button" class="cr-addlink" data-cr-addlink>${svgI('<path d="M12 5v14M5 12h14"/>', 15)}Add a link for another hiring manager</button>`}</section>`;
+}
 function crRender(live) {
   const root = $("#cr-root"); if (!root) return;
   const c = crClient(), lead = crIsLead();
-  if (!c) {
+  if (!c || (!c.pool && !c.token)) {
     root.innerHTML = `<div class="sd cr"><header class="cr-head"><div><p class="cr-eyebrow">Client Review</p><h1 class="hero-title">Share candidates with a client</h1></div></header>
       <section class="cr-empty">${lead ? `<span class="cr-empty-ico">${svgI('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', 26)}</span><h3>Create the private link for Phoenix Products</h3><p>The client opens it without signing in, and only sees the candidates you add here.</p><button type="button" class="btn btn-primary" data-cr-mklink>Create the link</button>` : `<p>Megan hasn't created the client link yet.</p>`}</section></div>`;
     return;
   }
-  const all = CR.cands, mine = all;
-  const n = (k) => mine.filter((x) => (x.status || "waiting") === k).length;
+  if (!c.pool) { root.innerHTML = `<div class="sd cr"><p class="sd-empty">Updating the client link…</p></div>`; return; }
+  const lids = crLids();
+  const all = CR.cands.filter((x) => !x.archived), archived = CR.cands.filter((x) => x.archived);
+  if (CR.arch && !archived.length) CR.arch = false;
+  const base = CR.arch ? archived : all;
+  const stOf = (x) => crState(x, lids).st;
+  const n = (k) => all.filter((x) => stOf(x) === k).length;
   const q = CR.q.trim().toLowerCase();
-  const list = mine.filter((x) => (!CR.st || (x.status || "waiting") === CR.st) && (!CR.who || x.by === CR.who) && (!q || `${x.name} ${x.position || ""} ${x.by} ${x.cEmail || ""} ${x.phone || ""} ${x.loc || ""}`.toLowerCase().includes(q)));
-  const whos = [...new Set(all.map((x) => x.by).filter(Boolean))].sort();
-  const seenAt = CR.seen[c.token] || "";
-  const kpi = (k, cls) => `<button type="button" class="cr-kpi is-${cls}${CR.st === k ? " is-on" : ""}" data-cr-st="${k}"><b>${n(k)}</b><span>${CR_ST[k].s}</span></button>`;
+  const list = base.filter((x) => (CR.arch || !CR.st || stOf(x) === CR.st) && (!CR.who || x.by === CR.who) && (!q || `${x.name} ${x.position || ""} ${x.by} ${x.cEmail || ""} ${x.phone || ""} ${x.loc || ""}`.toLowerCase().includes(q)));
+  const whos = [...new Set(CR.cands.map((x) => x.by).filter(Boolean))].sort();
+  const seenAt = CR.seen[c.pool] || "";
+  const kpi = (k, cls) => `<button type="button" class="cr-kpi is-${cls}${CR.st === k && !CR.arch ? " is-on" : ""}" data-cr-st="${k}"><b>${n(k)}</b><span>${CR_ST[k].s}</span></button>`;
+  const reasonTxt = (d) => d?.reason ? (d.reason === "other" ? (d.other ? `Other: ${d.other}` : "Other") : CR_REASON[d.reason] || "") : "";
   const card = (x, i) => {
-    const st = x.status || "waiting", fresh = st !== "waiting" && x.statusAt && x.statusAt > seenAt;
+    const s = crState(x, lids), st = s.st, last = crLastAt(x), fresh = last && last > seenAt && Object.keys(x.dec || {}).length;
     const contact = [x.cEmail && `<a href="mailto:${esc(x.cEmail)}">${esc(x.cEmail)}</a>`, x.phone && `<span>${esc(x.phone)}</span>`, x.loc && `<span>${svgI('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/>', 12)}${esc(x.loc)}</span>`].filter(Boolean).join("");
-    return `<article class="cr-row is-${st}${fresh ? " is-fresh" : ""}${CR.glow === x.id ? " is-glow" : ""}" style="--i:${Math.min(i, 14)}">
+    const pillTxt = st === "waiting" && s.nots.length ? "Not interested · pending" : CR_ST[st]?.l || st;
+    let who = "";
+    if (s.owner) who = `<span class="cr-who is-${st}">${esc(crMgr(s.owner))}</span>`;
+    else if (s.nots.length && lids.length > 1) who = `<span class="cr-who is-not">${svgI('<path d="M7 7l10 10M17 7L7 17"/>', 11)}${s.nots.map((l) => esc(crMgr(l))).join(", ")}</span>${s.waiting.length ? `<span class="cr-who is-wait"><i class="cr-pulse"></i>Waiting: ${s.waiting.map((l) => esc(crMgr(l))).join(", ")}</span>` : ""}`;
+    else if (s.nots.length) who = `<span class="cr-who is-not">${esc(crMgr(s.nots[0]))}</span>`;
+    const notes = Object.entries(x.dec || {}).filter(([l, d]) => d && (d.note || d.reason)).map(([l, d]) => `<p class="cr-note"><span>${esc(crMgr(l))}${d.s === "not" ? " · not interested" : d.s === "info" ? " · needs more info" : ""}:</span> ${esc([reasonTxt(d), d.note].filter(Boolean).join(" · "))}</p>`).join("");
+    const pillCls = st === "waiting" && s.nots.length ? "not is-pend" : st;
+    return `<article class="cr-row is-${st}${s.nots.length && st === "waiting" ? " is-pend" : ""}${fresh ? " is-fresh" : ""}${CR.glow === x.id ? " is-glow" : ""}${x.archived ? " is-arch" : ""}" style="--i:${Math.min(i, 14)}">
       <div class="cr-row-m"><span class="cr-av">${esc(initials(x.name))}</span>
         <div class="cr-row-t"><b>${esc(x.name)}${fresh ? `<em class="cr-newans">New answer</em>` : ""}</b><span class="cr-pos">${esc(x.position || "No position")}</span>${contact ? `<small class="cr-contact">${contact}</small>` : ""}</div>
         <div class="cr-row-r"><span class="cr-files">${crChips(x)}</span>
-          <span class="cr-pill is-${st}">${st === "waiting" ? `<i class="cr-pulse"></i>` : ""}${esc(CR_ST[st]?.l || st)}</span>
-          ${lead ? `<button type="button" class="cr-del" data-cr-del="${esc(x.id)}" aria-label="Remove ${esc(x.name)}">${svgI('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>', 14)}</button>` : ""}</div></div>
-      <div class="cr-row-f">${x.note ? `<p class="cr-note"><span>${esc(c.name)}:</span> ${esc(x.note)}</p>` : ""}<small class="cr-by">Added by ${esc(x.by || "")} · ${esc(crAgo(x.at))}${x.viewedAt ? ` · <span class="cr-seen">${svgI('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', 12)}Seen by client</span>` : ""}</small></div>
+          <span class="cr-stat"><span class="cr-pill is-${pillCls}">${st === "waiting" && !s.nots.length ? `<i class="cr-pulse"></i>` : ""}${esc(pillTxt)}</span>${who ? `<span class="cr-whos">${who}</span>` : ""}</span>
+          ${lead ? (x.archived ? `<button type="button" class="sdx-btn is-ghost cr-restore" data-cr-restore="${esc(x.id)}">Restore</button>` : `<button type="button" class="cr-del" data-cr-del="${esc(x.id)}" aria-label="Archive ${esc(x.name)}" title="Archive">${svgI('<rect x="3.5" y="4" width="17" height="5" rx="1.2"/><path d="M5.5 9v9.5A1.5 1.5 0 0 0 7 20h10a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/>', 15)}</button>`) : ""}</div></div>
+      <div class="cr-row-f">${notes}<small class="cr-by">Added by ${esc(x.by || "")} · ${esc(crDate(x.at))}${Object.keys(x.viewed || {}).length || x.viewedAt ? ` · <span class="cr-seen">${svgI('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', 12)}Seen by ${esc(Object.keys(x.viewed || {}).map((l) => crMgr(l)).join(", ") || "client")}</span>` : ""}${x.archived ? ` · Archived ${esc(crDate(x.archivedAt))}` : ""}</small></div>
     </article>`;
   };
-  const html = `<div class="sd cr">
-    <header class="cr-head"><div><p class="cr-eyebrow">Client Review</p><h1 class="hero-title">${esc(c.name)}</h1></div>
-      ${lead ? `<div class="cr-linkbox${c.on === false ? " is-off" : ""}"><span class="cr-live"><i></i>${c.on === false ? "Link off" : "Client link live"}</span><code title="${esc(crLink(c.token))}">${esc(crLink(c.token).replace(/^https?:\/\//, ""))}</code>
-        <button type="button" class="sdx-btn" data-cr-copy>${svgI('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', 14)}Copy</button>
-        <a class="sdx-btn is-ghost" href="${esc(crLink(c.token))}" target="_blank" rel="noopener">${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open</a>
-        ${lead ? `<button type="button" class="sdx-btn is-ghost" data-cr-onoff>${c.on === false ? "Turn on" : "Turn off"}</button>` : ""}</div>` : ""}</header>
+  root.innerHTML = `<div class="sd cr">
+    <header class="cr-head"><div><p class="cr-eyebrow">Client Review</p><h1 class="hero-title">${esc(c.name)}</h1></div></header>
+    ${lead ? crLinksHtml(c) : ""}
     <section class="cr-kpis">${kpi("waiting", "wait")}${kpi("interested", "ok")}${kpi("info", "info")}${kpi("not", "no")}</section>
     <div class="cr-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="cr-q" type="search" placeholder="Search candidates…" value="${esc(CR.q)}" autocomplete="off" /></label>
-      <select class="pf-in cr-sel" data-cr-who aria-label="Added by"><option value="">Everyone</option>${whos.map((w) => `<option${CR.who === w ? " selected" : ""}>${esc(w)}</option>`).join("")}</select>
+      ${whos.length > 1 ? `<select class="pf-in cr-sel" data-cr-who aria-label="Added by"><option value="">Everyone</option>${whos.map((w) => `<option${CR.who === w ? " selected" : ""}>${esc(w)}</option>`).join("")}</select>` : ""}
+      ${lead && archived.length ? `<button type="button" class="sdx-btn is-ghost cr-archbtn${CR.arch ? " is-on" : ""}" data-cr-arch>${CR.arch ? "Back to active" : `Archived · ${archived.length}`}</button>` : ""}
       <button type="button" class="btn btn-primary cr-add" data-cr-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add candidate</button></div>
-    <section class="cr-rows" id="cr-list">${list.length ? list.map(card).join("") : `<p class="sd-empty">${all.length ? "No candidates match." : "No candidates yet. Add the first one."}</p>`}</section>
+    ${CR.arch ? `<p class="cr-archnote">Archived candidates · ${archived.length} · the client doesn't see these</p>` : ""}
+    <section class="cr-rows" id="cr-list">${list.length ? list.map(card).join("") : `<p class="sd-empty">${CR.arch ? "Nothing archived." : all.length ? "No candidates match." : "No candidates yet. Add the first one."}</p>`}</section>
   </div>`;
-  root.innerHTML = html;
   if (!live) { const qi = $("#cr-q"); if (qi && document.activeElement === qi) qi.focus(); }
-  // what's new for me is marked seen once I've looked at the page
-  clearTimeout(CR.seenT); CR.seenT = setTimeout(() => { if (currentTool !== "creview") return; CR.seen[c.token] = new Date().toISOString(); try { localStorage.setItem("hra_cr_seen", JSON.stringify(CR.seen)); } catch {} }, 4000);
+  clearTimeout(CR.seenT); CR.seenT = setTimeout(() => { if (currentTool !== "creview") return; CR.seen[c.pool] = new Date().toISOString(); try { localStorage.setItem("hra_cr_seen", JSON.stringify(CR.seen)); } catch {} }, 4000);
 }
-function crAgo(iso) { if (!iso) return ""; const m = (Date.now() - Date.parse(iso)) / 60000; if (m < 1) return "just now"; if (m < 60) return `${Math.round(m)} min ago`; if (m < 1440) return `${Math.round(m / 60)} h ago`; return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }); }
+function crChips(x) {
+  const files = x.files || [], cnt = {};
+  files.forEach((f) => { cnt[f.kind] = (cnt[f.kind] || 0) + 1; });
+  const seenK = {};
+  return files.map((f) => { seenK[f.kind] = (seenK[f.kind] || 0) + 1; const l = (CR_KIND[f.kind] || "File") + (cnt[f.kind] > 1 ? " " + seenK[f.kind] : ""); return `<button type="button" class="cr-fchip is-${esc(f.kind)}" data-cr-file="${esc(x.id)}|${esc(f.fid)}" title="${esc(f.name)}">${svgI(f.kind === "shot" ? CR_ICO.shot : CR_ICO.doc, 13)}${esc(l)}</button>`; }).join("") + (x.email ? `<button type="button" class="cr-fchip is-mail" data-cr-mail="${esc(x.id)}">${svgI(CR_ICO.mail, 13)}Email</button>` : "");
+}
 
 /* ---------- add a candidate ---------- */
 function crFormHtml() {
@@ -14375,7 +14479,7 @@ async function crAddFiles(list) {
   crFormRedraw();
 }
 async function crSubmit() {
-  const f = CR.form, c = crClient(); if (!f || !c || CR.saving) return;
+  const f = CR.form, c = crClient(); if (!f || !c?.pool || CR.saving) return;
   $$("#cr-layer [data-crf]").forEach((el) => { f[el.dataset.crf] = el.value.trim(); });
   if (!f.name) { toast("Add the candidate's name", "#E2632B"); return; }
   if (!f.files.length && !f.email) { toast("Add a CV, a screenshot or the email text", "#E2632B"); return; }
@@ -14385,16 +14489,15 @@ async function crSubmit() {
     let done = 0; const total = f.files.reduce((a, x) => a + x.size, 0) || 1;
     for (const x of f.files) {
       const fid = id + "_" + files.length, b64 = crB64(await x.blob.arrayBuffer()), n = Math.ceil(b64.length / CR_CHUNK) || 1;
-      for (let i = 0; i < n; i++) await state.store.crSaveChunk(c.token, `${fid}_${i}`, { cand: id, i, n, d: b64.slice(i * CR_CHUNK, (i + 1) * CR_CHUNK) });
+      for (let i = 0; i < n; i++) await state.store.crSaveChunk(c.pool, `${fid}_${i}`, { cand: id, i, n, d: b64.slice(i * CR_CHUNK, (i + 1) * CR_CHUNK) });
       files.push({ fid, name: x.name, type: x.type, size: x.size, kind: x.kind, n });
       done += x.size; CR.prog = done / total; const bar = $("#cr-layer .cr-prog i"); if (bar) bar.style.width = Math.round(CR.prog * 100) + "%";
     }
-    const now = new Date().toISOString();
-    await state.store.crSaveCand(c.token, id, { name: f.name, position: f.position || "", cEmail: f.cEmail || "", phone: f.phone || "", loc: f.loc || "", email: f.email || "", files, status: "waiting", note: "", by: state.user?.name || "", byEmail: crMe(), at: now });
+    await state.store.crSaveCand(c.pool, id, { name: f.name, position: f.position || "", cEmail: f.cEmail || "", phone: f.phone || "", loc: f.loc || "", email: f.email || "", files, dec: {}, viewed: {}, archived: false, by: state.user?.name || "", byEmail: crMe(), at: new Date().toISOString() });
     const sb = $("#cr-layer .cr-send"); if (sb) { sb.classList.remove("is-sending"); sb.classList.add("is-sent"); sb.innerHTML = `${svgI('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 16)}Sent`; }
     CR.glow = id; await new Promise((r) => setTimeout(r, 850));
     CR.saving = false; crLayerClose(); toast(`${f.name} sent to ${c.name}`, "var(--s-done)"); if (currentTool === "creview") crRender(true); setTimeout(() => { CR.glow = ""; }, 2500);
-    if (CR.token !== c.token) crWatch(c.token);
+    if (CR.pool !== c.pool) crWatch(c.pool);
   } catch (e) { console.error(e); CR.saving = false; crFormRedraw(); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
 }
 
@@ -14408,10 +14511,10 @@ function crLoadDocx() {
   return crLibs;
 }
 async function crOpenFile(cid, fid) {
-  const c = crClient(), x = CR.cands.find((y) => y.id === cid), f = x?.files?.find((y) => y.fid === fid); if (!c || !f) return;
+  const c = crClient(), x = CR.cands.find((y) => y.id === cid), f = x?.files?.find((y) => y.fid === fid); if (!c?.pool || !f) return;
   CR.view = { cid, fid }; crLayer(`<div class="cr-card-m cr-viewer" role="dialog" aria-modal="true" aria-label="${esc(f.name)}"><header class="hbo-h"><div><h2>${esc(x.name)}</h2><small>${esc(f.name)}</small></div><span class="cr-vact"></span><button type="button" class="hbo-x" data-cr-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 18)}</button></header><div class="cr-vbody"><div class="cr-spin"></div></div></div>`);
   try {
-    const parts = await state.store.crGetChunks(c.token, fid, f.n);
+    const parts = await state.store.crGetChunks(c.pool, fid, f.n);
     const bin = atob(parts.join("")); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     const blob = new Blob([u8], { type: f.type }); const url = URL.createObjectURL(blob); if (CR.view?.fid !== fid) return; CR.view.url = url;
     const body = $("#cr-layer .cr-vbody"), act = $("#cr-layer .cr-vact");
@@ -14433,27 +14536,36 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (!t.closest("#cr-root")) return;
-  if (t.closest("[data-cr-mklink]")) { const token = crToken(), name = "Phoenix Products"; try { await state.store.crSaveShare(token, { client: name, on: true, createdAt: new Date().toISOString(), by: state.user?.name || "" }); } catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); return; } if (await crSaveCfg({ clients: [{ name, token, on: true }] }, "Client link created")) crWatch(token); return; }
-  if (t.closest("[data-cr-copy]")) { const c = crClient(); try { await navigator.clipboard.writeText(crLink(c.token)); toast("Link copied", "var(--s-done)"); } catch { prompt("Copy the link:", crLink(c.token)); } return; }
-  if (t.closest("[data-cr-onoff]")) { const c = crClient(), on = c.on === false; try { await state.store.crSaveShare(c.token, { client: c.name, on, at: new Date().toISOString() }, true); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); return; } crSaveCfg({ clients: [{ ...c, on }] }, on ? "The client link is on" : "The client link is off"); return; }
-  const k = t.closest("[data-cr-st]"); if (k) { CR.st = CR.st === k.dataset.crSt ? "" : k.dataset.crSt; crRender(); return; }
+  if (t.closest("[data-cr-mklink]")) { crCreateClient(); return; }
+  const cp = t.closest("[data-cr-copy]"); if (cp) { const u = crLink(cp.dataset.crCopy); try { await navigator.clipboard.writeText(u); toast("Link copied", "var(--s-done)"); } catch { prompt("Copy the link:", u); } return; }
+  const oo = t.closest("[data-cr-onoff]"); if (oo) { const l = crLinks().find((x) => x.lid === oo.dataset.crOnoff); if (l) crEditLink(l.lid, { on: l.on === false }, l.on === false ? "The link is on" : "The link is off"); return; }
+  if (t.closest("[data-cr-addlink]")) { CR.newLink = true; crRender(); setTimeout(() => $("[data-cr-newmgr]")?.focus(), 30); return; }
+  if (t.closest("[data-cr-newcancel]")) { CR.newLink = false; crRender(); return; }
+  if (t.closest("[data-cr-arch]")) { CR.arch = !CR.arch; CR.st = ""; crRender(); return; }
+  const k = t.closest("[data-cr-st]"); if (k) { CR.arch = false; CR.st = CR.st === k.dataset.crSt ? "" : k.dataset.crSt; crRender(); return; }
   if (t.closest("[data-cr-new]")) { crFormOpen(); return; }
   const fl = t.closest("[data-cr-file]"); if (fl) { const [cid, fid] = fl.dataset.crFile.split("|"); crOpenFile(cid, fid); return; }
   const ml = t.closest("[data-cr-mail]"); if (ml) { crOpenMail(ml.dataset.crMail); return; }
+  const rs = t.closest("[data-cr-restore]"); if (rs) { const x = CR.cands.find((y) => y.id === rs.dataset.crRestore); try { await state.store.crUpdateCand(CR.pool, x.id, { archived: false, archivedAt: "", archivedBy: "" }); toast(`${x.name} restored`, "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); } return; }
   const del = t.closest("[data-cr-del]"); if (del) {
-    if (!del.classList.contains("is-armed")) { del.classList.add("is-armed"); del.title = "Click again to remove"; setTimeout(() => del.classList.remove("is-armed"), 2500); return; }
-    const x = CR.cands.find((y) => y.id === del.dataset.crDel), c = crClient(); if (!x || !c) return;
-    try { await state.store.crDeleteCand(c.token, x.id, (x.files || []).flatMap((f) => Array.from({ length: f.n || 1 }, (_, i) => `${f.fid}_${i}`))); toast(`${x.name} removed`, "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); }
+    if (!del.classList.contains("is-armed")) { del.classList.add("is-armed"); del.title = "Click again to archive"; setTimeout(() => del.classList.remove("is-armed"), 2500); return; }
+    const x = CR.cands.find((y) => y.id === del.dataset.crDel); if (!x) return;
+    try { await state.store.crUpdateCand(CR.pool, x.id, { archived: true, archivedAt: new Date().toISOString(), archivedBy: state.user?.name || "" }); toast(`${x.name} archived`, "var(--s-done)"); } catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); }
   }
 });
 document.addEventListener("input", (e) => { if (e.target.id !== "cr-q") return; CR.q = e.target.value; const pos = e.target.selectionStart; crRender(); const q = $("#cr-q"); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch {} } });
 document.addEventListener("change", (e) => {
   const el = e.target instanceof Element ? e.target : null; if (!el) return;
   if (el.matches("[data-cr-who]")) { CR.who = el.value; crRender(); return; }
+  if (el.matches("[data-cr-mgr]")) { const l = crLinks().find((x) => x.lid === el.dataset.crMgr); if (l && el.value.trim() !== (l.manager || "")) crEditLink(l.lid, { manager: el.value.trim().slice(0, 80) }, "Hiring manager saved"); return; }
   if (el.matches("[data-cr-files]") && el.files?.length) { crAddFiles([...el.files]); }
   if (el.matches("[data-cr-fkind]") && CR.form) { const x = CR.form.files[Number(el.dataset.crFkind)]; if (x) x.kind = el.value; }
 });
-document.addEventListener("submit", (e) => { if (!e.target.closest?.("[data-cr-form]")) return; e.preventDefault(); crSubmit(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target instanceof Element && e.target.matches("[data-cr-mgr]")) { e.preventDefault(); e.target.blur(); } });
+document.addEventListener("submit", (e) => {
+  if (e.target.closest?.("[data-cr-newform]")) { e.preventDefault(); const v = $("[data-cr-newmgr]")?.value.trim(); if (v) crAddLink(v); return; }
+  if (!e.target.closest?.("[data-cr-form]")) return; e.preventDefault(); crSubmit();
+});
 document.addEventListener("paste", (e) => { if (!CR.form) return; const imgs = [...(e.clipboardData?.files || [])].filter((f) => /^image\//.test(f.type)); if (imgs.length) { e.preventDefault(); crAddFiles(imgs.map((f, i) => new File([f], `screenshot-${Date.now()}-${i}.png`, { type: f.type }))); } });
 document.addEventListener("dragover", (e) => { const d = e.target instanceof Element && e.target.closest("[data-cr-drop]"); if (d) { e.preventDefault(); d.classList.add("is-over"); } });
 document.addEventListener("dragleave", (e) => { const d = e.target instanceof Element && e.target.closest("[data-cr-drop]"); if (d) d.classList.remove("is-over"); });

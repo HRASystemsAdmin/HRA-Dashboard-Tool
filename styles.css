@@ -7262,3 +7262,28 @@ button.mo-hit::before { content: ""; position: absolute; left: 50%; top: 50%; wi
 @keyframes crSentRing { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.35, 1.9); } }
 .cr-row.is-glow { animation: crIn .34s cubic-bezier(.2,.8,.2,1) both, crGlow 2.2s ease-out .2s; }
 @keyframes crGlow { 0% { background: #E8F1FF; box-shadow: inset 0 0 0 1px #9DBDF0; } 100% { background: transparent; box-shadow: inset 0 0 0 1px transparent; } }
+/* Client Review: links per hiring manager, shared answers, archive (Dec 28e) */
+.cr-head { margin-bottom: 14px; }
+.cr-links { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
+.cr-link { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: 0 1px 2px rgba(10,30,63,.04); animation: crIn .3s cubic-bezier(.2,.8,.2,1) both; }
+.cr-link code { flex: 1; min-width: 0; font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-link.is-off { background: #FAFBFC; } .cr-link.is-off .cr-live i { background: #A9B4C4; animation: none; } .cr-link.is-off .cr-mgr, .cr-link.is-off code { opacity: .55; }
+.cr-mgr { width: 210px; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 6px; background: #F4F7FB; font: 600 13px var(--body); color: var(--ink); transition: border-color .15s, background .15s; }
+.cr-mgr:hover { border-color: #D5DEEA; } .cr-mgr:focus { outline: 0; border-color: var(--navy); background: #fff; box-shadow: 0 0 0 3px rgba(0,55,127,.08); }
+.cr-mgr::placeholder { color: #A0ACBD; font-weight: 500; }
+.cr-link.is-new { border-style: dashed; } .cr-link.is-new .cr-mgr { flex: 1; width: auto; background: #fff; border-color: #D5DEEA; }
+.cr-test { color: #8A6400 !important; }
+.cr-addlink { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px dashed #C3CFE0; border-radius: 8px; background: transparent; color: var(--navy); font: 600 12.5px var(--body); cursor: pointer; transition: background .15s, border-color .15s; }
+.cr-addlink:hover { background: #fff; border-color: var(--navy); }
+.cr-stat { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 150px; }
+.cr-whos { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.cr-who { display: inline-flex; align-items: center; gap: 5px; font: 600 11.5px var(--body); color: var(--muted); white-space: nowrap; }
+.cr-who.is-interested { color: #0B7A57; } .cr-who.is-info { color: #8A6400; } .cr-who.is-not { color: #B0302B; } .cr-who.is-wait { color: #6B7A90; font-weight: 500; }
+.cr-who .cr-pulse { width: 5px; height: 5px; }
+.cr-pill.is-not.is-pend { background: #FDF0EF; color: #B0302B; box-shadow: inset 0 0 0 1px #F4D3D1; }
+.cr-row.is-pend::before { background: linear-gradient(180deg, #D9534F 50%, #C7D0DD 50%); }
+.cr-row.is-arch { opacity: .72; } .cr-row.is-arch::before { background: #C7D0DD; }
+.cr-restore { height: 30px; }
+.cr-archbtn.is-on { border-color: var(--navy); color: var(--navy); }
+.cr-archnote { margin: -4px 0 10px; color: var(--muted); font-size: 12.5px; }
+@media (max-width: 900px) { .cr-link { flex-wrap: wrap; } .cr-mgr { width: 100%; } .cr-stat { align-items: flex-start; } .cr-whos { align-items: flex-start; } }
