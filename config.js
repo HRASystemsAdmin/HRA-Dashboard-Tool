@@ -35,7 +35,12 @@ window.HRA_CONFIG = {
   ],
   // Clients with a "History" button in the Client Pipeline: older records from the weekly hiring spreadsheet
   // (imported by an admin from that button; stored privately in Firebase, never in this public repo).
-  clientHistory: ["S and J Plumbing"],
+  // Clients with a History button: the tab names in the weekly hiring spreadsheets. A name only shows the
+  // button if that client is in the Client Pipeline, so tabs for clients not on the dashboard do nothing.
+  clientHistory: ["S and J Plumbing", "Phoenix Products", "VanderBosch", "Fisher Plumbing", "Barker & Sons",
+    "Beyond Wow", "Trust 1 Plumbing", "Metro Electric", "Best Virginia", "JNL Climate Control", "MDC Homes", "ChillTex",
+    "Buric Heating and AC", "Mulberry Service - Bio Plumbing", "Zenner & Ritter", "Busbys Heating and AC", "Legendary Electric",
+    "Master Electric", "Copeland Home Services", "George Plumbing Co."],
 
   // Staffing desk (RS4TW · JS4TW). People listed here sign in and see ONLY the Staffing desk.
   // The super admin also sees it. For now it shows sample data; Pipedrive and Workable connect later.

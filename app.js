@@ -8714,7 +8714,10 @@ document.addEventListener("click", (e) => { if (e.target instanceof Element && e
    Stored in Firestore client_history (never in GitHub: the repo is public and this is candidate data).
    ========================================================================== */
 const HIST = { client: null, id: null, data: null, loading: false, error: null, q: "", st: "", card: null, newest: true, view: "list", imp: null, limit: 150, shown: [] };
-const histEnabled = (name) => (CFG.clientHistory || []).some((n) => sameName(n, name));
+// Clients with History: names as written in the weekly hiring spreadsheet also match the pipeline's name
+// ("VanderBosch" = "Van DerBosch Plumbing", "Fisher Plumbing" = "Fisher Plumbing & Heating (002)", "S&J" = "S and J").
+const histCompact = (n) => lower(n).replace(/\(.*?\)/g, " ").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "");
+const histEnabled = (name) => { const b = histCompact(name); return (CFG.clientHistory || []).some((n) => { const a = histCompact(n); return a && b && (a === b || (Math.min(a.length, b.length) >= 6 && (a.startsWith(b) || b.startsWith(a)))); }); };
 const HIST_ST = { hired: { label: "Hired", tone: "green" }, process: { label: "In process", tone: "amber" }, noshow: { label: "Interview no-show", tone: "red" }, left: { label: "Hired, then left", tone: "blue" } };
 /* ---- Client history: read one sheet of a weekly hiring spreadsheet (ExcelJS worksheet) ---- */
 function histParse(ws) {
