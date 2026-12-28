@@ -212,6 +212,14 @@ function createDemoStore() {
     async getHoursBank() { try { return JSON.parse(localStorage.getItem("hra_demo_hours") || "null") || {}; } catch { return {}; } },
     async getHbSched() { try { return { plan: JSON.parse(localStorage.getItem("hra_demo_hbs_plan") || "null"), off: JSON.parse(localStorage.getItem("hra_demo_hbs_off") || "null") }; } catch { return {}; } },
     async saveHbPlan(d) { localStorage.setItem("hra_demo_hbs_plan", JSON.stringify(d)); },
+    async crGetCfg() { try { return JSON.parse(localStorage.getItem("hra_demo_cr_cfg") || "null"); } catch { return null; } },
+    async crSaveCfg(d) { localStorage.setItem("hra_demo_cr_cfg", JSON.stringify(d)); },
+    async crSaveShare(t, d, merge) { const k = "hra_demo_cr_share_" + t; const o = merge ? (JSON.parse(localStorage.getItem(k) || "{}")) : {}; localStorage.setItem(k, JSON.stringify({ ...o, ...d })); },
+    async crSaveChunk(t, id, d) { (window.__crDemo ||= {})[t + "/" + id] = d; },
+    async crGetChunks(t, fid, n) { return Array.from({ length: n || 1 }, (_, i) => (window.__crDemo || {})[t + "/" + fid + "_" + i]?.d || ""); },
+    async crSaveCand(t, id, d) { const k = "hra_demo_cr_c_" + t; const o = JSON.parse(localStorage.getItem(k) || "{}"); o[id] = { ...d, id }; localStorage.setItem(k, JSON.stringify(o)); (window.__crSubs || []).forEach((f) => f()); },
+    async crDeleteCand(t, id) { const k = "hra_demo_cr_c_" + t; const o = JSON.parse(localStorage.getItem(k) || "{}"); delete o[id]; localStorage.setItem(k, JSON.stringify(o)); (window.__crSubs || []).forEach((f) => f()); },
+    crWatch(t, cb) { const run = () => cb(Object.values(JSON.parse(localStorage.getItem("hra_demo_cr_c_" + t) || "{}"))); (window.__crSubs ||= []).push(run); setTimeout(run, 0); return () => { window.__crSubs = window.__crSubs.filter((f) => f !== run); }; },
     async saveHbOff(d) { localStorage.setItem("hra_demo_hbs_off", JSON.stringify(d)); },
     async getHbExtra() { try { return { people: JSON.parse(localStorage.getItem("hra_demo_hbs_people") || "null"), track: JSON.parse(localStorage.getItem("hra_demo_hbs_track") || "null") }; } catch { return {}; } },
     async saveHbPeople(d) { localStorage.setItem("hra_demo_hbs_people", JSON.stringify(d)); },
@@ -520,6 +528,14 @@ async function createFirebaseStore() {
       return { plan: a.exists() ? a.data() : null, off: b.exists() ? b.data() : null };
     },
     saveHbPlan(d) { return fsMod.setDoc(fsMod.doc(db, "hb_sched", "plan"), d); },
+    async crGetCfg() { const x = await fsMod.getDoc(fsMod.doc(db, "cr", "cfg")); return x.exists() ? x.data() : null; },
+    crSaveCfg(d) { return fsMod.setDoc(fsMod.doc(db, "cr", "cfg"), d); },
+    crSaveShare(t, d, merge) { return fsMod.setDoc(fsMod.doc(db, "cr_share", t), d, merge ? { merge: true } : undefined); },
+    crSaveChunk(t, id, d) { return fsMod.setDoc(fsMod.doc(db, "cr_share", t, "files", id), d); },
+    async crGetChunks(t, fid, n) { const out = []; for (let i = 0; i < (n || 1); i++) { const x = await fsMod.getDoc(fsMod.doc(db, "cr_share", t, "files", `${fid}_${i}`)); out.push(x.exists() ? x.data().d || "" : ""); } return out; },
+    crSaveCand(t, id, d) { return fsMod.setDoc(fsMod.doc(db, "cr_share", t, "cands", id), d); },
+    async crDeleteCand(t, id, chunks) { for (const c of chunks || []) { try { await fsMod.deleteDoc(fsMod.doc(db, "cr_share", t, "files", c)); } catch {} } return fsMod.deleteDoc(fsMod.doc(db, "cr_share", t, "cands", id)); },
+    crWatch(t, cb, err) { return fsMod.onSnapshot(fsMod.collection(db, "cr_share", t, "cands"), (snap) => cb(snap.docs.map((x) => ({ ...x.data(), id: x.id }))), err); },
     saveHbOff(d) { return fsMod.setDoc(fsMod.doc(db, "hb_sched", "timeoff"), d); },
     async getHbExtra() {
       const [a, b] = await Promise.all([fsMod.getDoc(fsMod.doc(db, "hb_sched", "people")).catch(() => null), fsMod.getDoc(fsMod.doc(db, "hb_sched", "track")).catch(() => null)]);
@@ -2673,6 +2689,7 @@ function applyAccess() {
   const hbr = $('#rail [data-tool="hours"]'); if (hbr) hbr.hidden = !hbCanSee();
   const pfr = $('#rail [data-tool="proforma"]'); if (pfr) pfr.hidden = !pfCanSee();
   const cxr = $('#rail [data-tool="calc"]'); if (cxr) cxr.hidden = !calcCanSee();
+  try { const crr = $('#rail [data-tool="creview"]'); if (crr) crr.hidden = !crCanSee(); crLoadCfg(); } catch {}
   const acr = $('#rail [data-tool="accounts"]'); if (acr) acr.hidden = !acCanSee();
   const vcr = $('#rail [data-tool="videocall"]'); if (vcr) vcr.hidden = !vcCanSee();
   if (state.staffOnly) {   // staffing-only people: nothing else in the sidebar
@@ -2795,7 +2812,7 @@ function renderSuper() {
         <div class="su-card-head"><h2><span class="su-sj-badge">J</span>Super J admin</h2><p>Only you see this. Choose what ${esc(whoElse)} can see as super admin${otherSupers.length === 1 ? "" : "s"}. You always see everything.</p></div>
         <div class="sj-viewas"><span><strong>View as</strong><small>See the dashboard the way others do. A bar at the bottom lets you switch or exit anytime.</small></span>
           <div class="sj-va-btns">${VIEWAS.map(([k, l, d]) => `<button type="button" data-viewas="${k}" title="${esc(d)}"><b>${esc(l)}</b><small>${esc(d)}</small></button>`).join("")}</div></div>
-        <div class="su-tools">${sjAwardsRow()}${sjNcoRow()}${SJ_ITEMS.map(([k, label, hint]) => { const hid = Boolean(SJ.hide[k]); return `
+        <div class="su-tools">${sjAwardsRow()}${sjNcoRow()}${(() => { try { return sjCrRow(); } catch { return ""; } })()}${SJ_ITEMS.map(([k, label, hint]) => { const hid = Boolean(SJ.hide[k]); return `
           <div class="su-tool">
             <span class="su-tool-ico">${svgI(hid ? '<path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.5 9.5 6-.5.8-1.6 2.2-3.1 3.5M6.6 7.6C4.7 8.9 3.2 10.8 2.5 12c1 1.5 4.5 6 9.5 6 1.5 0 2.9-.4 4.1-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>' : '<path d="M2.5 12c1-1.5 4.5-6 9.5-6s8.5 4.5 9.5 6c-1 1.5-4.5 6-9.5 6s-8.5-4.5-9.5-6z"/><circle cx="12" cy="12" r="3"/>', 19)}</span>
             <span class="su-tool-text"><strong>${esc(label)}</strong><small>${esc(hint)}</small></span>
@@ -2994,10 +3011,11 @@ function setTool(id, silent) {
   if (id === "hours" && !hbCanSee()) id = "requests";
   if (id === "proforma" && !pfCanSee()) id = "requests";
   if (id === "calc" && !calcCanSee()) id = "requests";
+  if (id === "creview") { let ok = false; try { ok = crCanSee(); } catch {} if (!ok) id = "requests"; }
   if (id === "accounts" && !acCanSee()) id = "requests";
   if (id === "videocall" && !vcCanSee()) id = "requests";
   if (state.staffOnly && !(id === "calc" && calcCanSee())) id = "staffing";
-  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && id !== "proforma" && id !== "calc" && id !== "accounts" && id !== "videocall" && toolAccess(id) === "hidden") id = firstOpenTool();
+  if (id !== "super" && id !== "staffing" && id !== "needs" && id !== "hours" && id !== "proforma" && id !== "calc" && id !== "creview" && id !== "accounts" && id !== "videocall" && toolAccess(id) === "hidden") id = firstOpenTool();
   const changed = id !== currentTool;
   currentTool = id;
   try { localStorage.setItem(TOOL_KEY, id); } catch {}
@@ -3025,6 +3043,7 @@ function setTool(id, silent) {
   if (id === "hours") hbOpenPage();
   if (id === "proforma") pfOpenPage();
   if (id === "calc") calcOpenPage();
+  if (id === "creview") { try { crOpenPage(); } catch (e) { console.error(e); } }
   if (id === "accounts") acOpenPage();
   if (id === "videocall") vcOpenPage();
   if (id !== "proforma" && PF.dirty) pfSaveNow();
@@ -13625,7 +13644,7 @@ function svSetupHtml() {
       ${open ? `<div class="sv-sp-b">
         <div class="sv-f2"><label class="sv-f"><span>Pod name</span><input type="text" maxlength="40" value="${esc(p.name)}" data-sv-sp="${esc(p.id)}|name" /></label>
           <label class="sv-f"><span>Account manager (leader)</span><select data-sv-sp="${esc(p.id)}|lead">${leads.map((n) => `<option${sameName(n, p.lead) ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label></div>
-        <div class="sv-f"><span>Pod members</span><div class="sv-chips">${p.members.map((m, j) => { const also = E.pods.filter((o) => o.id !== p.id && o.members.some((x) => sameName(x, m))).map((o) => o.name || "another pod"); return `<span class="sv-chip">${svAv(m, "is-xs")}${esc(m)}${also.length ? `<em class="sv-also" title="Also in ${esc(also.join(", "))}">+${also.length}</em>` : ""}<button type="button" data-sv-rmm="${esc(p.id)}|${j}" aria-label="Remove ${esc(m)}">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></span>`; }).join("")}
+        <div class="sv-f"><span>Pod members</span><div class="sv-chips">${p.members.map((m, j) => { const also = E.pods.filter((o) => o.id !== p.id && o.members.some((x) => sameName(x, m))).map((o) => o.name || "another pod"); return `<span class="cr-uchip">${svAv(m, "is-xs")}${esc(m)}${also.length ? `<em class="sv-also" title="Also in ${esc(also.join(", "))}">+${also.length}</em>` : ""}<button type="button" data-sv-rmm="${esc(p.id)}|${j}" aria-label="Remove ${esc(m)}">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></span>`; }).join("")}
           <select class="sv-addsel" data-sv-addm="${esc(p.id)}" aria-label="Add a member"><option value="">+ Add a member…</option>${people.filter((n) => !p.members.some((m) => sameName(m, n)) && !sameName(n, p.lead)).map((n) => { const inP = E.pods.filter((o) => o.id !== p.id && o.members.some((m) => sameName(m, n))).map((o) => o.name || "another pod"); return `<option value="${esc(n)}">${esc(n)}${inP.length ? ` · in ${esc(inP.join(", "))}` : ""}</option>`; }).join("")}</select></div>
           ${E.ask?.pod === p.id ? `<div class="sv-ask"><span><b>${esc(E.ask.who)}</b> is already in ${esc(E.ask.from.join(", "))}.</span><button type="button" class="sv-ghost" data-sv-askboth>Keep in both pods</button><button type="button" class="sv-primary" data-sv-askmove>Move to ${esc(p.name || "this pod")}</button><button type="button" class="sv-askx" data-sv-askx aria-label="Cancel">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>` : ""}</div>
         <div class="sv-f"><span>Clients</span><p class="sv-fromcp">${svgI('<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>', 14)}<b>${(PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []).length}</b> client${(PL.ams.find((a) => sameName(a.name, p.lead))?.clients || []).length === 1 ? "" : "s"} from ${esc(svFirst(p.lead) || "the leader")}'s Client Pipeline. Move clients there.</p></div>
@@ -14173,3 +14192,256 @@ function moConfirm(color) {
   el.classList.remove("mo-ok"); void el.offsetWidth; el.classList.add("mo-ok");
   setTimeout(() => el.classList.remove("mo-ok"), 900);
 }
+
+/* =====================================================================
+   Client Review (Dec 28): Megan's team adds candidates (CV, screenshots, the candidate's email);
+   the client sees them on a private link (no sign-in) and answers Interested / Not interested /
+   Need more information, with notes. Everything lives in Firebase (never GitHub).
+     cr/cfg                         { mode: off|leaders|on, users: [emails], clients: [{ name, token }] }
+     cr_share/{token}               { client, on, lastVisit }            (public get when on)
+     cr_share/{token}/cands/{id}    candidate + the client's answer      (public read; client may change status/note only)
+     cr_share/{token}/files/{fid}_{i}  file pieces (base64)              (public read)
+   ===================================================================== */
+const CR = { cfg: null, cfgLoading: false, token: "", cands: [], unsub: null, first: true, prev: new Map(), q: "", st: "", who: "", form: null, saving: false, view: null, seen: {} };
+const CR_ST = { waiting: { l: "Waiting for client review", s: "Waiting" }, interested: { l: "Interested", s: "Interested" }, not: { l: "Not interested", s: "Not interested" }, info: { l: "Needs more information", s: "Need more info" } };
+const CR_MEGAN = "mwhitmyer@hunterrecruitment.net";
+const CR_CHUNK = 700000;   // base64 characters per piece (~520 KB), well under Firestore's 1 MB per document
+const CR_MAX = 5 * 1024 * 1024;
+try { CR.seen = JSON.parse(localStorage.getItem("hra_cr_seen") || "{}") || {}; } catch {}
+const crMe = () => lower(state.user?.email || "");
+const crMode = () => CR.cfg?.mode || "off";
+function crCanSee() {
+  if (!state.user || state.staffOnly) return false;
+  if (state.isOwner) return true;
+  if (state.realOwner && VIEW_AS) return crMode() === "on";
+  const m = crMode();
+  if (m === "leaders") return state.isSuper;
+  if (m === "on") return state.isSuper || (CR.cfg?.users || [CR_MEGAN]).map(lower).includes(crMe());
+  return false;
+}
+const crIsLead = () => state.isOwner || state.isSuper || crMe() === CR_MEGAN;
+async function crLoadCfg(force) {
+  if ((CR.cfg && !force) || CR.cfgLoading || !state.user) return;
+  CR.cfgLoading = true;
+  try { CR.cfg = (await state.store.crGetCfg()) || { mode: "off", users: [CR_MEGAN], clients: [] }; } catch (e) { console.warn("client review cfg", e?.code || e); CR.cfg = CR.cfg || { mode: "off", users: [CR_MEGAN], clients: [] }; }
+  CR.cfgLoading = false;
+  const r = $('#rail [data-tool="creview"]'); if (r) r.hidden = !crCanSee();
+  if (currentTool === "super") renderSuper();
+}
+function crClient() { return (CR.cfg?.clients || [])[0] || null; }
+function crLink(t) { return new URL(`review/?c=${encodeURIComponent(t)}`, location.href.replace(/[#?].*$/, "").replace(/[^/]*$/, "")).href; }
+const crToken = () => { const a = new Uint8Array(18); crypto.getRandomValues(a); return Array.from(a, (b) => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 56]).join(""); };
+
+/* ---------- Super J admin row ---------- */
+function sjCrRow() {
+  if (!CR.cfg) { crLoadCfg(); return ""; }
+  const m = crMode(), users = CR.cfg.users || [CR_MEGAN];
+  const ppl = peopleList().filter((p) => !users.map(lower).includes(lower(p.email)));
+  return `<div class="su-tool su-tool-cr"><span class="su-tool-ico">${svgI('<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M8 9h8M8 13h5"/><path d="M15 15.5l1.6 1.6L20 13.7"/>')}</span>
+    <span class="su-tool-text"><strong>Client Review (Megan · Phoenix)</strong><small>Off = only you. Leaders = you, Aaron and Kristin. On = Megan and the people below.</small></span>
+    <div class="su-seg" role="radiogroup" aria-label="Client Review"><button type="button" role="radio" aria-checked="${m === "on"}" class="${m === "on" ? "is-on" : ""} m-all" data-sjcr="on">On</button><button type="button" role="radio" aria-checked="${m === "leaders"}" class="${m === "leaders" ? "is-on" : ""} m-admins" data-sjcr="leaders">Leaders</button><button type="button" role="radio" aria-checked="${m === "off"}" class="${m === "off" ? "is-on" : ""} m-off" data-sjcr="off">Off</button></div>
+    <div class="su-cr-users">${users.map((e) => `<span class="cr-uchip">${esc(peopleList().find((p) => lower(p.email) === lower(e))?.name || PROF.byEmail.get(lower(e))?.name || (lower(e) === CR_MEGAN ? "Megan Whitmyer" : nameFromEmail(e)))}${lower(e) === CR_MEGAN ? "" : `<button type="button" data-sjcr-rm="${esc(e)}" aria-label="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button>`}</span>`).join("")}
+      <select class="cr-uadd" data-sjcr-add aria-label="Add a person"><option value="">+ Add someone from Megan's team…</option>${ppl.map((p) => `<option value="${esc(p.email)}">${esc(p.name)}</option>`).join("")}</select></div>
+  </div>`;
+}
+async function crSaveCfg(patch, msg) {
+  const next = { ...(CR.cfg || {}), ...patch, updatedAt: new Date().toISOString(), by: state.user?.name || "" };
+  try { await state.store.crSaveCfg(next); CR.cfg = next; const r = $('#rail [data-tool="creview"]'); if (r) r.hidden = !crCanSee(); if (currentTool === "super") renderSuper(); if (currentTool === "creview") crRender(); if (msg) toast(msg, "var(--s-done)"); return true; }
+  catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); return false; }
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t || !state.isOwner) return;
+  const b = t.closest("[data-sjcr]"); if (b) { const m = b.dataset.sjcr; if (m !== crMode()) crSaveCfg({ mode: m }, m === "on" ? "Client Review: on for Megan's team" : m === "leaders" ? "Client Review: leaders only" : "Client Review: only you"); return; }
+  const rm = t.closest("[data-sjcr-rm]"); if (rm) crSaveCfg({ users: (CR.cfg.users || []).filter((x) => lower(x) !== lower(rm.dataset.sjcrRm)) }, "Removed");
+});
+document.addEventListener("change", (e) => { const el = e.target instanceof Element && e.target.closest("[data-sjcr-add]"); if (!el || !el.value || !state.isOwner) return; const v = lower(el.value); crSaveCfg({ users: [...new Set([...(CR.cfg.users || [CR_MEGAN]).map(lower), v])] }, "Added"); });
+
+/* ---------- the page ---------- */
+async function crOpenPage() {
+  if (!crCanSee()) return;
+  if (!CR.cfg) await crLoadCfg();
+  crRender();
+  const c = crClient();
+  if (c?.token && CR.token !== c.token) crWatch(c.token);
+}
+function crWatch(token) {
+  CR.unsub?.(); CR.token = token; CR.first = true; CR.prev = new Map(); CR.cands = [];
+  CR.unsub = state.store.crWatch(token, (list) => {
+    if (!CR.first) for (const c of list) { const p = CR.prev.get(c.id); if (p && p !== c.status && c.status !== "waiting") toast(`${crClient()?.name || "Client"}: ${c.name} · ${CR_ST[c.status]?.l || c.status}`, c.status === "interested" ? "var(--s-done)" : c.status === "not" ? "#E5484D" : "#E0A800"); }
+    CR.prev = new Map(list.map((c) => [c.id, c.status])); CR.first = false;
+    CR.cands = list.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    if (currentTool === "creview") crRender(true);
+  }, (e) => { console.warn("client review", e?.code || e); if (e?.code === "permission-denied") toast("Client Review is blocked. Publish the latest firestore.rules.", "#E2632B"); });
+}
+function crRender(live) {
+  const root = $("#cr-root"); if (!root) return;
+  const c = crClient(), lead = crIsLead();
+  if (!c) {
+    root.innerHTML = `<div class="sd cr"><header class="cr-head"><div><p class="cr-eyebrow">Client Review</p><h1 class="hero-title">Share candidates with a client</h1></div></header>
+      <section class="cr-empty">${lead ? `<span class="cr-empty-ico">${svgI('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', 26)}</span><h3>Create the private link for Phoenix Products</h3><p>The client opens it without signing in, and only sees the candidates you add here.</p><button type="button" class="btn btn-primary" data-cr-mklink>Create the link</button>` : `<p>Megan hasn't created the client link yet.</p>`}</section></div>`;
+    return;
+  }
+  const all = CR.cands, mine = all;
+  const n = (k) => mine.filter((x) => (x.status || "waiting") === k).length;
+  const q = CR.q.trim().toLowerCase();
+  const list = mine.filter((x) => (!CR.st || (x.status || "waiting") === CR.st) && (!CR.who || x.by === CR.who) && (!q || `${x.name} ${x.position || ""} ${x.by}`.toLowerCase().includes(q)));
+  const whos = [...new Set(all.map((x) => x.by).filter(Boolean))].sort();
+  const seenAt = CR.seen[c.token] || "";
+  const kpi = (k, cls) => `<button type="button" class="cr-kpi is-${cls}${CR.st === k ? " is-on" : ""}" data-cr-st="${k}"><b>${n(k)}</b><span>${CR_ST[k].s}</span></button>`;
+  const card = (x, i) => {
+    const st = x.status || "waiting", fresh = st !== "waiting" && x.statusAt && x.statusAt > seenAt;
+    return `<article class="cr-card is-${st}${fresh ? " is-fresh" : ""}" style="--i:${Math.min(i, 14)}">
+      <div class="cr-card-top"><span class="cr-av">${esc(initials(x.name))}</span>
+        <div class="cr-card-t"><b>${esc(x.name)}</b><small>${esc(x.position || "No position")}</small></div>
+        <span class="cr-pill is-${st}">${st === "waiting" ? `<i class="cr-pulse"></i>` : ""}${esc(CR_ST[st]?.l || st)}</span></div>
+      ${x.note ? `<div class="cr-note"><span>${esc(c.name)} wrote</span><p>${esc(x.note)}</p></div>` : ""}
+      <div class="cr-card-f"><span class="cr-files">${(x.files || []).map((f) => `<button type="button" class="cr-fchip" data-cr-file="${esc(x.id)}|${esc(f.fid)}">${svgI(f.kind === "shot" ? '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>' : '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>', 13)}${esc(f.name.length > 26 ? f.name.slice(0, 24) + "…" : f.name)}</button>`).join("")}${x.email ? `<button type="button" class="cr-fchip" data-cr-mail="${esc(x.id)}">${svgI('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>', 13)}Email</button>` : ""}</span>
+        <small class="cr-by">${esc(x.by || "")} · ${esc(crAgo(x.at))}${x.viewedAt ? ` · <span class="cr-seen">${svgI('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', 12)}Seen by client</span>` : ""}</small>
+        ${lead || lower(x.byEmail) === crMe() ? `<button type="button" class="cr-del" data-cr-del="${esc(x.id)}" aria-label="Remove ${esc(x.name)}">${svgI('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>', 14)}</button>` : ""}</div>
+    </article>`;
+  };
+  const html = `<div class="sd cr">
+    <header class="cr-head"><div><p class="cr-eyebrow">Client Review</p><h1 class="hero-title">${esc(c.name)}</h1></div>
+      <div class="cr-linkbox${c.on === false ? " is-off" : ""}"><span class="cr-live"><i></i>${c.on === false ? "Link off" : "Client link live"}</span><code title="${esc(crLink(c.token))}">${esc(crLink(c.token).replace(/^https?:\/\//, ""))}</code>
+        <button type="button" class="sdx-btn" data-cr-copy>${svgI('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', 14)}Copy</button>
+        <a class="sdx-btn is-ghost" href="${esc(crLink(c.token))}" target="_blank" rel="noopener">${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open</a>
+        ${lead ? `<button type="button" class="sdx-btn is-ghost" data-cr-onoff>${c.on === false ? "Turn on" : "Turn off"}</button>` : ""}</div></header>
+    <section class="cr-kpis">${kpi("waiting", "wait")}${kpi("interested", "ok")}${kpi("info", "info")}${kpi("not", "no")}</section>
+    <div class="cr-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="cr-q" type="search" placeholder="Search candidates…" value="${esc(CR.q)}" autocomplete="off" /></label>
+      <select class="pf-in cr-sel" data-cr-who aria-label="Added by"><option value="">Everyone</option>${whos.map((w) => `<option${CR.who === w ? " selected" : ""}>${esc(w)}</option>`).join("")}</select>
+      <button type="button" class="btn btn-primary cr-add" data-cr-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add candidate</button></div>
+    <section class="cr-list" id="cr-list">${list.length ? list.map(card).join("") : `<p class="sd-empty">${all.length ? "No candidates match." : "No candidates yet. Add the first one."}</p>`}</section>
+  </div>`;
+  root.innerHTML = html;
+  if (!live) { const qi = $("#cr-q"); if (qi && document.activeElement === qi) qi.focus(); }
+  // what's new for me is marked seen once I've looked at the page
+  clearTimeout(CR.seenT); CR.seenT = setTimeout(() => { if (currentTool !== "creview") return; CR.seen[c.token] = new Date().toISOString(); try { localStorage.setItem("hra_cr_seen", JSON.stringify(CR.seen)); } catch {} }, 4000);
+}
+function crAgo(iso) { if (!iso) return ""; const m = (Date.now() - Date.parse(iso)) / 60000; if (m < 1) return "just now"; if (m < 60) return `${Math.round(m)} min ago`; if (m < 1440) return `${Math.round(m / 60)} h ago`; return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }); }
+
+/* ---------- add a candidate ---------- */
+function crFormHtml() {
+  const f = CR.form;
+  return `<div class="cr-card-m" role="dialog" aria-modal="true" aria-labelledby="cr-ft">
+    <header class="hbo-h"><div><h2 id="cr-ft">Add a candidate</h2><small>For ${esc(crClient()?.name || "")}. They'll see it as “Waiting for your review”.</small></div><button type="button" class="hbo-x" data-cr-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 18)}</button></header>
+    <form class="cr-form" data-cr-form>
+      <div class="hbo-row"><label class="hbo-f"><span>Candidate name</span><input class="pf-in" data-crf="name" value="${esc(f.name || "")}" required maxlength="80" /></label>
+        <label class="hbo-f"><span>Position</span><input class="pf-in" data-crf="position" value="${esc(f.position || "")}" maxlength="80" placeholder="e.g. Service Technician" /></label></div>
+      <label class="hbo-f"><span>Files <small>CV / resume (PDF or Word) and screenshots · up to 5 MB each · you can also paste a screenshot (Ctrl+V)</small></span>
+        <span class="cr-drop" data-cr-drop><input type="file" multiple accept=".pdf,.doc,.docx,image/*" data-cr-files />${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 22)}<b>Drop files here or click to choose</b></span></label>
+      ${f.files.length ? `<div class="cr-flist">${f.files.map((x, i) => `<span class="cr-fitem">${x.kind === "shot" && x.thumb ? `<img src="${x.thumb}" alt="" />` : svgI('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>', 16)}<span>${esc(x.name)}<small>${Math.max(1, Math.round(x.size / 1024))} KB</small></span><button type="button" data-cr-frm="${i}" aria-label="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></span>`).join("")}</div>` : ""}
+      <label class="hbo-f"><span>The candidate's email <small>(paste the text)</small></span><textarea class="pf-in" rows="6" data-crf="email" maxlength="20000">${esc(f.email || "")}</textarea></label>
+      ${CR.saving ? `<div class="cr-prog"><i style="width:${Math.round((CR.prog || 0) * 100)}%"></i></div>` : ""}
+      <footer class="sdxp-f"><button type="button" class="sdx-btn is-ghost" data-cr-close>Cancel</button><button type="submit" class="sdx-btn is-primary"${CR.saving ? " disabled" : ""}>${svgI('<path d="M5 12l5 5L20 7"/>', 15)}${CR.saving ? "Saving…" : "Send to client"}</button></footer>
+    </form></div>`;
+}
+function crFormOpen() { CR.form = { name: "", position: "", email: "", files: [] }; CR.saving = false; crLayer(crFormHtml()); setTimeout(() => $('#cr-layer [data-crf="name"]')?.focus(), 80); }
+function crLayer(html) { let l = $("#cr-layer"); if (!l) { l = document.createElement("div"); l.id = "cr-layer"; l.className = "sdxp-layer cr-layer"; document.body.appendChild(l); requestAnimationFrame(() => l.classList.add("is-open")); } l.innerHTML = html; }
+function crLayerClose() { const l = $("#cr-layer"); if (!l) return; l.classList.remove("is-open"); setTimeout(() => l.remove(), 220); CR.form = null; if (CR.view?.url) URL.revokeObjectURL(CR.view.url); CR.view = null; }
+function crFormRedraw() { if (!CR.form) return; $$("#cr-layer [data-crf]").forEach((el) => { CR.form[el.dataset.crf] = el.value; }); const y = $("#cr-layer .cr-form")?.scrollTop || 0; crLayer(crFormHtml()); const f = $("#cr-layer .cr-form"); if (f) f.scrollTop = y; }
+const crB64 = (buf) => { let s = ""; const b = new Uint8Array(buf); for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+async function crShrink(file) {   // screenshots → JPEG, longest side 1800 px
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const k = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.85));
+    const t = document.createElement("canvas"); const tk = 120 / Math.max(c.width, c.height); t.width = Math.round(c.width * tk); t.height = Math.round(c.height * tk); t.getContext("2d").drawImage(c, 0, 0, t.width, t.height);
+    return { blob, type: "image/jpeg", thumb: t.toDataURL("image/jpeg", 0.7) };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function crAddFiles(list) {
+  if (!CR.form) return;
+  for (const file of list) {
+    const isImg = /^image\//.test(file.type), okDoc = /\.(pdf|docx?)$/i.test(file.name) || /pdf|word|officedocument/.test(file.type);
+    if (!isImg && !okDoc) { toast(`${file.name}: only PDF, Word or images`, "#E2632B"); continue; }
+    let blob = file, type = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : /\.docx$/i.test(file.name) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/msword"), thumb = "", name = file.name || "screenshot.png";
+    if (isImg) { try { const s = await crShrink(file); blob = s.blob; type = s.type; thumb = s.thumb; name = name.replace(/\.\w+$/, "") + ".jpg"; } catch { toast(`${name}: couldn't read the image`, "#E2632B"); continue; } }
+    if (blob.size > CR_MAX) { toast(`${name} is over 5 MB`, "#E2632B"); continue; }
+    CR.form.files.push({ blob, name: name.slice(0, 120), type, size: blob.size, kind: isImg ? "shot" : "cv", thumb });
+  }
+  crFormRedraw();
+}
+async function crSubmit() {
+  const f = CR.form, c = crClient(); if (!f || !c || CR.saving) return;
+  $$("#cr-layer [data-crf]").forEach((el) => { f[el.dataset.crf] = el.value.trim(); });
+  if (!f.name) { toast("Add the candidate's name", "#E2632B"); return; }
+  if (!f.files.length && !f.email) { toast("Add a CV, a screenshot or the email text", "#E2632B"); return; }
+  CR.saving = true; CR.prog = 0; crFormRedraw();
+  const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), files = [];
+  try {
+    let done = 0; const total = f.files.reduce((a, x) => a + x.size, 0) || 1;
+    for (const x of f.files) {
+      const fid = id + "_" + files.length, b64 = crB64(await x.blob.arrayBuffer()), n = Math.ceil(b64.length / CR_CHUNK) || 1;
+      for (let i = 0; i < n; i++) await state.store.crSaveChunk(c.token, `${fid}_${i}`, { cand: id, i, n, d: b64.slice(i * CR_CHUNK, (i + 1) * CR_CHUNK) });
+      files.push({ fid, name: x.name, type: x.type, size: x.size, kind: x.kind, n });
+      done += x.size; CR.prog = done / total; const bar = $("#cr-layer .cr-prog i"); if (bar) bar.style.width = Math.round(CR.prog * 100) + "%";
+    }
+    const now = new Date().toISOString();
+    await state.store.crSaveCand(c.token, id, { name: f.name, position: f.position || "", email: f.email || "", files, status: "waiting", note: "", by: state.user?.name || "", byEmail: crMe(), at: now });
+    CR.saving = false; crLayerClose(); toast(`${f.name} sent to ${c.name}`, "var(--s-done)");
+    if (CR.token !== c.token) crWatch(c.token);
+  } catch (e) { console.error(e); CR.saving = false; crFormRedraw(); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
+}
+
+/* ---------- view a file (built in) ---------- */
+let crLibs = null;
+function crLoadDocx() {
+  if (window.docx?.renderAsync) return Promise.resolve(window.docx);
+  if (crLibs) return crLibs;
+  const add = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  crLibs = (window.JSZip ? Promise.resolve() : add("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js")).then(() => add("https://cdn.jsdelivr.net/npm/docx-preview@0.3.5/dist/docx-preview.min.js")).then(() => window.docx).catch((e) => { crLibs = null; throw e; });
+  return crLibs;
+}
+async function crOpenFile(cid, fid) {
+  const c = crClient(), x = CR.cands.find((y) => y.id === cid), f = x?.files?.find((y) => y.fid === fid); if (!c || !f) return;
+  CR.view = { cid, fid }; crLayer(`<div class="cr-card-m cr-viewer" role="dialog" aria-modal="true" aria-label="${esc(f.name)}"><header class="hbo-h"><div><h2>${esc(x.name)}</h2><small>${esc(f.name)}</small></div><span class="cr-vact"></span><button type="button" class="hbo-x" data-cr-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 18)}</button></header><div class="cr-vbody"><div class="cr-spin"></div></div></div>`);
+  try {
+    const parts = await state.store.crGetChunks(c.token, fid, f.n);
+    const bin = atob(parts.join("")); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const blob = new Blob([u8], { type: f.type }); const url = URL.createObjectURL(blob); if (CR.view?.fid !== fid) return; CR.view.url = url;
+    const body = $("#cr-layer .cr-vbody"), act = $("#cr-layer .cr-vact");
+    if (act) act.innerHTML = `<a class="sdx-btn is-ghost" href="${url}" download="${esc(f.name)}">${svgI('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>', 14)}Download</a>`;
+    if (/^image\//.test(f.type)) body.innerHTML = `<img class="cr-vimg" src="${url}" alt="${esc(f.name)}" />`;
+    else if (/pdf/.test(f.type)) body.innerHTML = `<iframe class="cr-vpdf" src="${url}#view=FitH" title="${esc(f.name)}"></iframe>`;
+    else if (/officedocument|\.docx$/i.test(f.type + f.name)) { const d = await crLoadDocx(); body.innerHTML = `<div class="cr-vdocx"></div>`; await d.renderAsync(blob, body.firstChild, null, { inWrapper: true, ignoreLastRenderedPageBreak: true }); }
+    else body.innerHTML = `<p class="sd-empty">This older Word format (.doc) can't be shown here. Use Download.</p>`;
+  } catch (e) { console.error(e); const body = $("#cr-layer .cr-vbody"); if (body) body.innerHTML = `<p class="sd-empty">Couldn't open this file.</p>`; }
+}
+function crOpenMail(cid) { const x = CR.cands.find((y) => y.id === cid); if (!x) return; crLayer(`<div class="cr-card-m" role="dialog" aria-modal="true" aria-label="Email"><header class="hbo-h"><div><h2>${esc(x.name)}</h2><small>The candidate's email</small></div><button type="button" class="hbo-x" data-cr-close aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 18)}</button></header><div class="cr-mail">${esc(x.email)}</div></div>`); }
+
+/* ---------- events ---------- */
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  if (t.closest("#cr-layer")) {
+    if (t.id === "cr-layer" || t.closest("[data-cr-close]")) { if (!CR.saving) crLayerClose(); return; }
+    const rm = t.closest("[data-cr-frm]"); if (rm && CR.form) { CR.form.files.splice(Number(rm.dataset.crFrm), 1); crFormRedraw(); return; }
+    return;
+  }
+  if (!t.closest("#cr-root")) return;
+  if (t.closest("[data-cr-mklink]")) { const token = crToken(), name = "Phoenix Products"; try { await state.store.crSaveShare(token, { client: name, on: true, createdAt: new Date().toISOString(), by: state.user?.name || "" }); } catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); return; } if (await crSaveCfg({ clients: [{ name, token, on: true }] }, "Client link created")) crWatch(token); return; }
+  if (t.closest("[data-cr-copy]")) { const c = crClient(); try { await navigator.clipboard.writeText(crLink(c.token)); toast("Link copied", "var(--s-done)"); } catch { prompt("Copy the link:", crLink(c.token)); } return; }
+  if (t.closest("[data-cr-onoff]")) { const c = crClient(), on = c.on === false; try { await state.store.crSaveShare(c.token, { client: c.name, on, at: new Date().toISOString() }, true); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); return; } crSaveCfg({ clients: [{ ...c, on }] }, on ? "The client link is on" : "The client link is off"); return; }
+  const k = t.closest("[data-cr-st]"); if (k) { CR.st = CR.st === k.dataset.crSt ? "" : k.dataset.crSt; crRender(); return; }
+  if (t.closest("[data-cr-new]")) { crFormOpen(); return; }
+  const fl = t.closest("[data-cr-file]"); if (fl) { const [cid, fid] = fl.dataset.crFile.split("|"); crOpenFile(cid, fid); return; }
+  const ml = t.closest("[data-cr-mail]"); if (ml) { crOpenMail(ml.dataset.crMail); return; }
+  const del = t.closest("[data-cr-del]"); if (del) {
+    if (!del.classList.contains("is-armed")) { del.classList.add("is-armed"); del.title = "Click again to remove"; setTimeout(() => del.classList.remove("is-armed"), 2500); return; }
+    const x = CR.cands.find((y) => y.id === del.dataset.crDel), c = crClient(); if (!x || !c) return;
+    try { await state.store.crDeleteCand(c.token, x.id, (x.files || []).flatMap((f) => Array.from({ length: f.n || 1 }, (_, i) => `${f.fid}_${i}`))); toast(`${x.name} removed`, "var(--s-done)"); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); }
+  }
+});
+document.addEventListener("input", (e) => { if (e.target.id !== "cr-q") return; CR.q = e.target.value; const pos = e.target.selectionStart; crRender(); const q = $("#cr-q"); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch {} } });
+document.addEventListener("change", (e) => {
+  const el = e.target instanceof Element ? e.target : null; if (!el) return;
+  if (el.matches("[data-cr-who]")) { CR.who = el.value; crRender(); return; }
+  if (el.matches("[data-cr-files]") && el.files?.length) { crAddFiles([...el.files]); }
+});
+document.addEventListener("submit", (e) => { if (!e.target.closest?.("[data-cr-form]")) return; e.preventDefault(); crSubmit(); });
+document.addEventListener("paste", (e) => { if (!CR.form) return; const imgs = [...(e.clipboardData?.files || [])].filter((f) => /^image\//.test(f.type)); if (imgs.length) { e.preventDefault(); crAddFiles(imgs.map((f, i) => new File([f], `screenshot-${Date.now()}-${i}.png`, { type: f.type }))); } });
+document.addEventListener("dragover", (e) => { const d = e.target instanceof Element && e.target.closest("[data-cr-drop]"); if (d) { e.preventDefault(); d.classList.add("is-over"); } });
+document.addEventListener("dragleave", (e) => { const d = e.target instanceof Element && e.target.closest("[data-cr-drop]"); if (d) d.classList.remove("is-over"); });
+document.addEventListener("drop", (e) => { const d = e.target instanceof Element && e.target.closest("[data-cr-drop]"); if (!d) return; e.preventDefault(); d.classList.remove("is-over"); if (e.dataTransfer?.files?.length) crAddFiles([...e.dataTransfer.files]); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#cr-layer") && !CR.saving) { e.stopImmediatePropagation(); crLayerClose(); } }, true);
