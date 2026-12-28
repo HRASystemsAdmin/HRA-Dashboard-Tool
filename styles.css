@@ -7287,3 +7287,4 @@ button.mo-hit::before { content: ""; position: absolute; left: 50%; top: 50%; wi
 .cr-archbtn.is-on { border-color: var(--navy); color: var(--navy); }
 .cr-archnote { margin: -4px 0 10px; color: var(--muted); font-size: 12.5px; }
 @media (max-width: 900px) { .cr-link { flex-wrap: wrap; } .cr-mgr { width: 100%; } .cr-stat { align-items: flex-start; } .cr-whos { align-items: flex-start; } }
+.cr-links { align-items: flex-start; } .cr-link { width: min(860px, 100%); } .cr-link code { max-width: 360px; }

@@ -14363,7 +14363,6 @@ function crLinksHtml(c) {
       <code title="${esc(crLink(l.token))}">${esc(crLink(l.token).replace(/^https?:\/\//, ""))}</code>
       <button type="button" class="sdx-btn" data-cr-copy="${esc(l.token)}">${svgI('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', 14)}Copy</button>
       <a class="sdx-btn is-ghost" href="${esc(crLink(l.token))}" target="_blank" rel="noopener">${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open</a>
-      <a class="sdx-btn is-ghost cr-test" href="${esc(crLink(l.token))}&nudge=1" target="_blank" rel="noopener" title="Preview the 2-day reminder on this link (test only)">Test note</a>
       <button type="button" class="sdx-btn is-ghost" data-cr-onoff="${esc(l.lid)}">${l.on === false ? "Turn on" : "Turn off"}</button>
     </div>`;
   return `<section class="cr-links">${crLinks(c).map(row).join("")}
