@@ -26,17 +26,32 @@
     :focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 
     /* ---- intro ---- */
-    .intro { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: #fff; transition: opacity .5s var(--ease), visibility .5s; }
-    .intro.is-done { opacity: 0; visibility: hidden; }
-    .intro-in { display: flex; flex-direction: column; align-items: center; gap: 18px; }
-    .intro-mark { width: 116px; height: 116px; mix-blend-mode: multiply; clip-path: inset(0 100% 0 0); animation: mark .75s var(--ease) .1s forwards; }
-    .intro-line { width: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--gold), transparent); animation: line .6s var(--ease) .5s forwards; }
-    .intro-word { font: 600 11px Inter, sans-serif; letter-spacing: .42em; text-transform: uppercase; color: var(--navy); opacity: 0; transform: translateY(6px); animation: word .5s var(--ease) .62s forwards; padding-left: .42em; }
-    @keyframes mark { to { clip-path: inset(0 0 0 0); } }
-    @keyframes line { to { width: 220px; } }
-    @keyframes word { to { opacity: 1; transform: none; } }
-    .intro.is-leaving .intro-in { transform: translateY(-10px) scale(.98); opacity: 0; transition: all .45s var(--ease); }
-    @media (prefers-reduced-motion: reduce) { .intro { display: none; } }
+    .intro { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; overflow: hidden; background: radial-gradient(900px 520px at 50% 46%, #FFFFFF 0%, #F6F8FC 60%, #EEF2F8 100%); transition: transform .9s cubic-bezier(.76,0,.24,1), visibility 0s .9s; }
+    .intro::before { content: ""; position: absolute; inset: -40%; background: conic-gradient(from 210deg at 50% 50%, transparent 0deg, rgba(242,106,38,.07) 40deg, transparent 90deg, rgba(0,55,127,.06) 200deg, transparent 260deg); animation: haloSpin 6s linear infinite; }
+    .intro.is-done { transform: translateY(-100%); visibility: hidden; }
+    .intro-in { position: relative; display: flex; flex-direction: column; align-items: center; transition: opacity .5s, transform .7s cubic-bezier(.76,0,.24,1); }
+    .intro.is-leaving .intro-in { opacity: 0; transform: translateY(-28px) scale(.97); }
+    .intro-stage { position: relative; width: 300px; height: 130px; display: grid; place-items: center; }
+    .intro-mark { position: absolute; width: 150px; height: 150px; left: 75px; top: -10px; mix-blend-mode: multiply; clip-path: polygon(0 0, 0 0, 0 100%, 0 100%); animation: markDraw .8s cubic-bezier(.65,0,.35,1) .15s forwards, markOut .55s cubic-bezier(.65,0,.35,1) 1.15s forwards; }
+    .intro-streak { position: absolute; left: 70px; top: 52px; width: 160px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, #F26A26 60%, #FFD2B8); transform-origin: left center; transform: rotate(-24deg) scaleX(0); opacity: 0; animation: streak .6s cubic-bezier(.65,0,.35,1) .55s forwards; }
+    .intro-spark { position: absolute; left: 213px; top: 18px; width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #F26A26, 0 0 24px 8px rgba(242,106,38,.55); opacity: 0; transform: scale(0); animation: spark .7s ease-out .95s forwards; }
+    .intro-full { position: absolute; width: 280px; height: auto; left: 10px; top: 32px; mix-blend-mode: multiply; clip-path: inset(0 100% 0 0); opacity: 0; animation: fullIn .9s cubic-bezier(.65,0,.35,1) 1.3s forwards; }
+    .intro-line { width: 0; height: 1px; margin-top: 6px; background: linear-gradient(90deg, transparent, #B08A3E 30%, #E7CF97 50%, #B08A3E 70%, transparent); animation: line .8s cubic-bezier(.65,0,.35,1) 1.9s forwards; }
+    .intro-for { margin-top: 16px; font-size: 11px; font-weight: 600; letter-spacing: .34em; text-transform: uppercase; color: var(--muted); opacity: 0; transform: translateY(8px); filter: blur(4px); animation: word .7s var(--ease) 2.15s forwards; padding-left: .34em; white-space: nowrap; }
+    .intro-for b { color: var(--navy); font-weight: 700; }
+    @keyframes markDraw { 0% { clip-path: polygon(0 0, 0 0, 0 100%, 0 100%); } 100% { clip-path: polygon(0 0, 130% 0, 100% 100%, 0 100%); } }
+    @keyframes markOut { to { transform: scale(.42) translate(-120px, 30px); opacity: 0; } }
+    @keyframes streak { 0% { opacity: 0; transform: rotate(-24deg) scaleX(0); } 40% { opacity: 1; } 100% { opacity: 0; transform: rotate(-24deg) scaleX(1) translateX(30px); } }
+    @keyframes spark { 0% { opacity: 0; transform: scale(0); } 35% { opacity: 1; transform: scale(1.2); } 100% { opacity: 0; transform: scale(2.6); } }
+    @keyframes fullIn { 0% { opacity: 1; clip-path: inset(0 100% 0 0); } 100% { opacity: 1; clip-path: inset(0 0 0 0); } }
+    @keyframes line { to { width: 260px; } }
+    @keyframes word { to { opacity: 1; transform: none; filter: blur(0); } }
+    @keyframes haloSpin { to { transform: rotate(360deg); } }
+    .top, .wrap { transition: opacity .6s var(--ease), transform .8s var(--ease); }
+    body.is-intro .top { opacity: 0; transform: translateY(-12px); }
+    body.is-intro .wrap { opacity: 0; transform: translateY(24px); }
+    body.is-intro .row { animation-play-state: paused; }
+    @media (prefers-reduced-motion: reduce) { .intro { display: none; } body.is-intro .top, body.is-intro .wrap { opacity: 1; transform: none; } }
 
     /* ---- top bar ---- */
     .top { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.86); backdrop-filter: saturate(1.6) blur(14px); border-bottom: 1px solid var(--line); }
@@ -195,8 +210,8 @@
     }
   </style>
 </head>
-<body>
-  <div class="intro" id="intro" aria-hidden="true"><div class="intro-in"><img class="intro-mark" src="../assets/icon-512.png" alt="" /><span class="intro-line"></span><span class="intro-word">Hunter Recruitment Advisors</span></div></div>
+<body class="is-intro">
+  <div class="intro" id="intro" aria-hidden="true"><div class="intro-in"><div class="intro-stage"><img class="intro-mark" src="../assets/icon-512.png" alt="" /><span class="intro-streak"></span><span class="intro-spark"></span><img class="intro-full" src="../assets/logo.png" alt="" /></div><span class="intro-line"></span><span class="intro-for" id="intro-for">Candidate review</span></div></div>
   <div id="app"></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <noscript><p style="text-align:center;margin-top:20vh">Please turn on JavaScript to view the candidates.</p></noscript>

@@ -38,11 +38,12 @@ const firstVisit = !Object.keys(seen).length;
 /* ---------- intro ---------- */
 const introStart = performance.now();
 function endIntro() {
-  const el = $("#intro"); if (!el || el.classList.contains("is-done")) return;
-  const wait = Math.max(0, 1250 - (performance.now() - introStart));
-  setTimeout(() => { el.classList.add("is-leaving"); setTimeout(() => { el.classList.add("is-done"); setTimeout(() => el.remove(), 600); }, 260); }, wait);
+  const el = $("#intro"); if (!el || el.dataset.ending) return; el.dataset.ending = "1";
+  const wait = Math.max(0, 2900 - (performance.now() - introStart));
+  setTimeout(() => { el.classList.add("is-leaving"); setTimeout(() => { el.classList.add("is-done"); document.body.classList.remove("is-intro"); setTimeout(() => el.remove(), 1000); }, 380); }, wait);
 }
-setTimeout(endIntro, 4000);   // never hold the page longer than this
+setTimeout(endIntro, 5500);   // never hold the page longer than this
+if (matchMedia("(prefers-reduced-motion: reduce)").matches) document.body.classList.remove("is-intro");
 
 function toast(msg, c) { const t = $("#toast"); t.innerHTML = `<i style="--c:${c || "#12B886"}"></i>${esc(msg)}`; t.classList.add("is-on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("is-on"), 2600); }
 function gate(title, text) { $("#app").innerHTML = `<div class="gate"><img src="../assets/logo.png" alt="Hunter Recruitment Advisors" /><h1>${esc(title)}</h1><p>${esc(text)}</p></div>`; endIntro(); }
@@ -56,6 +57,7 @@ async function start() {
     const share = await fs.getDoc(fs.doc(db, "cr_share", token));
     if (!share.exists() || share.data().on !== true) return gate("This link isn't active", "Please contact your Hunter Recruitment Advisors account manager for a new link.");
     S.client = share.data().client || "";
+    const ifor = $("#intro-for"); if (ifor && S.client) ifor.innerHTML = `Prepared for <b>${esc(S.client)}</b>`;
     fs.onSnapshot(fs.collection(db, "cr_share", token, "cands"), (snap) => {
       S.cands = snap.docs.map((d) => ({ ...d.data(), id: d.id })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
       if (S.first && firstVisit) { S.cands.forEach((c) => { seen[c.id] = 1; }); seen._ = 1; try { localStorage.setItem(seenKey, JSON.stringify(seen)); } catch {} }   // first visit: everything here now counts as seen; "New" marks what arrives later
