@@ -127,6 +127,27 @@
     .row-notes .notes-in { padding-top: 2px; padding-left: 56px; }
     .row-notes .notes textarea { min-height: 70px; }
     .det-h .contact { margin-top: 2px; }
+
+    /* ---- client logo, reminder, reasons ---- */
+    .for-logo { height: 24px; width: auto; display: block; margin-top: 2px; }
+    .top-for .for-logo { height: 26px; }
+    .intro-for.has-logo { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    .intro-for .for-logo { height: 30px; margin: 0; }
+    .row-t .sub { margin-top: 4px; color: #8A98AD; font-size: 12px; }
+    .row-t .sub em { font-style: normal; color: #8A6400; font-weight: 600; }
+    .nudge { display: inline-flex; align-items: center; gap: 9px; margin: -6px 0 14px; padding: 8px 14px; border-radius: 9px; background: #FFFBEE; border: 1px solid #F3E6B8; color: #6E5300; font-size: 13px; font-weight: 600; animation: cin .6s var(--ease) both .3s; opacity: 0; }
+    .nudge i { width: 7px; height: 7px; border-radius: 50%; background: #E0A800; animation: pulse 2.2s ease-in-out infinite; }
+    .row.is-nudge::before { background: #E8C24A; }
+    .row.is-nudge .av { box-shadow: 0 0 0 3px #FFF3C9; }
+    .why-row { display: flex; align-items: center; gap: 10px; }
+    .why-sel { width: 100%; max-width: 340px; height: 40px; padding: 0 12px; border: 1px solid #D6DEEA; border-radius: 10px; background: #fff; font-size: 14px; font-weight: 600; color: var(--ink); cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+    .why-sel.is-empty { color: var(--muted); font-weight: 500; }
+    .why-sel:focus { outline: 0; border-color: var(--no); box-shadow: 0 0 0 4px rgba(194,65,59,.08); }
+    .btn.btn-no { margin-left: auto; background: var(--no); box-shadow: 0 6px 16px -8px rgba(194,65,59,.6); }
+    .btn.btn-no:hover { background: #A8342F; }
+    .why-sent { display: inline-flex; align-items: center; gap: 5px; color: #9E302B; font-size: 12.5px; font-weight: 600; }
+    .why-hint { color: var(--muted); font-size: 12px; } .btn.btn-no:not([disabled]) ~ .why-hint, .why-row:has(.btn-no:not([disabled])) .why-hint { visibility: hidden; }
+    .why textarea:focus { border-color: var(--no); box-shadow: 0 0 0 4px rgba(194,65,59,.08); }
     /* ---- decision control ---- */
     .dec { position: relative; }
     .dec-btn { width: 100%; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid #D6DEEA; background: #fff; font-size: 14px; font-weight: 600; color: var(--ink); transition: border-color .2s, background .2s, color .2s, box-shadow .2s; }
