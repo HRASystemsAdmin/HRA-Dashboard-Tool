@@ -68,7 +68,6 @@ function toast(msg, color, action) {
   const close = () => { el.classList.add("is-leaving"); setTimeout(() => el.remove(), 380); };
   if (action) $(".toast-action", el).addEventListener("click", () => { action.fn(); close(); });
   $("#toasts").appendChild(el);
-  try { moConfirm(color); } catch {}
   setTimeout(close, action ? 6000 : 3600);
 }
 
@@ -2984,7 +2983,6 @@ function moveHubPill(instant) {
 addEventListener("resize", () => moveHubPill(true));
 
 function setTool(id, silent) {
-  try { moToolMotion(id); } catch {}
   if (id === "am") { const last = (() => { try { return localStorage.getItem(HUB_KEY); } catch { return ""; } })(); const list = hubOpen(); id = (list.find((h) => h.id === last) || list[0] || { id: "requests" }).id; }
   if (!$(`[data-tool-panel="${id}"]`)) id = "requests";
   if (id === "org" && !state.isAdmin) id = "requests";
@@ -14073,100 +14071,3 @@ document.addEventListener("click", (e) => {
 document.addEventListener("change", (e) => { if (e.target?.matches?.('#am-move-pop input[name="amm-to"]')) { const p = $("#am-move-pop"); p.querySelector("[data-amm-go]").disabled = false; p.querySelectorAll(".amm-o").forEach((o) => o.classList.toggle("is-on", o.contains(e.target))); } });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#am-move-pop")) { e.stopImmediatePropagation(); amMoveClose(); } }, true);
 addEventListener("resize", () => { if ($("#am-move-pop")) amMoveClose(); });
-
-/* =====================================================================
-   Motion layer (Dec 28) — applied to the whole dashboard:
-   1 pulse to confirm · 2 expand from the same element · 3 icon crossfade with blur
-   4 rubber-band at the edges · 5 reveal with masks · 6 less motion the more it's used
-   7 Fitts's law: bigger hit areas on small targets
-   Everything is skipped when the computer asks for reduced motion.
-   ===================================================================== */
-const MO = { last: null, lastAt: 0, x: innerWidth / 2, y: innerHeight / 2, use: {}, seen: new WeakSet() };
-try { MO.use = JSON.parse(localStorage.getItem("hra_motion_use") || "{}") || {}; } catch { MO.use = {}; }
-let moSaveT = 0;
-function moUse(key) {   // (6) count how often something is used; animations calm down as it becomes familiar
-  MO.use[key] = Math.min(999, (MO.use[key] || 0) + 1);
-  clearTimeout(moSaveT); moSaveT = setTimeout(() => { try { localStorage.setItem("hra_motion_use", JSON.stringify(MO.use)); } catch {} }, 800);
-  return MO.use[key];
-}
-// 1 → 0.35: full motion the first times, then quieter (after ~40 uses it's at its calmest)
-const moFactor = (n) => Math.max(0.35, 1 - Math.log10(1 + (n || 0)) * 0.4);
-function moToolMotion(id) { MO.revealUntil = Date.now() + 1500; const n = moUse("tool:" + id); document.documentElement.style.setProperty("--m", moFactor(n).toFixed(2)); document.documentElement.classList.toggle("mo-familiar", n > 25); }
-const moKey = (el) => (el.dataset && (Object.keys(el.dataset).find((k) => !/^(i|rid|pre)$/.test(k)) || "")) + ":" + (el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 30);
-
-if (!reduceMotion) {
-  // remember the last pressed control and where it was pressed
-  document.addEventListener("pointerdown", (e) => {
-    MO.x = e.clientX; MO.y = e.clientY;
-    const b = e.target instanceof Element && e.target.closest("button, a.btn, a.sdx-btn, label.btn, [role='button'], [role='tab']");
-    if (b) { MO.last = b; MO.lastAt = Date.now(); b.style.setProperty("--mo", moFactor(moUse("btn:" + moKey(b))).toFixed(2)); }
-  }, true);
-
-  // (2) dialogs and pop-ups grow out of the button that opened them
-  const DLG = ".modal-card, .hbo-card, .sdxp-card, .mapx-card, .sdx-sheet, .sd-sheet, .hb-sheet, .sv-sheet, [role='dialog'] > :first-child, .pop, .dd-menu, .sv-pop, .hbs-pop, .pl-pop, .ap-pop";
-  const moGrow = (el) => {
-    if (MO.seen.has(el) || Date.now() - MO.lastAt > 900) return; MO.seen.add(el);
-    const r = el.getBoundingClientRect(); if (!r.width || !r.height) return;
-    const ox = Math.max(0, Math.min(r.width, MO.x - r.left)), oy = Math.max(0, Math.min(r.height, MO.y - r.top));
-    el.style.transformOrigin = `${ox}px ${oy}px`;
-    el.animate([{ transform: "scale(.92)", opacity: 0, filter: "blur(3px)" }, { transform: "scale(1.006)", opacity: 1, filter: "blur(0)", offset: .7 }, { transform: "none", opacity: 1, filter: "blur(0)" }],
-      { duration: 380 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--m")) || 1), easing: "cubic-bezier(.2,.9,.25,1)" });
-  };
-
-  // (5) cards and sections reveal with a mask wipe (only the first time they show up)
-  const REV = ".sd-card, .hcard, .card, .sd-kpi, .hb-bal-in, .sdx-awc, .pl-card, .sv-card, .tr-card, .req-card, .ins-card, .hist-row, .sdn-ct";
-  const io = "IntersectionObserver" in window ? new IntersectionObserver((ents) => {
-    for (const en of ents) if (en.isIntersecting) { const el = en.target; io.unobserve(el); el.classList.add("mo-rev"); el.addEventListener("animationend", () => el.classList.remove("mo-rev", "mo-pre"), { once: true }); setTimeout(() => el.classList.remove("mo-rev", "mo-pre"), 1400); }
-  }, { rootMargin: "0px 0px -6% 0px" }) : null;
-  let moQ = [], moT = 0;
-  const moScan = () => {
-    moT = 0; const nodes = moQ; moQ = []; let n = 0;
-    for (const root of nodes) {
-      if (!root.isConnected || !(root instanceof Element)) continue;
-      if (root.matches?.(DLG)) moGrow(root); else { const d = root.querySelector?.(DLG); if (d) moGrow(d); }
-      // (7) small icon-only buttons get a bigger invisible hit area
-      for (const b of root.matches?.("button") ? [root] : root.querySelectorAll ? root.querySelectorAll("button") : []) if (!b.textContent.trim() && b.querySelector("svg") && !b.classList.contains("mo-hit")) { if (getComputedStyle(b).position === "static") b.style.position = "relative"; b.classList.add("mo-hit"); }
-      // reveal only when a page is opened (not on every small update)
-      if (!io || Date.now() > (MO.revealUntil || 0) || document.documentElement.classList.contains("mo-familiar")) continue;
-      const list = [...(root.matches?.(REV) ? [root] : []), ...root.querySelectorAll(REV)];
-      for (const el of list) { if (MO.seen.has(el) || n > 60) continue; MO.seen.add(el); n++; el.style.setProperty("--ri", String(Math.min(n, 12))); el.classList.add("mo-pre"); io.observe(el); }
-    }
-  };
-  new MutationObserver((muts) => {
-    for (const m of muts) for (const nd of m.addedNodes) if (nd.nodeType === 1) { moQ.push(nd); if (nd.tagName === "svg" || nd.tagName === "SVG") nd.closest?.("button") && nd.classList.add("mo-ico"); }
-    if (moQ.length && !moT) moT = requestAnimationFrame(moScan);
-  }).observe(document.body, { childList: true, subtree: true });
-  MO.revealUntil = Date.now() + 2500;   // first load
-  document.querySelectorAll("button").forEach((b) => { if (!b.textContent.trim() && b.querySelector("svg")) { if (getComputedStyle(b).position === "static") b.style.position = "relative"; b.classList.add("mo-hit"); } });
-
-  // (4) rubber-band: scrolling past the top or bottom stretches a little, then springs back
-  const RB = new WeakMap();
-  const scroller = (el) => { for (let x = el; x && x !== document.body; x = x.parentElement) { const s = getComputedStyle(x); if (/(auto|scroll)/.test(s.overflowY) && x.scrollHeight > x.clientHeight + 2) return x; } return null; };
-  document.addEventListener("wheel", (e) => {
-    if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-    const t = e.target instanceof Element ? e.target : null; if (!t || t.closest("input, textarea, select, .no-rb")) return;
-    const sc = scroller(t);
-    const pageEl = document.scrollingElement || document.documentElement;
-    const el = sc || pageEl, isPage = !sc;
-    const top = isPage ? scrollY <= 0 : el.scrollTop <= 0, bottom = isPage ? Math.ceil(scrollY + innerHeight) >= pageEl.scrollHeight - 1 : Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight - 1;
-    if (!((top && e.deltaY < 0) || (bottom && e.deltaY > 0))) return;
-    if (isPage && document.querySelector("[aria-modal='true'], .sv.is-open, .hbo-layer, .sdxp-layer, .modal:not([hidden])")) return;   // not while a pop-up is open
-    const target = isPage ? document.querySelector("main.main:not([hidden])") : el.firstElementChild && el.children.length === 1 ? el.firstElementChild : el;
-    if (!target) return;
-    const st = RB.get(target) || { off: 0, t: 0 }; RB.set(target, st);
-    st.off = Math.max(-28, Math.min(28, st.off - e.deltaY * 0.12));
-    target.style.transition = "none"; target.style.transform = `translateY(${st.off}px)`;
-    clearTimeout(st.t);
-    st.t = setTimeout(() => { target.style.transition = "transform .55s cubic-bezier(.18,1.45,.35,1)"; target.style.transform = ""; st.off = 0; setTimeout(() => { if (!st.off) target.style.transition = ""; }, 600); }, 110);
-  }, { passive: true });
-}
-
-// (1) pulse to confirm: when something saves, the button that did it pulses
-function moConfirm(color) {
-  if (reduceMotion) return;
-  const ok = !color || /s-done|green|12A150|2F9E44|0E9F7E/i.test(String(color));
-  const b = MO.last; if (!ok || !b || Date.now() - MO.lastAt > 8000) return;
-  const el = b.isConnected ? b : null; if (!el) return;
-  el.classList.remove("mo-ok"); void el.offsetWidth; el.classList.add("mo-ok");
-  setTimeout(() => el.classList.remove("mo-ok"), 900);
-}
