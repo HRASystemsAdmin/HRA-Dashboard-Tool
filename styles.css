@@ -7246,3 +7246,8 @@ button.mo-hit::before { content: ""; position: absolute; left: 50%; top: 50%; wi
 .cr-fkind { height: 28px; border: 1px solid #D5DEEA; border-radius: 6px; background: #fff; font: 600 12px var(--body); color: var(--ink); padding: 0 6px; }
 @media (max-width: 900px) { .cr-row-m { flex-wrap: wrap; } .cr-row-r { flex-basis: 100%; justify-content: flex-start; padding-left: 52px; } .hbo-row3 { grid-template-columns: 1fr; } }
 .cr-form > * { flex: none; } .cr-form textarea { min-height: 120px; }
+/* Client Review: slim counters (Dec 28c) */
+.cr-kpis { gap: 10px; margin-bottom: 14px; }
+.cr-kpi { flex-direction: row; align-items: baseline; gap: 8px; padding: 8px 14px; border-radius: 8px; }
+.cr-kpi b { font-size: 17px; line-height: 1.2; }
+.cr-kpi span { font-size: 12.5px; }
