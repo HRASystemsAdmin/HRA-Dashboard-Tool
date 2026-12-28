@@ -7251,3 +7251,14 @@ button.mo-hit::before { content: ""; position: absolute; left: 50%; top: 50%; wi
 .cr-kpi { flex-direction: row; align-items: baseline; gap: 8px; padding: 8px 14px; border-radius: 8px; }
 .cr-kpi b { font-size: 17px; line-height: 1.2; }
 .cr-kpi span { font-size: 12.5px; }
+/* Client Review: send pulse (Dec 28d) */
+.cr-send { position: relative; min-width: 150px; justify-content: center; transition: background .3s, border-color .3s, transform .15s; }
+.cr-send.is-sending { animation: crSendPulse 1.2s ease-in-out infinite; opacity: 1; }
+.cr-send-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: crPulse 1s ease-in-out infinite; }
+@keyframes crSendPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(30,79,168,.45); } 50% { box-shadow: 0 0 0 8px rgba(30,79,168,0); } }
+.cr-send.is-sent { background: #0E9F6E !important; border-color: #0E9F6E !important; color: #fff; animation: crSentPop .5s cubic-bezier(.2,1.6,.4,1); }
+.cr-send.is-sent::after { content: ""; position: absolute; inset: -2px; border-radius: inherit; border: 2px solid #12B886; animation: crSentRing .8s ease-out forwards; pointer-events: none; }
+@keyframes crSentPop { 0% { transform: scale(.94); } 60% { transform: scale(1.05); } 100% { transform: none; } }
+@keyframes crSentRing { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.35, 1.9); } }
+.cr-row.is-glow { animation: crIn .34s cubic-bezier(.2,.8,.2,1) both, crGlow 2.2s ease-out .2s; }
+@keyframes crGlow { 0% { background: #E8F1FF; box-shadow: inset 0 0 0 1px #9DBDF0; } 100% { background: transparent; box-shadow: inset 0 0 0 1px transparent; } }
