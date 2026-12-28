@@ -9991,6 +9991,14 @@ function sdxMerge(D, getCo, partOf, first, daysSince) {
   }
   return bySc;
 }
+// Everything a placement can take from its job order
+function sdxJoFill(j, D = SD.data) {
+  const r = j?.rec || {}, c = (D?.co || []).find((x) => x.id === j.co);
+  const comp = (v) => v === "Required" ? "Pending" : v === "Not required" ? "Not required" : "";
+  const service = r.service || j.service || "Contract", direct = service === "Direct";
+  const fee = direct && r.salary && r.feePct ? Math.round(Number(r.salary) * Number(r.feePct) / 100) : "";
+  return { client: c?.name || r.client || "", position: r.title || j.title || "", jo: j.id, service, owner: r.owner || "", pay: r.pay ?? "", bill: r.bill ?? "", markup: r.markup ?? "", salary: direct ? (r.salary ?? "") : "", feePct: direct ? (r.feePct ?? "") : "", fee, feeStatus: direct ? "Not invoiced" : "", drug: comp(r.drug), bg: comp(r.bg) };
+}
 function sdxMergeAfter(D, getCo, partOf, first) {
   // placements added on the desk, details for Workable placements, and ends
   for (const r of sdxRecs("plc")) {
@@ -9998,7 +10006,11 @@ function sdxMergeAfter(D, getCo, partOf, first) {
     const j = D.jobs.find((x) => x.id === r.jo), c = j ? D.co.find((x) => x.id === j.co) : getCo(r.client || SD_NOCLIENT);
     D.starts.push({ id: r._id, _pid: r._id, desk: true, det: r, name: r.cand || "Unnamed", jo: r.jo || "", co: c.id, part: j?.part || partOf(r.owner || r.by), owner: first(r.owner || r.by), service: r.service || j?.service || "Contract", start: sdxD(r.start), end: sdxD(r.end), title: r.position || j?.title || "", fee: Number(r.fee) || null, gp: r.bill && r.pay ? Number(r.bill) - Number(r.pay) : null });
   }
-  for (const s of D.starts) { const det = s.det || {}; if (det.end && !s.end) s.end = sdxD(det.end); if (det.pay && det.bill && !s.gp) s.gp = Number(det.bill) - Number(det.pay); }
+  for (const s of D.starts) {
+    const j = s.jo && D.jobs.find((x) => x.id === s.jo);
+    if (j?.rec) { const auto = sdxJoFill(j, D); const det = { ...(s.det || {}) }; for (const [k, v] of Object.entries(auto)) if ((det[k] === undefined || det[k] === "" || det[k] === null) && v !== "" && v != null) det[k] = v; s.det = det; if (!s.fee && det.fee) s.fee = Number(det.fee) || null; }
+    const det = s.det || {}; if (det.end && !s.end) s.end = sdxD(det.end); if (det.pay && det.bill && !s.gp) s.gp = Number(det.bill) - Number(det.pay);
+  }
   for (const r of sdxRecs("end")) { const s = r.plc && D.starts.find((x) => x.id === r.plc); if (s) { s.end = sdxD(r.end); s.endRec = r; } }
 }
 
@@ -10443,6 +10455,7 @@ async function sdxSubmit(form) {
   }
   delete rec._id; delete rec._reopen; delete rec._dup; delete rec.fromTip; delete rec._wf; delete rec._flowAt; delete rec._wtitle; delete rec._award;
   const ok = await sdxPut(id, rec, `${SDX_TITLES[type][0].toUpperCase() + SDX_TITLES[type].slice(1)} saved`, type === "jo" ? "job:HRA-" + rec.num : type === "plc" ? "plc:" + (rec.wid || id) : type === "act" || type === "con" ? null : `${type === "tip" ? "tip" : type === "vis" ? "vis" : "end"}:${id}`);
+  if (ok && type === "jo" && v.status === "Filled" && old.status !== "Filled" && rec.num) setTimeout(() => sdxPlaceOpen("HRA-" + rec.num), 250);
   if (ok && type === "tip" && pre._award) { const aid = "aw_" + pre._award, ar = { type: "awd", status: "added", tip: id, by: me, at: now }; try { await state.store.saveStaffingEdit(aid, ar); SDL.edits[aid] = ar; SD.data = null; renderStaffing(); } catch (e) { console.warn(e); } }
   if (ok && type === "jo" && pre.fromTip && SDL.edits[pre.fromTip]) { const t = { ...SDL.edits[pre.fromTip], stage: "Won", jo: "HRA-" + rec.num, at: now }; t.notes = [...(t.notes || []), { t: `Won · job order HRA-${rec.num} created`, by: me, at: now }]; await state.store.saveStaffingEdit(pre.fromTip, t); SDL.edits[pre.fromTip] = t; SD.data = null; renderStaffing(); }
 }
@@ -10454,6 +10467,53 @@ async function sdxPut(id, rec, msg, openKey) {
     toast(msg, "var(--s-done)"); return true;
   } catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); return false; }
 }
+/* ---------- Job order marked Filled → "Who was placed?" → placements with the job order's details ---------- */
+const SDXP = { jo: "" };
+function sdxPlaceOpen(joId) {
+  const D = SD.data; const j = D?.jobs.find((x) => x.id === joId); if (!j) return;
+  SDXP.jo = joId; $("#sdxp-layer")?.remove();
+  const placed = new Set(D.starts.filter((x) => x.jo === joId).map((x) => x.name.toLowerCase()));
+  const cands = [...new Map(D.subs.filter((x) => x.jo === joId && !/batch/i.test(x.name)).map((x) => [x.name.toLowerCase(), x])).values()].sort((a, b) => (b.status === "Hired") - (a.status === "Hired") || a.name.localeCompare(b.name));
+  const l = document.createElement("div"); l.id = "sdxp-layer"; l.className = "sdxp-layer";
+  l.innerHTML = `<div class="sdxp-card" role="dialog" aria-modal="true" aria-labelledby="sdxp-t">
+    <header class="sdxp-h"><div><h2 id="sdxp-t">Who was placed?</h2><small>${esc(j.id)} · ${esc(j.title)} · ${esc(sdCo(j.co).name)}</small></div><button type="button" class="hbo-x" data-sdxp-skip aria-label="Close">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 18)}</button></header>
+    <div class="sdxp-b">
+      ${cands.length ? `<div class="sdxp-l"><span class="sdxp-lab">Submitted to this job</span>${cands.map((c, i) => { const done = placed.has(c.name.toLowerCase()); return `<label class="sdxp-c${done ? " is-done" : ""}" style="--i:${i}"><input type="checkbox" value="${esc(c.name)}" data-sdxp-c data-by="${esc(c.by || "")}"${done ? " disabled" : c.status === "Hired" ? " checked" : ""} /><span class="sd-csel-av">${esc(initials(c.name))}</span><span class="sdxp-ct"><b>${esc(c.name)}</b><small>${done ? "Already a placement" : esc(c.status || "Submitted")}${c.by ? ` · ${esc(sdxFirst(c.by))}` : ""}</small></span></label>`; }).join("")}</div>` : ""}
+      <label class="hbo-f"><span>${cands.length ? "Or type the name" : "Candidate name"} <small>(one per line)</small></span><textarea class="pf-in" rows="2" data-sdxp-names placeholder="First and last name"></textarea></label>
+      <div class="hbo-row"><label class="hbo-f"><span>Start date</span><input class="pf-in" type="date" value="${esc(sdxToday())}" data-sdxp-start /></label><span></span></div>
+    </div>
+    <footer class="sdxp-f"><button type="button" class="sdx-btn is-ghost" data-sdxp-skip>Skip</button><button type="button" class="sdx-btn is-primary" data-sdxp-go>${svgI('<path d="M5 12l5 5L20 7"/>', 15)}Create placement</button></footer>
+  </div>`;
+  document.body.appendChild(l); requestAnimationFrame(() => l.classList.add("is-open"));
+  setTimeout(() => (l.querySelector("[data-sdxp-c]:not(:disabled)") || l.querySelector("[data-sdxp-names]"))?.focus(), 80);
+}
+function sdxPlaceClose() { const l = $("#sdxp-layer"); if (!l) return; l.classList.remove("is-open"); setTimeout(() => l.remove(), 220); }
+async function sdxPlaceGo(btn) {
+  const D = SD.data, j = D?.jobs.find((x) => x.id === SDXP.jo); if (!j) { sdxPlaceClose(); return; }
+  const l = $("#sdxp-layer"), start = l.querySelector("[data-sdxp-start]")?.value || sdxToday();
+  const picked = [...l.querySelectorAll("[data-sdxp-c]:checked:not(:disabled)")].map((x) => ({ name: x.value, by: x.dataset.by || "" }));
+  const typed = String(l.querySelector("[data-sdxp-names]")?.value || "").split(/\n|,/).map((x) => x.trim()).filter(Boolean).map((name) => ({ name, by: "" }));
+  const all = [...new Map([...picked, ...typed].map((x) => [x.name.toLowerCase(), x])).values()];
+  if (!all.length) { toast("Pick or type who was placed (or Skip)", "#E2632B"); return; }
+  btn.disabled = true;
+  const me = sdxMe(), now = new Date().toISOString(), fill = sdxJoFill(j, D); let n = 0;
+  for (const p of all) {
+    const w = D.starts.find((x) => x.jo === j.id && x.name.toLowerCase() === p.name.toLowerCase() && !x.desk);   // already hired in Workable: same placement, add the details
+    const id = w?._pid || sdxId("plc"), old = SDL.edits[id] || {};
+    const rec = { ...fill, ...Object.fromEntries(Object.entries(old).filter(([, v]) => v !== "" && v != null)), type: "plc", cand: p.name, start: old.start || start, recruiter: old.recruiter || p.by || "", by: old.by || me, at: now, upBy: me, created: old.created || now,
+      notes: [...(old.notes || []), { t: `Placement created when ${j.id} was marked Filled`, by: me, at: now }, ...(j.rec?.inotes && !(old.notes || []).length ? [{ t: `Job order notes: ${String(j.rec.inotes).slice(0, 400)}`, by: me, at: now }] : [])] };
+    if (w) rec.wid = w.id;
+    try { await state.store.saveStaffingEdit(id, rec); SDL.edits[id] = rec; n++; } catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Saving is blocked. Publish the latest firestore.rules." : "A placement didn't save. Check your connection.", "#E2632B"); }
+  }
+  SD.data = null; renderStaffing(); sdxPlaceClose();
+  if (n) toast(`${n} placement${n === 1 ? "" : "s"} created from ${j.id}`, "var(--s-done)");
+}
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t || !t.closest("#sdxp-layer")) return;
+  if (t.id === "sdxp-layer" || t.closest("[data-sdxp-skip]")) { sdxPlaceClose(); return; }
+  const go = t.closest("[data-sdxp-go]"); if (go) sdxPlaceGo(go);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#sdxp-layer")) { e.stopImmediatePropagation(); sdxPlaceClose(); } }, true);
 async function sdxPatch(id, patch, msg) {
   const cur = { ...(SDL.edits[id] || {}), ...patch, at: new Date().toISOString(), upBy: sdxMe() };
   try { await state.store.saveStaffingEdit(id, cur); SDL.edits[id] = cur; SD.data = null; renderStaffing(); if (SD.stack.length) sdOpen(SD.stack.at(-1), false); if (msg) toast(msg, "var(--s-done)"); }
@@ -10482,7 +10542,7 @@ document.addEventListener("click", async (e) => {
   }
   const dup = t.closest("[data-sdx-dup]"); if (dup) { const r = SDL.edits[dup.dataset.sdxDup]; if (!r) return; const { num, log, created, opened, wsc, wid, wf, flowAt, title, at, by, upBy, ...copy } = r; sdxWfStart({ ...copy, status: "Open", _dup: num }); return; }
   const ro = t.closest("[data-sdx-reopen]"); if (ro) { SDX.pre = { _reopen: 1, status: "Open", holdUntil: "" }; sdOpen(`form:jo:${ro.dataset.sdxReopen}`); return; }
-  const js = t.closest("[data-sdx-jost]"); if (js) { const id = js.dataset.rid, r = SDL.edits[id], st = js.dataset.sdxJost, now = new Date().toISOString(); sdxPatch(id, { status: st, log: [...(r.log || []), { t: `Status: ${r.status} → ${st}`, by: sdxMe(), at: now }] }, `Job order: ${st.toLowerCase()}`); return; }
+  const js = t.closest("[data-sdx-jost]"); if (js) { const id = js.dataset.rid, r = SDL.edits[id], st = js.dataset.sdxJost, now = new Date().toISOString(); const was = r.status; sdxPatch(id, { status: st, log: [...(r.log || []), { t: `Status: ${r.status} → ${st}`, by: sdxMe(), at: now }] }, `Job order: ${st.toLowerCase()}`).then(() => { if (st === "Filled" && was !== "Filled" && r.num) sdxPlaceOpen("HRA-" + r.num); }); return; }
   const ts = t.closest("[data-sdx-tipst]"); if (ts) { const id = ts.dataset.rid, r = SDL.edits[id], st = ts.dataset.sdxTipst; if (r.stage === st) return; sdxPatch(id, { stage: st, notes: [...(r.notes || []), { t: `Stage: ${r.stage || "New"} → ${st}`, by: sdxMe(), at: new Date().toISOString() }] }, "Stage updated"); return; }
   const vs = t.closest("[data-sdx-visst]"); if (vs) { sdxPatch(vs.dataset.rid, { status: vs.dataset.sdxVisst }, "Visit updated"); return; }
   const nb = t.closest("[data-sdx-note]"); if (nb) { const id = nb.dataset.sdxNote, ta = document.querySelector(`[data-sdx-notetxt="${CSS.escape(id)}"]`), txt = ta?.value.trim(); if (!txt) { ta?.focus(); return; } const r = SDL.edits[id]; sdxPatch(id, { notes: [...(r.notes || []), { t: txt, by: sdxMe(), at: new Date().toISOString() }] }, "Note added"); return; }
