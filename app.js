@@ -11504,7 +11504,10 @@ function hbsPtoFor(who, wk) {
   }
   days.sort((a, b) => a.i - b.i);
   let h = Math.min(40, days.reduce((a, x) => a + x.h, 0));
-  if (HB.data && wk === HB.data.week) { const c = (HB.data.crew || []).find((x) => hbsSamePerson(x.who, who)); if (c && c.pto > h) h = Math.min(40, c.pto); }
+  if (HB.data && wk === HB.data.week) {   // PTO typed in the sheet for its current week: spread it over the days so every view can show it
+    const c = (HB.data.crew || []).find((x) => hbsSamePerson(x.who, who));
+    if (c && Number(c.pto) > h) { h = Math.min(40, Number(c.pto)); let left = h; const out = []; for (let i = 0; i < 5 && left > 0; i++) { const x = Math.min(8, left); out.push({ i, d: hbsAdd(wk, i), h: x, type: days.find((y) => y.i === i)?.type || "PTO" }); left -= x; } days.length = 0; days.push(...out); }
+  }
   return { h, days };
 }
 const hbsDaysTxt = (days) => { if (!days.length) return ""; const idx = days.map((x) => x.i); const run = idx.every((v, k) => k === 0 || v === idx[k - 1] + 1); return run && idx.length > 1 ? `${HBS_DAYS[idx[0]]}–${HBS_DAYS[idx[idx.length - 1]]}` : idx.map((i) => HBS_DAYS[i]).join(", "); };
@@ -11628,7 +11631,7 @@ function hbsCStatusHtml(r) {
 }
 function hbsPersonTag(p) {
   if (p.over) return `<small class="hbs-ptag is-bad">${p.cap.pto ? `Off ${esc(hbsDaysTxt(p.cap.days))} · ` : ""}${hbH(p.cap.sched)} of ${hbH(p.cap.can)} h this week</small>`;
-  if (p.cap.pto) return `<small class="hbs-ptag is-pto">Off ${esc(hbsDaysTxt(p.cap.days))} · ${esc(p.cap.days[0].type)}</small>`;
+  if (p.cap.pto) return `<small class="hbs-ptag is-pto">Off ${esc(hbsDaysTxt(p.cap.days))} · ${esc(p.cap.days[0]?.type || "PTO")}</small>`;
   return `<small class="hbs-ptag">${hbH(Math.max(0, p.cap.free))} h free this week</small>`;
 }
 function hbsBannerHtml(rows) {
@@ -11667,7 +11670,7 @@ function hbsPeopleView(wk) {
   const plan = hbsWeekPlan(wk), clients = hbsActive();
   const row = (c) => { const open = HBS.openP.has(c.who); const bad = c.sched > c.can; const by = c.by.filter((x) => x.h > 0).sort((a, b) => b.h - a.h);
     return `<div class="hbs-cr hbs-pr${bad ? " is-bad" : c.pto ? " is-pto" : " is-ok"}${open ? " is-exp" : ""}" data-hbs-person="${esc(c.who)}">
-      <div class="hbs-pn"><button type="button" class="hbs-cname" data-hbs-ptog="${esc(c.who)}" aria-expanded="${open}">${svgI('<path d="M9 6l6 6-6 6"/>', 14)}<span>${esc(c.who)}</span></button><small class="hbs-csub">${c.pto ? `Off ${esc(hbsDaysTxt(c.days))} · ${esc(c.days[0].type)}` : `${by.length} client${by.length === 1 ? "" : "s"}`}</small></div>
+      <div class="hbs-pn"><button type="button" class="hbs-cname" data-hbs-ptog="${esc(c.who)}" aria-expanded="${open}">${svgI('<path d="M9 6l6 6-6 6"/>', 14)}<span>${esc(c.who)}</span></button><small class="hbs-csub">${c.pto ? `Off ${esc(hbsDaysTxt(c.days))} · ${esc(c.days[0]?.type || "PTO")}` : `${by.length} client${by.length === 1 ? "" : "s"}`}</small></div>
       <div class="hbs-cls"><div class="hbs-bar40" data-hbs-pbar="${esc(c.who)}">${by.map((x, i) => `<i style="width:${Math.min(100, (x.h / 40) * 100)}%;background:${HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(hbsClientName(x.ck))}: ${hbH(x.h)} h"></i>`).join("")}${c.pto ? `<b class="is-pto" style="width:${(c.pto / 40) * 100}%" title="PTO ${hbH(c.pto)} h"></b>` : ""}</div>
         <span class="hbs-chipt">${by.slice(0, 3).map((x) => `${esc(hbsClientName(x.ck))} ${hbH(x.h)}`).join(" · ")}${by.length > 3 ? ` · +${by.length - 3}` : ""}</span>
         ${open ? `<div class="hbs-list hbs-explist">${by.length ? by.map((x) => `<div class="hbs-li hbs-li-p"><span class="hbs-li-n">${esc(hbsClientName(x.ck))}</span><input type="number" min="0" max="60" step="0.5" value="${esc(String(x.h))}" data-hbs-h="${esc(x.ck)}|${esc(c.who)}" aria-label="${esc(c.who)} hours on ${esc(hbsClientName(x.ck))}" /><button type="button" class="hbs-cx" data-hbs-rm="${esc(x.ck)}|${esc(c.who)}" aria-label="Remove" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>`).join("") : `<p class="hbs-asg-empty">No clients this week.</p>`}
@@ -11753,7 +11756,7 @@ function hbsAsgInfo() {
   return `<div class="hbs-asg-p">
     <div class="hbs-asg-week"><div class="hbs-asg-wt"><b id="hbs-asg-wtb">${hbH(c.sched)} of ${hbH(c.can)} h</b><span>planned this week${c.pto ? ` · ${hbH(c.pto)} h PTO` : ""}</span></div>
       <div class="hbs-bar40" id="hbs-asg-bar">${c.by.filter((b) => b.h > 0).map((b, i) => `<i style="width:${w(b.h)};background:${b.ck === a.ck ? "#F26A26" : HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(hbsClientName(b.ck))}: ${hbH(b.h)} h"></i>`).join("")}${c.pto ? `<i class="is-pto" style="width:${w(c.pto)}"></i>` : ""}</div>
-      <div class="hbs-days hbs-asg-days">${HBS_DAYS.map((d, i) => { const off = c.days.some((x) => x.i === i); return `<span class="${off ? "is-off" : ""}" title="${d}${off ? ": off" : ""}">${d[0]}</span>`; }).join("")}<small>${c.pto ? `Off ${esc(hbsDaysTxt(c.days))} · ${esc(c.days[0].type)}` : "No PTO this week"}</small></div></div>
+      <div class="hbs-days hbs-asg-days">${HBS_DAYS.map((d, i) => { const off = c.days.some((x) => x.i === i); return `<span class="${off ? "is-off" : ""}" title="${d}${off ? ": off" : ""}">${d[0]}</span>`; }).join("")}<small>${c.pto ? `Off ${esc(hbsDaysTxt(c.days))} · ${esc(c.days[0]?.type || "PTO")}` : "No PTO this week"}</small></div></div>
     <ul class="hbs-asg-facts">
       <li>${has ? `<b>Already assigned</b> here this week: ${hbH(cur)} h` : team ? `<b>Works on this client</b> in the Schedule Maker (${esc(team.role)}${team.h ? `, ${hbH(team.h)} h this week` : ""})` : `<b>New to this client</b>`}</li>
       <li>${others.length ? `Other clients this week: ${others.map((b) => `${esc(hbsClientName(b.ck))} ${hbH(b.h)} h`).join(" · ")}` : "No other clients this week"}</li>
