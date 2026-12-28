@@ -19,6 +19,7 @@ const I = {
   img: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
   car: '<path d="M6 9l6 6 6-6"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', dl: '<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',
+  pin: '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/>',
   yes: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', no: '<path d="M7 7l10 10M17 7L7 17"/>', q: '<path d="M9.2 9a3 3 0 0 1 5.6 1.4c0 2-2.8 2.4-2.8 4.1"/><path d="M12 18.2h.01"/>'
 };
 const ST = {
@@ -86,8 +87,15 @@ function notesHtml(c, where) {
     <div class="notes-row"><small>${c.statusAt && c.note ? `Saved ${esc(when(c.statusAt))}` : ""}</small><button type="button" class="btn btn-p" data-save="${esc(c.id)}"${(S.drafts[c.id] ?? c.note ?? "") === (c.note ?? "") ? " disabled" : ""}>Save note</button></div>
   </div></div></div>`;
 }
+const KIND = { cv: "CV", cover: "Cover letter", shot: "Screenshot", other: "Document" };
+function fileLabels(c) { const files = c.files || [], cnt = {}, n = {}; files.forEach((f) => { cnt[f.kind] = (cnt[f.kind] || 0) + 1; }); return files.map((f) => { n[f.kind] = (n[f.kind] || 0) + 1; return (KIND[f.kind] || "Document") + (cnt[f.kind] > 1 ? " " + n[f.kind] : ""); }); }
 function fileChips(c) {
-  return `${(c.files || []).map((f, i) => `<button type="button" class="chip" data-open="${esc(c.id)}|${i}">${svg(f.kind === "shot" ? I.img : I.doc, 14)}${esc(f.kind === "shot" ? "Screenshot" : (/pdf/.test(f.type) ? "Resume · PDF" : "Resume · Word"))}</button>`).join("")}${c.email ? `<button type="button" class="chip" data-open="${esc(c.id)}|mail">${svg(I.mail, 14)}Candidate's email</button>` : ""}`;
+  const ls = fileLabels(c);
+  return `${(c.files || []).map((f, i) => `<button type="button" class="chip" data-open="${esc(c.id)}|${i}">${svg(f.kind === "shot" ? I.img : I.doc, 14)}${esc(ls[i])}</button>`).join("")}${c.email ? `<button type="button" class="chip" data-open="${esc(c.id)}|mail">${svg(I.mail, 14)}Email</button>` : ""}`;
+}
+function contactHtml(c) {
+  const parts = [c.cEmail && `<a href="mailto:${esc(c.cEmail)}" data-stop>${esc(c.cEmail)}</a>`, c.phone && `<a href="tel:${esc(String(c.phone).replace(/[^0-9+]/g, ""))}" data-stop>${esc(c.phone)}</a>`, c.loc && `<span>${svg(I.pin, 12)}${esc(c.loc)}</span>`].filter(Boolean);
+  return parts.length ? `<small class="contact">${parts.join("")}</small>` : "";
 }
 function when(iso) { if (!iso) return ""; const d = new Date(iso), m = (Date.now() - d) / 60000; if (m < 1) return "just now"; if (m < 60) return `${Math.round(m)} min ago`; if (m < 1440) return `${Math.round(m / 60)} h ago`; return d.toLocaleDateString([], { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }); }
 function render() {
@@ -101,11 +109,11 @@ function render() {
   <main class="wrap">
     <section class="hero"><div><p class="eyebrow">Candidate review</p><h1>${waiting ? `${waiting} candidate${waiting === 1 ? "" : "s"} awaiting your review` : S.cands.length ? "You're all caught up" : "Candidates will appear here"}</h1><p>Open a profile to read the resume, then choose a decision. The HRA team sees your answers right away.</p></div>
       <div class="seg" role="tablist">${[["all", "All", S.cands.length], ["waiting", "Awaiting", waiting], ["interested", "Interested", n("interested")], ["info", "More info", n("info")], ["not", "Not interested", n("not")]].map(([k, l, c]) => `<button type="button" role="tab" aria-selected="${S.filter === k}" class="${S.filter === k ? "is-on" : ""}" data-filter="${k}">${l}<b>${c}</b></button>`).join("")}</div></section>
-    <section class="grid">${list.length ? list.map((c, i) => `<article class="card is-${stOf(c)}" style="--i:${firstPaint ? Math.min(i, 12) : 0};${firstPaint ? "--d:120ms" : "animation-duration:0s"}">
-      ${isNew(c) ? `<span class="new">New</span>` : ""}
-      <button type="button" class="card-open" data-open="${esc(c.id)}|0"><span class="av">${esc(ini(c.name))}</span><span class="card-t"><b>${esc(c.name)}</b><span>${esc(c.position || "Candidate")}</span><small>Submitted ${esc(when(c.at))}</small></span></button>
+    <section class="rows">${list.length ? list.map((c, i) => `<article class="row is-${stOf(c)}" style="--i:${firstPaint ? Math.min(i, 12) : 0};${firstPaint ? "--d:120ms" : "animation-duration:0s"}">
+      <div class="row-open" role="button" tabindex="0" data-open="${esc(c.id)}|0"><span class="av">${esc(ini(c.name))}</span><span class="row-t"><b>${esc(c.name)}${isNew(c) ? `<span class="new">New</span>` : ""}</b><span class="pos">${esc(c.position || "Candidate")}</span>${contactHtml(c)}</span></div>
       <div class="chips">${fileChips(c)}</div>
-      <div class="card-f">${decHtml(c, "c")}${notesHtml(c, "c")}</div>
+      <div class="row-dec">${decHtml(c, "c")}</div>
+      <div class="row-notes">${notesHtml(c, "c")}</div>
     </article>`).join("") : `<div class="empty"><b>${S.cands.length ? "Nothing here" : "No candidates yet"}</b>${S.cands.length ? "Try another filter." : "Your HRA team will add candidates here for you to review."}</div>`}</section>
     <p class="foot">Hunter Recruitment Advisors · Confidential candidate information</p>
   </main>`;
@@ -129,7 +137,7 @@ async function saveNote(id) {
 }
 
 /* ---------- detail view with the built-in viewer ---------- */
-function tabsOf(c) { return [...(c.files || []).map((f, i) => ({ k: i, f, l: f.kind === "shot" ? `Screenshot${(c.files || []).filter((x) => x.kind === "shot").length > 1 ? " " + ((c.files || []).slice(0, i + 1).filter((x) => x.kind === "shot").length) : ""}` : ((c.files || []).filter((x) => x.kind !== "shot").length > 1 ? (/pdf/.test(f.type) ? "Resume · PDF" : "Resume · Word") : "Resume"), ico: f.kind === "shot" ? I.img : I.doc })), ...(c.email ? [{ k: "mail", l: "Candidate's email", ico: I.mail }] : [])]; }
+function tabsOf(c) { const ls = fileLabels(c); return [...(c.files || []).map((f, i) => ({ k: i, f, l: ls[i], ico: f.kind === "shot" ? I.img : I.doc })), ...(c.email ? [{ k: "mail", l: "Candidate's email", ico: I.mail }] : [])]; }
 function openDetail(id, tab) {
   const c = S.cands.find((x) => x.id === id); if (!c) return;
   S.open = id; const tabs = tabsOf(c); S.tab = tab === "mail" ? tabs.findIndex((t) => t.k === "mail") : Number(tab) || 0; if (S.tab < 0) S.tab = 0;
@@ -137,7 +145,7 @@ function openDetail(id, tab) {
   if (!c.viewedAt) fs.updateDoc(fs.doc(db, "cr_share", token, "cands", id), { viewedAt: new Date().toISOString() }).catch(() => {});
   let el = $("#det"); if (!el) { el = document.createElement("div"); el.id = "det"; el.className = "det"; document.body.appendChild(el); requestAnimationFrame(() => el.classList.add("is-open")); }
   el.innerHTML = `<div class="det-p" role="dialog" aria-modal="true" aria-label="${esc(c.name)}">
-    <header class="det-h"><span class="av">${esc(ini(c.name))}</span><span class="card-t"><b>${esc(c.name)}</b><span>${esc(c.position || "Candidate")}</span></span><span id="det-dl"></span><button type="button" class="x" data-close aria-label="Close">${svg(I.x, 18)}</button></header>
+    <header class="det-h"><span class="av">${esc(ini(c.name))}</span><span class="card-t"><b>${esc(c.name)}</b><span>${esc(c.position || "Candidate")}</span>${contactHtml(c)}</span><span id="det-dl"></span><button type="button" class="x" data-close aria-label="Close">${svg(I.x, 18)}</button></header>
     <section class="view"><nav class="tabs" role="tablist">${tabs.map((t, i) => `<button type="button" role="tab" class="tab${i === S.tab ? " is-on" : ""}" data-tab="${i}">${svg(t.ico, 14)}${esc(t.l)}</button>`).join("")}</nav><div class="view-b" id="view-b"></div></section>
     <aside class="side" id="side"></aside></div>`;
   document.body.style.overflow = "hidden";
@@ -191,6 +199,7 @@ document.addEventListener("click", (e) => {
   if (S.openMenu && !t.closest(".dec")) { S.openMenu = null; document.querySelectorAll(".dec.is-open").forEach((d) => d.classList.remove("is-open")); }
   const sv = t.closest("[data-save]"); if (sv) { saveNote(sv.dataset.save); return; }
   const f = t.closest("[data-filter]"); if (f) { S.filter = f.dataset.filter; render(); return; }
+  if (t.closest("[data-stop]")) return;
   const o = t.closest("[data-open]"); if (o) { const [id, tab] = o.dataset.open.split("|"); openDetail(id, tab); return; }
   const tb = t.closest("[data-tab]"); if (tb) { S.tab = Number(tb.dataset.tab); showTab(); return; }
   const z = t.closest("[data-zoom]"); if (z) { z.classList.toggle("is-zoom"); return; }
@@ -203,6 +212,7 @@ document.addEventListener("input", (e) => {
   document.querySelectorAll(`[data-save="${CSS.escape(id)}"]`).forEach((b) => { b.disabled = e.target.value === (c?.note ?? ""); });
 });
 document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target?.matches?.(".row-open")) { e.preventDefault(); e.target.click(); return; }
   if (e.key === "Escape") { if (S.openMenu) { S.openMenu = null; document.querySelectorAll(".dec.is-open").forEach((d) => d.classList.remove("is-open")); } else if (S.open) closeDetail(); }
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && e.target?.dataset?.note) saveNote(e.target.dataset.note);
   if (S.open && !e.target.closest?.("textarea") && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { const c = S.cands.find((x) => x.id === S.open); const n = tabsOf(c).length; if (n > 1) { S.tab = (S.tab + (e.key === "ArrowRight" ? 1 : n - 1)) % n; showTab(); } }
