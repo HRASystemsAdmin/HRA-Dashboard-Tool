@@ -29,7 +29,7 @@ const ST = {
   not: { l: "Not interested", s: "Not interested", d: "Pass on this candidate", i: I.no }
 };
 const token = (new URLSearchParams(location.search).get("c") || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 64);
-const FORCE_NUDGE = new URLSearchParams(location.search).get("nudge") === "1";   // test only: preview the 2-day reminder
+let FORCE_NUDGE = new URLSearchParams(location.search).get("nudge") === "1";   // test only: preview the 2-day reminder (also the button at the bottom)
 const NUDGE_MS = 2 * 24 * 3600 * 1000;
 const REASONS = { salary: "Salary expectations", exp: "Experience related", other: "Other" };
 const LOGOS = { "phoenix products": "../assets/clients/phoenix-products.png" };
@@ -88,8 +88,8 @@ function stateOf(c) {
   return { st: ls.length && nots.length === ls.length ? "not" : "waiting", owner: "", nots };
 }
 const mine = (c) => (c.dec || {})[S.lid] || {};
-function stOf(c) { const s = stateOf(c); if (s.owner === S.lid) return s.st; if (S.pendNot[c.id] || mine(c).s === "not") return "not"; return "waiting"; }
-const visible = (c) => { const s = stateOf(c); return !s.owner || s.owner === S.lid; };
+function stOf(c) { if (S.pendNot[c.id]) return "not"; const s = stateOf(c); if (s.owner === S.lid) return s.st; if (mine(c).s === "not") return "not"; return "waiting"; }
+const visible = (c) => { if (S.pendNot[c.id]) return true; const s = stateOf(c); return !s.owner || s.owner === S.lid; };
 const nudged = (() => { let forced = ""; return (c, list) => {
   if (stOf(c) !== "waiting" || mine(c).s) return false;
   const s = stateOf(c), d = c.dec || {};
@@ -160,6 +160,7 @@ function render() {
       <div class="row-notes">${notesHtml(c, "c")}</div>
     </article>`).join("") : `<div class="empty"><b>${vis.length ? "Nothing here" : "No candidates yet"}</b>${vis.length ? "Try another filter." : "Your HRA team will add candidates here for you to review."}</div>`}</section>
     <p class="foot">Hunter Recruitment Advisors · Confidential candidate information</p>
+    <p class="testbar"><button type="button" class="testbtn" data-testnudge>${FORCE_NUDGE ? "Hide" : "Test"} 2-day note</button></p>
   </main>`;
   if (focusKey) { const t = app.querySelector(`[data-${focusKey[0]}="${CSS.escape(focusKey[1])}"]`); if (t) { t.focus(); try { t.setSelectionRange(selStart, selStart); } catch {} } }
   if (S.open) renderSide();
@@ -254,6 +255,7 @@ document.addEventListener("click", (e) => {
   const p = t.closest("[data-pick]"); if (p) { const [id, st] = p.dataset.pick.split("|"); pick(id, st); return; }
   if (S.openMenu && !t.closest(".dec")) { S.openMenu = null; document.querySelectorAll(".dec.is-open").forEach((d) => d.classList.remove("is-open")); }
   const sv = t.closest("[data-save]"); if (sv) { saveNote(sv.dataset.save); return; }
+  if (t.closest("[data-testnudge]")) { FORCE_NUDGE = !FORCE_NUDGE; render(); return; }
   const sn = t.closest("[data-sendnot]"); if (sn) { sendNot(sn.dataset.sendnot); return; }
   const f = t.closest("[data-filter]"); if (f) { S.filter = f.dataset.filter; render(); return; }
   if (t.closest("[data-stop]")) return;
