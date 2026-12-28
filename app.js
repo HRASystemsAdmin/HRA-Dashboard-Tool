@@ -8717,7 +8717,17 @@ const HIST = { client: null, id: null, data: null, loading: false, error: null, 
 // Clients with History: names as written in the weekly hiring spreadsheet also match the pipeline's name
 // ("VanderBosch" = "Van DerBosch Plumbing", "Fisher Plumbing" = "Fisher Plumbing & Heating (002)", "S&J" = "S and J").
 const histCompact = (n) => lower(n).replace(/\(.*?\)/g, " ").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "");
-const histEnabled = (name) => { const b = histCompact(name); return (CFG.clientHistory || []).some((n) => { const a = histCompact(n); return a && b && (a === b || (Math.min(a.length, b.length) >= 6 && (a.startsWith(b) || b.startsWith(a)))); }); };
+// Also by the distinctive words, ignoring trade words: "Trust 1 Plumbing" (tab) = "Trust 1 Services" (pipeline)
+const HIST_GENERIC = new Set(["plumbing", "services", "service", "heating", "cooling", "air", "ac", "hvac", "electric", "electrical", "co", "company", "inc", "llc", "home", "homes", "and", "the", "of", "mechanical", "climate", "control", "group"]);
+const histWords = (n) => lower(n).replace(/\(.*?\)/g, " ").replace(/&/g, " and ").replace(/['’.]/g, "").split(/[^a-z0-9]+/).filter((w) => w && !HIST_GENERIC.has(w));
+function histSameClient(x, y) {
+  const a = histCompact(x), b = histCompact(y);
+  if (a && b && (a === b || (Math.min(a.length, b.length) >= 6 && (a.startsWith(b) || b.startsWith(a))))) return true;
+  const p = histWords(x), q = histWords(y); if (!p.length || !q.length) return false;
+  const [s1, s2] = p.length <= q.length ? [p, q] : [q, p];
+  return s1.join("").length >= 4 && s1.every((w) => s2.includes(w));
+}
+const histEnabled = (name) => (CFG.clientHistory || []).some((n) => histSameClient(n, name));
 const HIST_ST = { hired: { label: "Hired", tone: "green" }, process: { label: "In process", tone: "amber" }, noshow: { label: "Interview no-show", tone: "red" }, left: { label: "Hired, then left", tone: "blue" } };
 /* ---- Client history: read one sheet of a weekly hiring spreadsheet (ExcelJS worksheet) ---- */
 function histParse(ws) {
@@ -8913,7 +8923,8 @@ async function histPickFile(file) {
     const names = wb.worksheets.map((w) => w.name);
     const want = histKey(HIST.client).replace(/\band\b/g, " ").split(" ").filter((w) => w.length > 1);
     const best = names.map((n) => ({ n, s: want.filter((w) => histKey(n).replace(/&/g, " ").includes(w)).length + (histKey(n).replace(/[^a-z]/g, "") === histKey(HIST.client).replace(/and/g, "").replace(/[^a-z]/g, "") ? 5 : 0) })).sort((a, b) => b.s - a.s)[0];
-    HIST.imp = { file: file.name, wb, sheets: names, sheet: best?.s ? best.n : names[0] };
+    const same = names.find((n) => histSameClient(n, HIST.client));   // the tab for this client, by name
+    HIST.imp = { file: file.name, wb, sheets: names, sheet: same || (best?.s ? best.n : names[0]) };
     histPreview();
   } catch (e) { console.error(e); HIST.imp = { file: file.name, error: "Couldn't read that file. Is it an .xlsx spreadsheet?" }; }
   histRender();
