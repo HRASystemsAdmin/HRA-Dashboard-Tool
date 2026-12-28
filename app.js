@@ -14205,6 +14205,14 @@ function moConfirm(color) {
 const CR = { cfg: null, cfgLoading: false, token: "", cands: [], unsub: null, first: true, prev: new Map(), q: "", st: "", who: "", form: null, saving: false, view: null, seen: {} };
 const CR_ST = { waiting: { l: "Waiting for client review", s: "Waiting" }, interested: { l: "Interested", s: "Interested" }, not: { l: "Not interested", s: "Not interested" }, info: { l: "Needs more information", s: "Need more info" } };
 const CR_MEGAN = "mwhitmyer@hunterrecruitment.net";
+const CR_KIND = { cv: "CV", cover: "Cover letter", shot: "Screenshot", other: "Other" };
+const CR_ICO = { doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>', shot: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>' };
+function crChips(x) {
+  const files = x.files || [], cnt = {};
+  files.forEach((f) => { cnt[f.kind] = (cnt[f.kind] || 0) + 1; });
+  const seenK = {};
+  return files.map((f) => { seenK[f.kind] = (seenK[f.kind] || 0) + 1; const l = (CR_KIND[f.kind] || "File") + (cnt[f.kind] > 1 ? " " + seenK[f.kind] : ""); return `<button type="button" class="cr-fchip is-${esc(f.kind)}" data-cr-file="${esc(x.id)}|${esc(f.fid)}" title="${esc(f.name)}">${svgI(f.kind === "shot" ? CR_ICO.shot : CR_ICO.doc, 13)}${esc(l)}</button>`; }).join("") + (x.email ? `<button type="button" class="cr-fchip is-mail" data-cr-mail="${esc(x.id)}">${svgI(CR_ICO.mail, 13)}Email</button>` : "");
+}
 const CR_CHUNK = 700000;   // base64 characters per piece (~520 KB), well under Firestore's 1 MB per document
 const CR_MAX = 5 * 1024 * 1024;
 try { CR.seen = JSON.parse(localStorage.getItem("hra_cr_seen") || "{}") || {}; } catch {}
@@ -14240,7 +14248,7 @@ function sjCrRow() {
   return `<div class="su-tool su-tool-cr"><span class="su-tool-ico">${svgI('<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M8 9h8M8 13h5"/><path d="M15 15.5l1.6 1.6L20 13.7"/>')}</span>
     <span class="su-tool-text"><strong>Client Review (Megan · Phoenix)</strong><small>Off = only you. Leaders = you, Aaron and Kristin. On = Megan and the people below.</small></span>
     <div class="su-seg" role="radiogroup" aria-label="Client Review"><button type="button" role="radio" aria-checked="${m === "on"}" class="${m === "on" ? "is-on" : ""} m-all" data-sjcr="on">On</button><button type="button" role="radio" aria-checked="${m === "leaders"}" class="${m === "leaders" ? "is-on" : ""} m-admins" data-sjcr="leaders">Leaders</button><button type="button" role="radio" aria-checked="${m === "off"}" class="${m === "off" ? "is-on" : ""} m-off" data-sjcr="off">Off</button></div>
-    <div class="su-cr-users">${users.map((e) => `<span class="cr-uchip">${esc(peopleList().find((p) => lower(p.email) === lower(e))?.name || PROF.byEmail.get(lower(e))?.name || (lower(e) === CR_MEGAN ? "Megan Whitmyer" : nameFromEmail(e)))}${lower(e) === CR_MEGAN ? "" : `<button type="button" data-sjcr-rm="${esc(e)}" aria-label="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button>`}</span>`).join("")}
+    <div class="su-cr-users">${users.map((e) => `<span class="cr-uchip">${esc(lower(e) === CR_MEGAN ? "Megan Whitmyer" : (PROF.byEmail.get(lower(e))?.name || peopleList().find((p) => lower(p.email) === lower(e))?.name || nameFromEmail(e)))}${lower(e) === CR_MEGAN ? "" : `<button type="button" data-sjcr-rm="${esc(e)}" aria-label="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button>`}</span>`).join("")}
       <select class="cr-uadd" data-sjcr-add aria-label="Add a person"><option value="">+ Add someone from Megan's team…</option>${ppl.map((p) => `<option value="${esc(p.email)}">${esc(p.name)}</option>`).join("")}</select></div>
   </div>`;
 }
@@ -14284,20 +14292,20 @@ function crRender(live) {
   const all = CR.cands, mine = all;
   const n = (k) => mine.filter((x) => (x.status || "waiting") === k).length;
   const q = CR.q.trim().toLowerCase();
-  const list = mine.filter((x) => (!CR.st || (x.status || "waiting") === CR.st) && (!CR.who || x.by === CR.who) && (!q || `${x.name} ${x.position || ""} ${x.by}`.toLowerCase().includes(q)));
+  const list = mine.filter((x) => (!CR.st || (x.status || "waiting") === CR.st) && (!CR.who || x.by === CR.who) && (!q || `${x.name} ${x.position || ""} ${x.by} ${x.cEmail || ""} ${x.phone || ""} ${x.loc || ""}`.toLowerCase().includes(q)));
   const whos = [...new Set(all.map((x) => x.by).filter(Boolean))].sort();
   const seenAt = CR.seen[c.token] || "";
   const kpi = (k, cls) => `<button type="button" class="cr-kpi is-${cls}${CR.st === k ? " is-on" : ""}" data-cr-st="${k}"><b>${n(k)}</b><span>${CR_ST[k].s}</span></button>`;
   const card = (x, i) => {
     const st = x.status || "waiting", fresh = st !== "waiting" && x.statusAt && x.statusAt > seenAt;
-    return `<article class="cr-card is-${st}${fresh ? " is-fresh" : ""}" style="--i:${Math.min(i, 14)}">
-      <div class="cr-card-top"><span class="cr-av">${esc(initials(x.name))}</span>
-        <div class="cr-card-t"><b>${esc(x.name)}</b><small>${esc(x.position || "No position")}</small></div>
-        <span class="cr-pill is-${st}">${st === "waiting" ? `<i class="cr-pulse"></i>` : ""}${esc(CR_ST[st]?.l || st)}</span></div>
-      ${x.note ? `<div class="cr-note"><span>${esc(c.name)} wrote</span><p>${esc(x.note)}</p></div>` : ""}
-      <div class="cr-card-f"><span class="cr-files">${(x.files || []).map((f) => `<button type="button" class="cr-fchip" data-cr-file="${esc(x.id)}|${esc(f.fid)}">${svgI(f.kind === "shot" ? '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/>' : '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>', 13)}${esc(f.name.length > 26 ? f.name.slice(0, 24) + "…" : f.name)}</button>`).join("")}${x.email ? `<button type="button" class="cr-fchip" data-cr-mail="${esc(x.id)}">${svgI('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>', 13)}Email</button>` : ""}</span>
-        <small class="cr-by">${esc(x.by || "")} · ${esc(crAgo(x.at))}${x.viewedAt ? ` · <span class="cr-seen">${svgI('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', 12)}Seen by client</span>` : ""}</small>
-        ${lead || lower(x.byEmail) === crMe() ? `<button type="button" class="cr-del" data-cr-del="${esc(x.id)}" aria-label="Remove ${esc(x.name)}">${svgI('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>', 14)}</button>` : ""}</div>
+    const contact = [x.cEmail && `<a href="mailto:${esc(x.cEmail)}">${esc(x.cEmail)}</a>`, x.phone && `<span>${esc(x.phone)}</span>`, x.loc && `<span>${svgI('<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/>', 12)}${esc(x.loc)}</span>`].filter(Boolean).join("");
+    return `<article class="cr-row is-${st}${fresh ? " is-fresh" : ""}" style="--i:${Math.min(i, 14)}">
+      <div class="cr-row-m"><span class="cr-av">${esc(initials(x.name))}</span>
+        <div class="cr-row-t"><b>${esc(x.name)}${fresh ? `<em class="cr-newans">New answer</em>` : ""}</b><span class="cr-pos">${esc(x.position || "No position")}</span>${contact ? `<small class="cr-contact">${contact}</small>` : ""}</div>
+        <div class="cr-row-r"><span class="cr-files">${crChips(x)}</span>
+          <span class="cr-pill is-${st}">${st === "waiting" ? `<i class="cr-pulse"></i>` : ""}${esc(CR_ST[st]?.l || st)}</span>
+          ${lead || lower(x.byEmail) === crMe() ? `<button type="button" class="cr-del" data-cr-del="${esc(x.id)}" aria-label="Remove ${esc(x.name)}">${svgI('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>', 14)}</button>` : ""}</div></div>
+      <div class="cr-row-f">${x.note ? `<p class="cr-note"><span>${esc(c.name)}:</span> ${esc(x.note)}</p>` : ""}<small class="cr-by">Added by ${esc(x.by || "")} · ${esc(crAgo(x.at))}${x.viewedAt ? ` · <span class="cr-seen">${svgI('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', 12)}Seen by client</span>` : ""}</small></div>
     </article>`;
   };
   const html = `<div class="sd cr">
@@ -14310,7 +14318,7 @@ function crRender(live) {
     <div class="cr-tools"><label class="sd-search">${svgI(SD_I.search, 16)}<input id="cr-q" type="search" placeholder="Search candidates…" value="${esc(CR.q)}" autocomplete="off" /></label>
       <select class="pf-in cr-sel" data-cr-who aria-label="Added by"><option value="">Everyone</option>${whos.map((w) => `<option${CR.who === w ? " selected" : ""}>${esc(w)}</option>`).join("")}</select>
       <button type="button" class="btn btn-primary cr-add" data-cr-new>${svgI('<path d="M12 5v14M5 12h14"/>', 16)}Add candidate</button></div>
-    <section class="cr-list" id="cr-list">${list.length ? list.map(card).join("") : `<p class="sd-empty">${all.length ? "No candidates match." : "No candidates yet. Add the first one."}</p>`}</section>
+    <section class="cr-rows" id="cr-list">${list.length ? list.map(card).join("") : `<p class="sd-empty">${all.length ? "No candidates match." : "No candidates yet. Add the first one."}</p>`}</section>
   </div>`;
   root.innerHTML = html;
   if (!live) { const qi = $("#cr-q"); if (qi && document.activeElement === qi) qi.focus(); }
@@ -14327,15 +14335,18 @@ function crFormHtml() {
     <form class="cr-form" data-cr-form>
       <div class="hbo-row"><label class="hbo-f"><span>Candidate name</span><input class="pf-in" data-crf="name" value="${esc(f.name || "")}" required maxlength="80" /></label>
         <label class="hbo-f"><span>Position</span><input class="pf-in" data-crf="position" value="${esc(f.position || "")}" maxlength="80" placeholder="e.g. Service Technician" /></label></div>
-      <label class="hbo-f"><span>Files <small>CV / resume (PDF or Word) and screenshots · up to 5 MB each · you can also paste a screenshot (Ctrl+V)</small></span>
+      <div class="hbo-row hbo-row3"><label class="hbo-f"><span>Candidate email</span><input class="pf-in" type="email" data-crf="cEmail" value="${esc(f.cEmail || "")}" maxlength="120" placeholder="name@email.com" /></label>
+        <label class="hbo-f"><span>Phone</span><input class="pf-in" type="tel" data-crf="phone" value="${esc(f.phone || "")}" maxlength="40" placeholder="(555) 555-5555" /></label>
+        <label class="hbo-f"><span>Lives in</span><input class="pf-in" data-crf="loc" value="${esc(f.loc || "")}" maxlength="80" placeholder="City, State" /></label></div>
+      <label class="hbo-f"><span>Files <small>CV, cover letter, screenshots · PDF, Word or images · up to 5 MB each · Ctrl+V pastes a screenshot</small></span>
         <span class="cr-drop" data-cr-drop><input type="file" multiple accept=".pdf,.doc,.docx,image/*" data-cr-files />${svgI('<path d="M12 16V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>', 22)}<b>Drop files here or click to choose</b></span></label>
-      ${f.files.length ? `<div class="cr-flist">${f.files.map((x, i) => `<span class="cr-fitem">${x.kind === "shot" && x.thumb ? `<img src="${x.thumb}" alt="" />` : svgI('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>', 16)}<span>${esc(x.name)}<small>${Math.max(1, Math.round(x.size / 1024))} KB</small></span><button type="button" data-cr-frm="${i}" aria-label="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></span>`).join("")}</div>` : ""}
+      ${f.files.length ? `<div class="cr-flist">${f.files.map((x, i) => `<span class="cr-fitem">${x.thumb ? `<img src="${x.thumb}" alt="" />` : svgI('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>', 16)}<span>${esc(x.name)}<small>${Math.max(1, Math.round(x.size / 1024))} KB</small></span><select class="cr-fkind" data-cr-fkind="${i}" aria-label="What is this file?">${Object.entries(CR_KIND).map(([k, l]) => `<option value="${k}"${x.kind === k ? " selected" : ""}>${l}</option>`).join("")}</select><button type="button" data-cr-frm="${i}" aria-label="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></span>`).join("")}</div>` : ""}
       <label class="hbo-f"><span>The candidate's email <small>(paste the text)</small></span><textarea class="pf-in" rows="6" data-crf="email" maxlength="20000">${esc(f.email || "")}</textarea></label>
       ${CR.saving ? `<div class="cr-prog"><i style="width:${Math.round((CR.prog || 0) * 100)}%"></i></div>` : ""}
       <footer class="sdxp-f"><button type="button" class="sdx-btn is-ghost" data-cr-close>Cancel</button><button type="submit" class="sdx-btn is-primary"${CR.saving ? " disabled" : ""}>${svgI('<path d="M5 12l5 5L20 7"/>', 15)}${CR.saving ? "Saving…" : "Send to client"}</button></footer>
     </form></div>`;
 }
-function crFormOpen() { CR.form = { name: "", position: "", email: "", files: [] }; CR.saving = false; crLayer(crFormHtml()); setTimeout(() => $('#cr-layer [data-crf="name"]')?.focus(), 80); }
+function crFormOpen() { CR.form = { name: "", position: "", cEmail: "", phone: "", loc: "", email: "", files: [] }; CR.saving = false; crLayer(crFormHtml()); setTimeout(() => $('#cr-layer [data-crf="name"]')?.focus(), 80); }
 function crLayer(html) { let l = $("#cr-layer"); if (!l) { l = document.createElement("div"); l.id = "cr-layer"; l.className = "sdxp-layer cr-layer"; document.body.appendChild(l); requestAnimationFrame(() => l.classList.add("is-open")); } l.innerHTML = html; }
 function crLayerClose() { const l = $("#cr-layer"); if (!l) return; l.classList.remove("is-open"); setTimeout(() => l.remove(), 220); CR.form = null; if (CR.view?.url) URL.revokeObjectURL(CR.view.url); CR.view = null; }
 function crFormRedraw() { if (!CR.form) return; $$("#cr-layer [data-crf]").forEach((el) => { CR.form[el.dataset.crf] = el.value; }); const y = $("#cr-layer .cr-form")?.scrollTop || 0; crLayer(crFormHtml()); const f = $("#cr-layer .cr-form"); if (f) f.scrollTop = y; }
@@ -14379,7 +14390,7 @@ async function crSubmit() {
       done += x.size; CR.prog = done / total; const bar = $("#cr-layer .cr-prog i"); if (bar) bar.style.width = Math.round(CR.prog * 100) + "%";
     }
     const now = new Date().toISOString();
-    await state.store.crSaveCand(c.token, id, { name: f.name, position: f.position || "", email: f.email || "", files, status: "waiting", note: "", by: state.user?.name || "", byEmail: crMe(), at: now });
+    await state.store.crSaveCand(c.token, id, { name: f.name, position: f.position || "", cEmail: f.cEmail || "", phone: f.phone || "", loc: f.loc || "", email: f.email || "", files, status: "waiting", note: "", by: state.user?.name || "", byEmail: crMe(), at: now });
     CR.saving = false; crLayerClose(); toast(`${f.name} sent to ${c.name}`, "var(--s-done)");
     if (CR.token !== c.token) crWatch(c.token);
   } catch (e) { console.error(e); CR.saving = false; crFormRedraw(); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save. Check your connection.", "#E2632B"); }
@@ -14438,6 +14449,7 @@ document.addEventListener("change", (e) => {
   const el = e.target instanceof Element ? e.target : null; if (!el) return;
   if (el.matches("[data-cr-who]")) { CR.who = el.value; crRender(); return; }
   if (el.matches("[data-cr-files]") && el.files?.length) { crAddFiles([...el.files]); }
+  if (el.matches("[data-cr-fkind]") && CR.form) { const x = CR.form.files[Number(el.dataset.crFkind)]; if (x) x.kind = el.value; }
 });
 document.addEventListener("submit", (e) => { if (!e.target.closest?.("[data-cr-form]")) return; e.preventDefault(); crSubmit(); });
 document.addEventListener("paste", (e) => { if (!CR.form) return; const imgs = [...(e.clipboardData?.files || [])].filter((f) => /^image\//.test(f.type)); if (imgs.length) { e.preventDefault(); crAddFiles(imgs.map((f, i) => new File([f], `screenshot-${Date.now()}-${i}.png`, { type: f.type }))); } });
