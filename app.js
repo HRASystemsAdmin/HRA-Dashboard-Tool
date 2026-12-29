@@ -2660,6 +2660,7 @@ const TOOLS = [
   { id: "training", label: "Training", desc: "Courses and team progress", modes: ["all", "admins", "off", "maint"] },
   { id: "contacts", label: "Who to contact", desc: "The contact directory", modes: ["all", "admins", "off", "maint"] },
   { id: "techcheck", label: "Tech checks", desc: "Candidate internet & computer results", modes: ["all", "admins", "off", "maint"] },
+  { id: "hours", label: "HRA Scheduler", desc: "Hours and the weekly schedule (admins)", modes: ["admins", "off", "maint"], base: "admins" },
   { id: "sharepoint", label: "SharePoint link", desc: "Link to the team site", modes: ["all", "admins", "off"] },
   { id: "helper", label: "HRA Helper", desc: "The chat bubble", modes: ["all", "admins", "off"] },
   { id: "meetings", label: "Meeting assistant", desc: "Ask about your Zoom meetings (free AI)", modes: ["all", "admins", "off"], base: "off" }
@@ -3065,7 +3066,7 @@ function setTool(id, silent) {
   if (id === "super") renderSuper();
   if (id === "staffing") { SD.animate = true; renderStaffing(); }
   if (id === "needs") naOpenPage();
-  if (id === "hours") hbOpenPage();
+  if (id === "hours" && toolAccess("hours") !== "maint") hbOpenPage();   // Maintenance: the cover shows and nothing loads
   if (id === "proforma") pfOpenPage();
   if (id === "calc") calcOpenPage();
   if (id === "creview") { try { crOpenPage(); } catch (e) { console.error(e); } }
@@ -11014,7 +11015,7 @@ document.addEventListener("click", (e) => {
 const HB = { data: null, manual: {}, loaded: false, loading: false, f: "active", q: "", imp: null, sort: "status", open: (() => { try { return JSON.parse(localStorage.getItem("hra_hb_open") || "{}"); } catch { return {}; } })() };
 const HB_STOP = new Set(["and", "the", "llc", "inc", "co", "company", "service", "services", "plumbing", "heating", "air", "hvac", "electric", "home", "nexhire", "nexstar", "sons", "mgmnt", "formerly", "conditioning", "cooling", "logistics", "warehouse", "logistoics", "oh", "sewer", "drain", "defense"]);
 const hbTokens = (s) => String(s || "").toLowerCase().replace(/([a-z])\s*&\s*([a-z])\b/g, "$1$2").replace(/&/g, " ").replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean).map((w) => w.length > 3 ? w.replace(/s$/, "") : w).filter((w) => w.length > 1 && !HB_STOP.has(w) && !HB_STOP.has(w + "s"));   // "S&J" → "sj"
-const hbCanSee = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || state.isAdmin || state.isSuper);   // every admin (Holly, Jeff and the account managers)
+const hbCanSee = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || state.isAdmin || state.isSuper) && toolAccess("hours") !== "hidden";   // admins; Super admin → Tools can switch it to Only me or Maintenance
 const hbHas = (n) => Number.isFinite(n);
 const hbH = (n) => (n < 0 ? "−" : "") + Math.abs(Math.round(n * 10) / 10).toLocaleString("en-US") + "";
 const hbDay = (iso, y) => { if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return ""; const d = new Date(iso.slice(0, 10) + "T12:00"); return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(y || d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) }); };
@@ -13440,7 +13441,7 @@ function svRoles(c) {
 
 /* ---------- open / load ---------- */
 async function svOpen() {
-  if (!hbCanSee()) return;
+  if (!hbCanSee() || toolAccess("hours") !== "on") return;
   if (!HBS.shared) hbsLoadShared();
   SV.open = true; SV.pop = null; SV.edit = null;
   let el = $("#sv"); if (!el) { el = document.createElement("div"); el.id = "sv"; el.className = "sv"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Simple view"); document.body.appendChild(el); }
@@ -13449,7 +13450,7 @@ async function svOpen() {
   if (!SV.loaded && !SV.loading) {
     SV.loading = true; svRender();
     try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.contracts = d?.contracts || null; SV.links = d?.links?.map || {}; } catch (e) { console.warn("pods", e?.code || e); }
-    if (hbCanSee() && !HB.loaded && !HB.loading) { try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; try { hbcApply(HB.data); hbcLoad(); } catch {} HB.manual = d?.manual?.map || {}; HB.live = d?.live || {}; HB.loaded = true; } catch {} }
+    if (hbCanSee() && toolAccess("hours") === "on" && !HB.loaded && !HB.loading) { try { const d = await state.store.getHoursBank(); HB.data = d?.main || null; try { hbcApply(HB.data); hbcLoad(); } catch {} HB.manual = d?.manual?.map || {}; HB.live = d?.live || {}; HB.loaded = true; } catch {} }
     await svLoadPfs();
     if (!PL.assign) await amLoadMoves();
     SV.loaded = true; SV.loading = false; svPublishSoon();
@@ -13462,7 +13463,7 @@ async function svOpen() {
 }
 async function svOpenSetup() {
   if (!svCanSetup()) return;
-  if (!HBS.shared && hbCanSee()) hbsLoadShared();
+  if (!HBS.shared && hbCanSee() && toolAccess("hours") === "on") hbsLoadShared();
   else if (!HBS.people) { try { const x = await state.store.getHbExtra(); HBS.people = Array.isArray(x?.people?.list) ? x.people.list : null; } catch {} }
   SV.open = true; SV.pop = null; SV.edit = null; SV.setupOnly = true;
   let el = $("#sv"); if (!el) { el = document.createElement("div"); el.id = "sv"; el.className = "sv"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Set up pods"); document.body.appendChild(el); }
@@ -14657,7 +14658,7 @@ document.addEventListener("focusout", (e) => { const el = e.target instanceof El
 const HBT = { cfg: null, loading: false, auto: false, busy: false };
 function hbtLink(t, wk) { return new URL(`team/?c=${encodeURIComponent(t)}${wk ? `&w=${wk}` : ""}`, location.href.replace(/[#?].*$/, "").replace(/[^/]*$/, "")).href; }
 async function hbtLoad() {
-  if (HBT.cfg || HBT.loading || !hbCanSee()) return; HBT.loading = true;
+  if (HBT.cfg || HBT.loading || !hbCanSee() || toolAccess("hours") !== "on") return; HBT.loading = true;
   try { HBT.cfg = (await state.store.getHbShare()) || {}; } catch (e) { console.warn("team link", e?.code || e); HBT.cfg = {}; }
   HBT.loading = false; hbtAutoPublish(); if ($("#hbt-layer")) hbtDraw();
 }
@@ -14667,7 +14668,7 @@ function hbsSnapshot(wk) {
   const clients = keys.map((ck) => {
     const cl = ck.startsWith("new:") ? null : HB.data.clients.find((c) => c.key === ck), team = cl?.team || [];
     const dir = team.find((t) => /director/i.test(t.role))?.who || "";
-    const people = Object.entries(plan[ck] || {}).map(([who, h]) => ({ who, h: Math.round((Number(h) || 0) * 100) / 100, role: team.find((t) => t.who === who && !/director/i.test(t.role))?.role || "" })).filter((p) => p.h > 0);
+    const people = Object.entries(plan[ck] || {}).map(([who, h]) => ({ who, h: Math.round((Number(h) || 0) * 100) / 100, role: team.find((t) => t.who === who && !/director/i.test(t.role))?.role || (team.some((t) => t.who === who && /director/i.test(t.role)) ? "Director" : "") })).filter((p) => p.h > 0);
     return { name: hbsClientName(ck), dir, people, total: Math.round(people.reduce((a, p) => a + p.h, 0) * 100) / 100 };
   }).filter((c) => c.people.length).sort((a, b) => a.name.localeCompare(b.name));
   const pto = [...cap.values()].filter((c) => c.pto > 0).map((c) => ({ who: c.who, h: c.pto })).sort((a, b) => a.who.localeCompare(b.who));
