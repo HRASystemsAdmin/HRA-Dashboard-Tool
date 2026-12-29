@@ -11167,7 +11167,7 @@ function renderHours() {
   const root = $("#hb-root"); if (!root) return;
   const D = HB.data;
   const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1></div>
-    ${D && !HB.imp ? `<div class="hb-headr"><button type="button" class="btn btn-ghost hb-teambtn" data-hbt-open>${svgI('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', 16)}Team link</button><button type="button" class="btn btn-ghost hb-svbtn" data-sv-open>${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 16)}Simple view</button><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hbo-open>${svgI('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M9 14.5h2M13 14.5h2M9 17.5h2"/>', 16)}Time off &amp; holidays</button>${state.isOwner ? `<label class="btn btn-ghost hb-emp" title="${HBS.people ? `${HBS.people.length} people · ${esc(hbDay(HBS.peopleAt, true))}` : "Not uploaded yet"}">${svgI('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 19a5 5 0 0 0-3-4.6"/>', 16)}Employee list${HBS.people ? `<em>${HBS.people.length}</em>` : ""}<input type="file" accept=".xlsx" data-hb-emp hidden /></label><label class="btn btn-ghost hb-emp hb-carrybtn" title="${HBC.data?.clients ? `From ${esc(HBC.data.from || "a file")} · ${esc(hbDay((HBC.data.at || "").slice(0, 10)))} · applied to ${D.carryCount || 0} clients` : "Upload the Schedule Maker copy from before the change"}">${svgI('<path d="M4 12h12M12 6l6 6-6 6"/><path d="M20 4v16"/>', 16)}Carry-over${HBC.data?.clients ? `<em>${D.carryCount || 0}</em>` : ""}<input type="file" accept=".xlsm,.xlsx" data-hb-carry hidden /></label>` : ""}</div>` : ""}</header>`;
+    ${D && !HB.imp ? `<div class="hb-headr"><button type="button" class="btn btn-ghost hb-teambtn" data-hbt-open>${svgI('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', 16)}Team link</button><button type="button" class="btn btn-ghost hb-svbtn" data-sv-open>${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 16)}Simple view</button>${state.isOwner ? `<span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button>` : ""}<button type="button" class="btn btn-ghost" data-hbo-open>${svgI('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M9 14.5h2M13 14.5h2M9 17.5h2"/>', 16)}Time off &amp; holidays</button>${state.isOwner ? `<label class="btn btn-ghost hb-emp" title="${HBS.people ? `${HBS.people.length} people · ${esc(hbDay(HBS.peopleAt, true))}` : "Not uploaded yet"}">${svgI('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 19a5 5 0 0 0-3-4.6"/>', 16)}Employee list${HBS.people ? `<em>${HBS.people.length}</em>` : ""}<input type="file" accept=".xlsx" data-hb-emp hidden /></label><label class="btn btn-ghost hb-emp hb-carrybtn" title="${HBC.data?.base ? `From ${esc(HBC.data.from || "a file")} · ${esc(hbDay((HBC.data.at || "").slice(0, 10)))} · applied to ${D.carryCount || 0} clients` : "Upload the Schedule Maker copy from before the change"}">${svgI('<path d="M4 12h12M12 6l6 6-6 6"/><path d="M20 4v16"/>', 16)}Carry-over${HBC.data?.base ? `<em>${D.carryCount || 0}</em>` : ""}<input type="file" accept=".xlsm,.xlsx" data-hb-carry hidden /></label>` : ""}</div>` : ""}</header>`;
   if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
   if (HB.liveSetup && !state.isOwner) HB.liveSetup = false;   // the setup (IDs and link) is for the Super J admin only
   if (HB.liveSetup) { root.innerHTML = `<div class="sd hb">${head}${hbLiveSetupHtml()}</div>`; return; }
@@ -14738,16 +14738,15 @@ async function hbcLoad() {
 }
 function hbcApply(D) {   // safe to run again and again: it always starts from the sheet's own number
   if (!D?.clients) return false;
-  const map = HBC.data?.clients || {}, wk = HBC.data?.week || "";
+  const base = HBC.data?.base || {}, wk = HBC.data?.week || "";
   let n = 0;
   for (const cl of D.clients) {
     if (cl.leftSheet == null) cl.leftSheet = cl.left;
-    const carry = Number(map[cl.key]) || 0;
-    const inSheet = (cl.weeks || []).find((w) => w.w === wk)?.h;
-    const apply = carry > 0 && !(inSheet != null && Math.abs(Number(inSheet) - carry) < 0.01);   // the live file still has them: nothing to do
-    cl.carry = apply ? carry : 0;
-    cl.left = Math.round((cl.leftSheet - cl.carry) * 1000) / 1000;
-    if (apply) n++;
+    const b = base[cl.key];
+    if (b == null || !wk) { cl.left = cl.leftSheet; cl.carry = 0; continue; }
+    // "Hours left before the week of <wk>" comes from the file saved before the change; every week from then on comes from the sheet / the Scheduler.
+    const since = (cl.weeks || []).filter((w) => w.w >= wk).reduce((a, w) => a + (Number(w.h) || 0), 0);
+    cl.left = Math.round((Number(b) - since) * 1000) / 1000; cl.carry = Math.round((cl.leftSheet - cl.left) * 1000) / 1000; n++;
   }
   D.carryCount = n;
   return true;
@@ -14761,18 +14760,19 @@ async function hbcUpload(file) {
     const label = (r) => { const v = hbVal(pf.getRow(r).getCell(1)); return v instanceof Date ? hbcWeekLabel(hbIso(v)) : String(v ?? "").trim(); };
     let start = 0; for (let r = 1; r <= Math.min(pf.rowCount, 1200); r++) if (label(r) === lab) { start = r; break; }
     if (!start) throw new Error(`No ${lab} block in Pro Forma Hours.`);
-    let tot = 0; for (let r = start + 1; r < start + 14; r++) if (/^total hours/i.test(label(r))) { tot = r; break; }
-    if (!tot) throw new Error("Couldn't find that week's total row.");
-    const clients = {};
+    let rem = 0; for (let r = start; r <= Math.min(pf.rowCount, 1400); r++) if (/^hours remaining$/i.test(label(r))) { rem = r; break; }
+    if (!rem) throw new Error("Couldn't find the Hours Remaining row.");
+    const base = {};
     for (let c = 2; c <= Math.min(pf.columnCount, 400); c++) {
       const name = String(hbVal(pf.getRow(1).getCell(c)) ?? "").trim(); if (!name) continue;
-      const h = hbNum(hbVal(pf.getRow(tot).getCell(c))); if (h > 0) clients[hbKey(name)] = Math.round(h * 1000) / 1000;
+      const v = hbVal(pf.getRow(rem).getCell(c)); if (v === "" || v == null || isNaN(Number(v))) continue;
+      base[hbKey(name)] = Math.round(Number(v) * 1000) / 1000;
     }
-    if (!Object.keys(clients).length) throw new Error(`The ${lab} block is empty in that file.`);
-    const rec = { week: wk, clients, from: String(file.name || "").slice(0, 120), at: new Date().toISOString(), by: state.user?.name || "" };
+    if (!Object.keys(base).length) throw new Error("No Hours Remaining numbers in that file.");
+    const rec = { week: wk, base, from: String(file.name || "").slice(0, 120), at: new Date().toISOString(), by: state.user?.name || "" };
     await state.store.saveHbCarry(rec); HBC.data = rec;
     if (HB.data) hbcApply(HB.data);
-    renderHours(); toast(`Carry-over hours saved for ${Object.keys(clients).length} clients`, "var(--s-done)");
+    renderHours(); toast(`Hours left before ${hbDay(wk)} saved for ${Object.keys(base).length} clients`, "var(--s-done)");
   } catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : e?.message || "Couldn't read that file.", "#E2632B"); }
 }
 document.addEventListener("change", (e) => { const el = e.target; if (!(el instanceof Element) || !el.matches("[data-hb-carry]") || !el.files?.[0] || !state.isOwner) return; const f = el.files[0]; el.value = ""; hbcUpload(f); });
