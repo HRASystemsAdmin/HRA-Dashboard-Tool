@@ -10993,7 +10993,8 @@ document.addEventListener("click", (e) => {
 const HB = { data: null, manual: {}, loaded: false, loading: false, f: "active", q: "", imp: null, sort: "status", open: (() => { try { return JSON.parse(localStorage.getItem("hra_hb_open") || "{}"); } catch { return {}; } })() };
 const HB_STOP = new Set(["and", "the", "llc", "inc", "co", "company", "service", "services", "plumbing", "heating", "air", "hvac", "electric", "home", "nexhire", "nexstar", "sons", "mgmnt", "formerly", "conditioning", "cooling", "logistics", "warehouse", "logistoics", "oh", "sewer", "drain", "defense"]);
 const hbTokens = (s) => String(s || "").toLowerCase().replace(/([a-z])\s*&\s*([a-z])\b/g, "$1$2").replace(/&/g, " ").replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean).map((w) => w.length > 3 ? w.replace(/s$/, "") : w).filter((w) => w.length > 1 && !HB_STOP.has(w) && !HB_STOP.has(w + "s"));   // "S&J" → "sj"
-const hbCanSee = () => Boolean(state.user) && state.isSuper && !state.staffOnly && !sjHidden("hoursbank");
+const HB_LEADS = ["hsorge@hunterrecruitment.net", "jbeadles@hunterrecruitment.net"];   // Holly and Jeff run the Scheduler
+const hbCanSee = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || HB_LEADS.includes(lower(state.user.email || "")) || (state.isSuper && !sjHidden("hoursbank")));   // Holly and Jeff always; other super admins only when the Super J switch shows it
 const hbHas = (n) => Number.isFinite(n);
 const hbH = (n) => (n < 0 ? "−" : "") + Math.abs(Math.round(n * 10) / 10).toLocaleString("en-US") + "";
 const hbDay = (iso, y) => { if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return ""; const d = new Date(iso.slice(0, 10) + "T12:00"); return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(y || d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) }); };
