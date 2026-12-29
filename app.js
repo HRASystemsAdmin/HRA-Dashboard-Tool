@@ -11502,7 +11502,7 @@ async function hbsLoadShared(force) {
   try {
     const d = await state.store.getHbSched();
     const pl = d?.plan || {}; HBS.plan = {}; HBS.touched = new Set();
-    for (const [w, m] of Object.entries(pl.weeks || {})) { if (w >= hbsAdd(hbsCur(), -7 * HBS_HIST)) { HBS.plan[w] = m || {}; HBS.touched.add(w); } }
+    for (const [w, m] of Object.entries(pl.weeks || {})) { if (w >= hbsAdd(hbsCur(), -7 * HBS_HIST)) { HBS.plan[w] = hbsRoundWeek(m); HBS.touched.add(w); } }
     HBS.extra = Number(pl.extra) || 0; HBS.availFix = pl.avail && typeof pl.avail === "object" ? { ...pl.avail } : {}; HBS.off = Array.isArray(d?.off?.items) ? d.off.items : [];
     try { const x = await state.store.getHbExtra(); HBS.people = Array.isArray(x?.people?.list) ? x.people.list : null; HBS.peopleAt = x?.people?.updatedAt || ""; HBS.track = x?.track?.weeks || {}; } catch (e) { console.warn("scheduler extra", e?.code || e); HBS.track = HBS.track || {}; }
     HBS.shared = true;
@@ -11559,7 +11559,7 @@ function hbsPtoFor(who, wk) {
 const hbsDaysTxt = (days) => { if (!days.length) return ""; const idx = days.map((x) => x.i); const run = idx.every((v, k) => k === 0 || v === idx[k - 1] + 1); return run && idx.length > 1 ? `${HBS_DAYS[idx[0]]}–${HBS_DAYS[idx[idx.length - 1]]}` : idx.map((i) => HBS_DAYS[i]).join(", "); };
 // This week and next week start from the team on the sheet; weeks added with "+ New week" start empty.
 function hbsWeekPlan(wk) {
-  if (!HBS.plan[wk]) { const p = {}; const empty = wk >= hbsAdd(hbsCur(), 14); for (const c of hbsActive()) { p[c.key] = {}; if (!empty) for (const t of c.team || []) if (t.h) p[c.key][t.who] = t.h; } HBS.plan[wk] = p; }
+  if (!HBS.plan[wk]) { const p = {}; const empty = wk >= hbsAdd(hbsCur(), 14); for (const c of hbsActive()) { p[c.key] = {}; if (!empty) for (const t of c.team || []) if (t.h) p[c.key][t.who] = Math.round(Number(t.h) || 0); } HBS.plan[wk] = p; }
   return HBS.plan[wk];
 }
 const hbsSum = (o) => Object.values(o || {}).reduce((a, h) => a + (Number(h) || 0), 0);
@@ -11719,7 +11719,7 @@ function hbsPeopleView(wk) {
       <div class="hbs-pn"><button type="button" class="hbs-cname" data-hbs-ptog="${esc(c.who)}" aria-expanded="${open}">${svgI('<path d="M9 6l6 6-6 6"/>', 14)}<span>${esc(c.who)}</span></button><small class="hbs-csub">${c.pto ? `Off ${esc(hbsDaysTxt(c.days))} · ${esc(c.days[0]?.type || "PTO")}` : `${by.length} client${by.length === 1 ? "" : "s"}`}</small></div>
       <div class="hbs-cls"><div class="hbs-bar40" data-hbs-pbar="${esc(c.who)}">${by.map((x, i) => `<i style="width:${Math.min(100, (x.h / 40) * 100)}%;background:${HBS_SHADES[i % HBS_SHADES.length]}" title="${esc(hbsClientName(x.ck))}: ${hbH(x.h)} h"></i>`).join("")}${c.pto ? `<b class="is-pto" style="width:${(c.pto / 40) * 100}%" title="PTO ${hbH(c.pto)} h"></b>` : ""}</div>
         <span class="hbs-chipt">${by.slice(0, 3).map((x) => `${esc(hbsClientName(x.ck))} ${hbH(x.h)}`).join(" · ")}${by.length > 3 ? ` · +${by.length - 3}` : ""}</span>
-        ${open ? `<div class="hbs-list hbs-explist">${by.length ? by.map((x) => `<div class="hbs-li hbs-li-p"><span class="hbs-li-n">${esc(hbsClientName(x.ck))}</span><input type="number" min="0" max="60" step="0.5" value="${esc(String(x.h))}" data-hbs-h="${esc(x.ck)}|${esc(c.who)}" aria-label="${esc(c.who)} hours on ${esc(hbsClientName(x.ck))}" /><button type="button" class="hbs-cx" data-hbs-rm="${esc(x.ck)}|${esc(c.who)}" aria-label="Remove" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>`).join("") : `<p class="hbs-asg-empty">No clients this week.</p>`}
+        ${open ? `<div class="hbs-list hbs-explist">${by.length ? by.map((x) => `<div class="hbs-li hbs-li-p"><span class="hbs-li-n">${esc(hbsClientName(x.ck))}</span><input type="number" min="0" max="60" step="1" inputmode="numeric" value="${esc(String(Math.round(Number(x.h) || 0)))}" data-hbs-h="${esc(x.ck)}|${esc(c.who)}" aria-label="${esc(c.who)} hours on ${esc(hbsClientName(x.ck))}" /><button type="button" class="hbs-cx" data-hbs-rm="${esc(x.ck)}|${esc(c.who)}" aria-label="Remove" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>`).join("") : `<p class="hbs-asg-empty">No clients this week.</p>`}
           <select class="hbs-addsel" data-hbs-padd="${esc(c.who)}"><option value="">+ Add a client…</option>${clients.filter((cl) => !(plan[cl.key] && c.who in plan[cl.key])).map((cl) => `<option value="${esc(cl.key)}">${esc(cl.name)}</option>`).join("")}</select></div>` : ""}</div>
       <div class="hbs-tot hbs-r"><b data-hbs-ptot="${esc(c.who)}">${hbH(c.sched)}</b><small>of ${hbH(c.can)} h</small></div>
       <div class="hbs-stc"><span class="hbs-st ${bad ? "is-bad" : c.free <= 2 ? "is-low" : "is-ok"}" data-hbs-pst="${esc(c.who)}">${bad ? `Over by ${hbH(c.sched - c.can)} h` : `${hbH(Math.max(0, c.free))} h free`}</span></div>
@@ -11740,7 +11740,7 @@ function hbsHtml() {
   const row = (r) => { const open = HBS.openC.has(r.ck); const hl = HBS.hl && r.ppl.some((p) => p.who === HBS.hl && p.h > 0); return `<div class="hbs-cr is-${r.st}${open ? " is-exp" : ""}${hl ? " is-hl" : ""}" data-hbs-client="${esc(r.ck)}">
       <div class="hbs-pn"><button type="button" class="hbs-cname" data-hbs-tog="${esc(r.ck)}" aria-expanded="${open}">${svgI('<path d="M9 6l6 6-6 6"/>', 14)}<span>${r.cl ? "" : `<em class="hbs-newtag">New</em>`}${esc(r.name)}</span></button><small class="hbs-csub">${r.cl ? `${hbH(r.before)} h left before this week` : "Not in the sheet yet"}</small></div>
       <div class="hbs-cls">${hbsClientBar(r)}<button type="button" class="hbs-chipsrow" data-hbs-tog="${esc(r.ck)}">${hbsChipsHtml(r)}</button>
-        ${open ? `<div class="hbs-list hbs-explist">${r.ppl.length ? r.ppl.map((p) => `<div class="hbs-li hbs-li-p"><button type="button" class="hbs-li-n hbs-li-btn" data-hbs-asg="${esc(r.ck)}|${esc(p.who)}" title="Edit ${esc(p.who)}">${esc(p.who)}<span data-hbs-ptag="${esc(r.ck)}|${esc(p.who)}">${hbsPersonTag(p)}</span></button><input type="number" min="0" max="60" step="0.5" value="${esc(String(p.h))}" data-hbs-h="${esc(r.ck)}|${esc(p.who)}" aria-label="${esc(p.who)} hours on ${esc(r.name)}" /><button type="button" class="hbs-cx" data-hbs-rm="${esc(r.ck)}|${esc(p.who)}" aria-label="Remove ${esc(p.who)}" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>`).join("") : `<p class="hbs-asg-empty">No one on this client this week.</p>`}
+        ${open ? `<div class="hbs-list hbs-explist">${r.ppl.length ? r.ppl.map((p) => `<div class="hbs-li hbs-li-p"><button type="button" class="hbs-li-n hbs-li-btn" data-hbs-asg="${esc(r.ck)}|${esc(p.who)}" title="Edit ${esc(p.who)}">${esc(p.who)}<span data-hbs-ptag="${esc(r.ck)}|${esc(p.who)}">${hbsPersonTag(p)}</span></button><input type="number" min="0" max="60" step="1" inputmode="numeric" value="${esc(String(Math.round(Number(p.h) || 0)))}" data-hbs-h="${esc(r.ck)}|${esc(p.who)}" aria-label="${esc(p.who)} hours on ${esc(r.name)}" /><button type="button" class="hbs-cx" data-hbs-rm="${esc(r.ck)}|${esc(p.who)}" aria-label="Remove ${esc(p.who)}" title="Remove">${svgI('<path d="M6 6l12 12M18 6L6 18"/>', 12)}</button></div>`).join("") : `<p class="hbs-asg-empty">No one on this client this week.</p>`}
           ${r.cl ? `<button type="button" class="hbs-addl" data-hb-open="${esc(r.ck)}">Client details</button>` : ""}</div>` : ""}</div>
       <div class="hbs-tot hbs-r"><b data-hbs-ctot="${esc(r.ck)}">${r.cl ? hbH(r.after) : hbH(r.planned)}</b><small data-hbs-csm="${esc(r.ck)}">${r.cl ? `left · ${hbH(r.planned)} planned` : "h planned"}</small></div>
       <div class="hbs-stc"><div data-hbs-cst="${esc(r.ck)}">${hbsCStatusHtml(r)}</div><button type="button" class="hbs-asgbtn" data-hbs-asg="${esc(r.ck)}">${svgI('<path d="M12 5v14M5 12h14"/>', 14)}Assign</button></div>
@@ -11807,7 +11807,7 @@ function hbsAsgInfo() {
       <li>${has ? `<b>Already assigned</b> here this week: ${hbH(cur)} h` : team ? `<b>Works on this client</b> in the Schedule Maker (${esc(team.role)}${team.h ? `, ${hbH(team.h)} h this week` : ""})` : `<b>New to this client</b>`}</li>
       <li>${others.length ? `Other clients this week: ${others.map((b) => `${esc(hbsClientName(b.ck))} ${hbH(b.h)} h`).join(" · ")}` : "No other clients this week"}</li>
     </ul>
-    <div class="hbs-asg-row"><label class="hbs-asg-f hbs-asg-hf"><span>Hours for ${esc(r?.name || "this client")}</span><input type="number" id="hbs-asg-h" min="0" max="60" step="0.5" value="${esc(String(sugg))}" /></label>
+    <div class="hbs-asg-row"><label class="hbs-asg-f hbs-asg-hf"><span>Hours for ${esc(r?.name || "this client")}</span><input type="number" id="hbs-asg-h" min="0" max="60" step="1" inputmode="numeric" value="${esc(String(sugg))}" /></label>
       <p class="hbs-asg-warn" id="hbs-asg-warn">${hbsAsgWarn(sugg)}</p></div>
     <div class="hbs-asg-act">${has ? `<button type="button" class="btn btn-ghost hbs-asg-rm" data-hbs-asgrm>Remove from client</button>` : ""}<button type="button" class="btn btn-primary" data-hbs-asgok>${has ? "Update hours" : "Assign"}</button></div>
   </div>`;
@@ -11843,7 +11843,7 @@ document.addEventListener("click", (e) => {
   const pw = t.closest("[data-hbs-pickwho]"); if (pw && HBS.asg) { const sel = $("#hbs-asg-who"); if (sel && [...sel.options].some((o) => o.value === pw.dataset.hbsPickwho)) { sel.value = pw.dataset.hbsPickwho; sel.dispatchEvent(new Event("change", { bubbles: true })); } return; }
   if (!t.closest(".hbs-layer") || !HBS.asg?.who) return;
   const { ck, who } = HBS.asg, plan = hbsWeekPlan(HBS.week);
-  if (t.closest("[data-hbs-asgok]")) { plan[ck] = plan[ck] || {}; plan[ck][who] = Math.max(0, Math.min(60, Number($("#hbs-asg-h")?.value) || 0)); HBS.openC.add(ck); hbsSave(); hbsAsgClose(); hbsRerender(); toast(`${who}: ${hbH(plan[ck][who])} h on ${hbsClientName(ck)}`, "var(--s-done)"); return; }
+  if (t.closest("[data-hbs-asgok]")) { plan[ck] = plan[ck] || {}; plan[ck][who] = Math.max(0, Math.min(60, Math.round(Number($("#hbs-asg-h")?.value) || 0))); HBS.openC.add(ck); hbsSave(); hbsAsgClose(); hbsRerender(); toast(`${who}: ${hbH(plan[ck][who])} h on ${hbsClientName(ck)}`, "var(--s-done)"); return; }
   if (t.closest("[data-hbs-asgrm]")) { if (plan[ck]) delete plan[ck][who]; hbsSave(); hbsAsgClose(); hbsRerender(); toast(`${who} removed from ${hbsClientName(ck)}`, "var(--s-done)"); }
 });
 /* ---------- Time off & holidays: one place to enter PTO and company holidays (shared, real data) ---------- */
@@ -11956,7 +11956,11 @@ document.addEventListener("input", (e) => {
   const el = e.target; if (!(el instanceof Element) || !el.matches("#hb-sched [data-hbs-h]")) return;
   const [ck, who] = el.dataset.hbsH.split("|"); const plan = hbsWeekPlan(HBS.week); plan[ck] = plan[ck] || {};
   if (hbsIsPast(HBS.week)) return;
-  plan[ck][who] = Math.max(0, Math.min(60, Number(el.value) || 0)); hbsSave(); hbsLive();
+  plan[ck][who] = Math.max(0, Math.min(60, Math.round(Number(el.value) || 0))); hbsSave(); hbsLive();
+});
+document.addEventListener("change", (e) => {   // whole hours only: 2.5 becomes 3 as soon as you leave the box
+  const el = e.target; if (!(el instanceof Element) || !el.matches("#hb-sched [data-hbs-h], #hbs-asg-h")) return;
+  const v = Math.max(0, Math.min(60, Math.round(Number(el.value) || 0))); if (String(v) !== el.value) el.value = String(v);
 });
 function hbsAddHours(ck, who) {
   const plan = hbsWeekPlan(HBS.week); plan[ck] = plan[ck] || {}; if (!(who in plan[ck])) plan[ck][who] = 0;
@@ -14598,6 +14602,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#cr-l
      hb_sched/share     { token, on, weeks }   the team link (admins only)
      sched_share/{t}    { on, current, weeks } public while on;  sched_share/{t}/weeks/{wk} = the week's hours
    ===================================================================== */
+function hbsRoundWeek(m) { const o = {}; for (const [ck, ppl] of Object.entries(m || {})) { o[ck] = {}; for (const [who, h] of Object.entries(ppl || {})) o[ck][who] = Math.round(Number(h) || 0); } return o; }   // whole hours only
 const HBS_AVAIL_FIX = {};   // built-in values per week, if ever needed (an admin can also set it with the pencil)
 function hbsAvailFix(wk) { const v = HBS.availFix?.[wk]; if (v === "sheet") return null; if (v != null && v !== "" && !isNaN(Number(v))) return Number(v); return HBS_AVAIL_FIX[wk] ?? null; }
 async function hbsFlush() {
@@ -14621,9 +14626,10 @@ function hbsWatch() {
 function hbsApplyRemote(d) {
   const min = hbsAdd(hbsCur(), -7 * HBS_HIST); let changed = false;
   const remote = d.weeks || {};
-  for (const [w, m] of Object.entries(remote)) {
+  for (let [w, m] of Object.entries(remote)) {
     if (w < min || HBS.dirty?.has(w) || HBS.saving) continue;
     if (!m) { if (HBS.plan[w]) { delete HBS.plan[w]; changed = true; } continue; }
+    m = hbsRoundWeek(m);
     if (JSON.stringify(HBS.plan[w] || null) !== JSON.stringify(m)) { HBS.plan[w] = m; HBS.touched?.add(w); changed = true; }
   }
   if (!HBS.saving && !HBS.dirty?.size) {
