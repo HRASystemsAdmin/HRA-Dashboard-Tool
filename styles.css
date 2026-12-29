@@ -7288,3 +7288,24 @@ button.mo-hit::before { content: ""; position: absolute; left: 50%; top: 50%; wi
 .cr-archnote { margin: -4px 0 10px; color: var(--muted); font-size: 12.5px; }
 @media (max-width: 900px) { .cr-link { flex-wrap: wrap; } .cr-mgr { width: 100%; } .cr-stat { align-items: flex-start; } .cr-whos { align-items: flex-start; } }
 .cr-links { align-items: flex-start; } .cr-link { width: min(860px, 100%); } .cr-link code { max-width: 360px; }
+/* HRA Scheduler: banner layout, available hours, team link (Dec 29) */
+.hb-bal-s { flex-wrap: wrap; align-items: flex-start; row-gap: 10px; }
+.hb-bal-s .hb-bal-dot { margin-top: 5px; }
+.hb-bal-txt { flex: 1; min-width: 0; display: flex !important; flex-direction: column; gap: 3px; }
+.hb-bal-txt b { white-space: nowrap; font-size: 15px; }
+.hb-bal-txt small { line-height: 1.45; }
+.hb-bal-s .hb-trend { flex-basis: 100%; margin-left: 22px; height: 20px; justify-content: flex-start; }
+.hb-bal-c.is-avail span { display: inline-flex; align-items: center; gap: 4px; }
+.hb-avail-ed { border: 0; background: none; color: var(--muted); width: 20px; height: 20px; display: inline-grid; place-items: center; border-radius: 4px; cursor: pointer; opacity: .55; transition: opacity .15s, background .15s; }
+.hb-bal-c.is-avail:hover .hb-avail-ed { opacity: 1; } .hb-avail-ed:hover { background: #EEF3FA; color: var(--navy); }
+.hb-avail-in { width: 100%; max-width: 110px; height: 32px; padding: 0 8px; border: 1px solid var(--navy); border-radius: 6px; font: 600 18px var(--display, var(--body)); color: var(--ink); box-shadow: 0 0 0 3px rgba(0,55,127,.08); }
+.hb-avail-in:focus { outline: 0; }
+.hbt-layer .hbt-card { width: min(720px, 100%); background: #fff; border-radius: 12px; box-shadow: 0 30px 80px -20px rgba(10,30,63,.45); overflow: hidden; transform: translateY(10px) scale(.985); transition: transform .26s cubic-bezier(.2,.8,.2,1); }
+.hbt-layer.is-open .hbt-card { transform: none; }
+.hbt-b { padding: 18px 22px 22px; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
+.hbt-p { margin: 0; color: var(--muted); font-size: 14px; }
+.hbt-link { align-self: stretch; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.hbt-link code { flex: 1; min-width: 0; font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbt-link.is-off .cr-live { color: var(--muted); } .hbt-link.is-off .cr-live i { background: #A9B4C4; animation: none; }
+.hbt-row { align-self: stretch; display: flex; align-items: flex-end; gap: 10px; } .hbt-row .hbo-f { flex: 1; }
+.hbt-note { margin: 0; color: var(--muted); font-size: 12.5px; }

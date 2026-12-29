@@ -212,6 +212,12 @@ function createDemoStore() {
     async getHoursBank() { try { return JSON.parse(localStorage.getItem("hra_demo_hours") || "null") || {}; } catch { return {}; } },
     async getHbSched() { try { return { plan: JSON.parse(localStorage.getItem("hra_demo_hbs_plan") || "null"), off: JSON.parse(localStorage.getItem("hra_demo_hbs_off") || "null") }; } catch { return {}; } },
     async saveHbPlan(d) { localStorage.setItem("hra_demo_hbs_plan", JSON.stringify(d)); },
+    async saveHbWeeks(weeks, meta) { const o = JSON.parse(localStorage.getItem("hra_demo_hbs_plan") || "{}") || {}; o.weeks = o.weeks || {}; for (const [w, m] of Object.entries(weeks)) { if (m) o.weeks[w] = m; else delete o.weeks[w]; } Object.assign(o, meta); localStorage.setItem("hra_demo_hbs_plan", JSON.stringify(o)); },
+    watchHbPlan() { return () => {}; },
+    async getHbShare() { try { return JSON.parse(localStorage.getItem("hra_demo_hbs_share") || "null"); } catch { return null; } },
+    async saveHbShare(d) { localStorage.setItem("hra_demo_hbs_share", JSON.stringify(d)); },
+    async saveSchedShare(t, d, merge) { const k = "hra_demo_sched_share_" + t; const o = merge ? JSON.parse(localStorage.getItem(k) || "{}") : {}; localStorage.setItem(k, JSON.stringify({ ...o, ...d })); },
+    async saveSchedWeek(t, wk, d) { localStorage.setItem("hra_demo_sched_week_" + t + "_" + wk, JSON.stringify(d)); },
     async crGetCfg() { try { return JSON.parse(localStorage.getItem("hra_demo_cr_cfg") || "null"); } catch { return null; } },
     async crSaveCfg(d) { localStorage.setItem("hra_demo_cr_cfg", JSON.stringify(d)); },
     async crSaveShare(t, d, merge) { const k = "hra_demo_cr_share_" + t; const o = merge ? (JSON.parse(localStorage.getItem(k) || "{}")) : {}; localStorage.setItem(k, JSON.stringify({ ...o, ...d })); },
@@ -530,6 +536,17 @@ async function createFirebaseStore() {
       return { plan: a.exists() ? a.data() : null, off: b.exists() ? b.data() : null };
     },
     saveHbPlan(d) { return fsMod.setDoc(fsMod.doc(db, "hb_sched", "plan"), d); },
+    async saveHbWeeks(weeks, meta) {   // one week at a time, so two people editing different weeks (or the same week at different moments) don't overwrite each other
+      const ref = fsMod.doc(db, "hb_sched", "plan"), up = { ...meta };
+      for (const [w, m] of Object.entries(weeks)) up[`weeks.${w}`] = m || fsMod.deleteField();
+      try { await fsMod.updateDoc(ref, up); }
+      catch (e) { if (e?.code !== "not-found") throw e; const ws = {}; for (const [w, m] of Object.entries(weeks)) if (m) ws[w] = m; await fsMod.setDoc(ref, { weeks: ws, ...meta }, { merge: true }); }
+    },
+    watchHbPlan(cb, err) { return fsMod.onSnapshot(fsMod.doc(db, "hb_sched", "plan"), (x) => cb(x.exists() ? x.data() : null, x.metadata.hasPendingWrites), err); },
+    async getHbShare() { const x = await fsMod.getDoc(fsMod.doc(db, "hb_sched", "share")); return x.exists() ? x.data() : null; },
+    saveHbShare(d) { return fsMod.setDoc(fsMod.doc(db, "hb_sched", "share"), d); },
+    saveSchedShare(t, d, merge) { return fsMod.setDoc(fsMod.doc(db, "sched_share", t), d, merge ? { merge: true } : undefined); },
+    saveSchedWeek(t, wk, d) { return fsMod.setDoc(fsMod.doc(db, "sched_share", t, "weeks", wk), d); },
     async crGetCfg() { const x = await fsMod.getDoc(fsMod.doc(db, "cr", "cfg")); return x.exists() ? x.data() : null; },
     crSaveCfg(d) { return fsMod.setDoc(fsMod.doc(db, "cr", "cfg"), d); },
     crSaveShare(t, d, merge) { return fsMod.setDoc(fsMod.doc(db, "cr_share", t), d, merge ? { merge: true } : undefined); },
@@ -10993,8 +11010,7 @@ document.addEventListener("click", (e) => {
 const HB = { data: null, manual: {}, loaded: false, loading: false, f: "active", q: "", imp: null, sort: "status", open: (() => { try { return JSON.parse(localStorage.getItem("hra_hb_open") || "{}"); } catch { return {}; } })() };
 const HB_STOP = new Set(["and", "the", "llc", "inc", "co", "company", "service", "services", "plumbing", "heating", "air", "hvac", "electric", "home", "nexhire", "nexstar", "sons", "mgmnt", "formerly", "conditioning", "cooling", "logistics", "warehouse", "logistoics", "oh", "sewer", "drain", "defense"]);
 const hbTokens = (s) => String(s || "").toLowerCase().replace(/([a-z])\s*&\s*([a-z])\b/g, "$1$2").replace(/&/g, " ").replace(/[^a-z0-9]+/g, " ").split(" ").filter(Boolean).map((w) => w.length > 3 ? w.replace(/s$/, "") : w).filter((w) => w.length > 1 && !HB_STOP.has(w) && !HB_STOP.has(w + "s"));   // "S&J" → "sj"
-const HB_LEADS = ["hsorge@hunterrecruitment.net", "jbeadles@hunterrecruitment.net"];   // Holly and Jeff run the Scheduler
-const hbCanSee = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || HB_LEADS.includes(lower(state.user.email || "")) || (state.isSuper && !sjHidden("hoursbank")));   // Holly and Jeff always; other super admins only when the Super J switch shows it
+const hbCanSee = () => Boolean(state.user) && !state.staffOnly && (state.isOwner || state.isAdmin || state.isSuper);   // every admin (Holly, Jeff and the account managers)
 const hbHas = (n) => Number.isFinite(n);
 const hbH = (n) => (n < 0 ? "−" : "") + Math.abs(Math.round(n * 10) / 10).toLocaleString("en-US") + "";
 const hbDay = (iso, y) => { if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return ""; const d = new Date(iso.slice(0, 10) + "T12:00"); return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(y || d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) }); };
@@ -11146,7 +11162,7 @@ function renderHours() {
   const root = $("#hb-root"); if (!root) return;
   const D = HB.data;
   const head = `<header class="sd-head"><div><h1 class="hero-title">HRA Scheduler</h1></div>
-    ${D && !HB.imp ? `<div class="hb-headr"><button type="button" class="btn btn-ghost hb-svbtn" data-sv-open>${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 16)}Simple view</button><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hbo-open>${svgI('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M9 14.5h2M13 14.5h2M9 17.5h2"/>', 16)}Time off &amp; holidays</button>${state.isOwner ? `<label class="btn btn-ghost hb-emp" title="${HBS.people ? `${HBS.people.length} people · ${esc(hbDay(HBS.peopleAt, true))}` : "Not uploaded yet"}">${svgI('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 19a5 5 0 0 0-3-4.6"/>', 16)}Employee list${HBS.people ? `<em>${HBS.people.length}</em>` : ""}<input type="file" accept=".xlsx" data-hb-emp hidden /></label>` : ""}</div>` : ""}</header>`;
+    ${D && !HB.imp ? `<div class="hb-headr"><button type="button" class="btn btn-ghost hb-teambtn" data-hbt-open>${svgI('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', 16)}Team link</button><button type="button" class="btn btn-ghost hb-svbtn" data-sv-open>${svgI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', 16)}Simple view</button><span class="sd-upd">${svgI('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', 14)}Week of ${esc(hbDay(D.week))} · ${D.source === "live" ? `synced ${esc(hbAgo(D.importedAt))}${D.fileModified ? ` · file edited ${esc(hbAgo(D.fileModified))}` : ""}` : `updated ${esc(hbDay((D.importedAt || "").slice(0, 10)))}`}</span><button type="button" class="btn btn-primary hb-syncbtn" data-hb-sync>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 16)}<span class="btn-text">Sync now</span><span class="spinner" aria-hidden="true"></span></button><button type="button" class="btn btn-ghost" data-hbo-open>${svgI('<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M9 14.5h2M13 14.5h2M9 17.5h2"/>', 16)}Time off &amp; holidays</button>${state.isOwner ? `<label class="btn btn-ghost hb-emp" title="${HBS.people ? `${HBS.people.length} people · ${esc(hbDay(HBS.peopleAt, true))}` : "Not uploaded yet"}">${svgI('<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 19a5 5 0 0 0-3-4.6"/>', 16)}Employee list${HBS.people ? `<em>${HBS.people.length}</em>` : ""}<input type="file" accept=".xlsx" data-hb-emp hidden /></label>` : ""}</div>` : ""}</header>`;
   if (HB.loading) { root.innerHTML = `<div class="sd hb">${head}<p class="sd-empty">Loading…</p></div>`; return; }
   if (HB.liveSetup && !state.isOwner) HB.liveSetup = false;   // the setup (IDs and link) is for the Super J admin only
   if (HB.liveSetup) { root.innerHTML = `<div class="sd hb">${head}${hbLiveSetupHtml()}</div>`; return; }
@@ -11197,15 +11213,17 @@ function hbsBalance(wk) {
   let avail, notUsed;
   if (sheet) { avail = D.staff.avail ?? 0; notUsed = D.staff.notUsed ?? 0; total = D.staff.total ?? total; }
   else { avail = 0; notUsed = 0; for (const who of crew) { const tr = hbsTrainFor(who), pto = hbsPtoFor(who, wk).h; avail += Math.max(0, 40 - tr - pto); notUsed += Math.min(40, tr + pto); } }
-  const remain = sheet && D.staff.remain != null ? D.staff.remain : avail - need;
-  return { wk, sheet: Boolean(sheet), avail: r1(avail), need: r1(need), remain: r1(remain), notUsed: r1(notUsed), total: r1(total), pct: avail ? Math.round((total / avail) * 100) : 0, split };
+  let fixA = null; try { fixA = hbsAvailFix(wk); } catch {}
+  if (fixA != null) avail = fixA;
+  const remain = fixA == null && sheet && D.staff.remain != null ? D.staff.remain : avail - need;
+  return { wk, sheet: Boolean(sheet), fixed: fixA != null, avail: r1(avail), need: r1(need), remain: r1(remain), notUsed: r1(notUsed), total: r1(total), pct: avail ? Math.round((total / avail) * 100) : 0, split };
 }
 const hbsBalState = (b) => b.remain < 0 ? "bad" : b.remain < b.need * 0.1 ? "warn" : "good";   // goal: at least 10% more staff hours than needed
 function hbBalHtml() {
   const wk = HBS.week || hbsCur(), b = hbsBalance(wk); if (!b) return "";
   if (b.none) return `<div class="hb-bal-in is-none"><div class="hb-bal-s"><span class="hb-bal-dot"></span><span><b>No staffing numbers saved for this week</b><small>Week of ${esc(hbDay(wk))} · tracking started Dec 23, 2026</small></span></div></div>`;
   const st = hbsBalState(b), pctNeed = b.need ? Math.round((b.remain / b.need) * 100) : 0;
-  const msg = b.remain < 0 ? `Not enough staff hours · short ${hbH(-b.remain)} h` : st === "warn" ? `Tight · only ${hbH(b.remain)} h to spare (${pctNeed}%)` : `Enough staff · ${hbH(b.remain)} h to spare (${pctNeed}%)`;
+  const msg = b.remain < 0 ? `Short ${hbH(-b.remain)} staff hours` : st === "warn" ? `Tight · ${hbH(b.remain)} h to spare` : `Enough staff · ${hbH(b.remain)} h to spare`;
   const sgn = (x) => (x > 0 ? "+" : "") + hbH(x);
   const cell = (l, v, cls = "") => `<div class="hb-bal-c${cls}"><b>${v}</b><span>${l}</span></div>`;
   const order = [...HBS_GROUPS.map((g) => g[1]), "Other"], split = Object.entries(b.split || {}).filter(([, h]) => h > 0).sort((x, y) => order.indexOf(x[0]) - order.indexOf(y[0]));
@@ -11214,9 +11232,9 @@ function hbBalHtml() {
   const tmax = Math.max(1, ...tv.map((t) => Math.abs(t.remain || 0)));
   const trend = tv.length >= 2 ? `<span class="hb-trend" title="Remaining need, last ${tv.length} weeks">${tv.map((t, i) => `<i class="is-${hbsBalState(t)}" style="height:${Math.max(10, (Math.abs(t.remain || 0) / tmax) * 100)}%" title="${esc(hbDay(tw[i]))}: ${sgn(t.remain || 0)} h"></i>`).join("")}</span>` : "";
   return `<div class="hb-bal-in is-${st}">
-      <div class="hb-bal-s"><span class="hb-bal-dot"></span><span><b>${esc(msg)}</b><small>Week of ${esc(hbDay(b.wk))}${b.past ? " · saved" : b.sheet ? " · from the Schedule Maker" : " · from the Scheduler plan"} · goal 10%+</small></span>${trend}</div>
+      <div class="hb-bal-s"><span class="hb-bal-dot"></span><span class="hb-bal-txt"><b>${esc(msg)}</b><small>Week of ${esc(hbDay(b.wk))}${b.past ? " · saved" : b.fixed ? " · available hours set by hand" : b.sheet ? " · Schedule Maker" : " · Scheduler plan"} · goal 10%+${b.remain >= 0 && b.need ? ` · ${pctNeed}%` : ""}</small></span>${trend}</div>
       <div class="hb-bal-g">
-        ${cell("Available staff hours", hbH(b.avail), b.avail < b.need ? " is-bad" : " is-good")}
+        <div class="hb-bal-c is-avail${b.avail < b.need ? " is-bad" : " is-good"}"><b>${HBS.availEdit === b.wk && !b.past ? `<input class="hb-avail-in" type="number" min="0" step="0.5" value="${b.avail}" data-hb-availin aria-label="Available staff hours" />` : hbH(b.avail)}</b><span>Available staff hours${b.fixed ? " · set" : ""}${b.past ? "" : `<button type="button" class="hb-avail-ed" data-hb-availed title="Change the available hours for this week" aria-label="Change available hours">${svgI('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 12)}</button>`}</span></div>
         ${cell("Hours needing scheduled", hbH(b.need))}
         ${cell("Remaining need (+/−)", sgn(b.remain), ` is-${st} is-key`)}
         ${cell("Available hours assigned", `${b.pct}%`)}
@@ -11480,24 +11498,21 @@ async function hbsLoadShared(force) {
     const d = await state.store.getHbSched();
     const pl = d?.plan || {}; HBS.plan = {}; HBS.touched = new Set();
     for (const [w, m] of Object.entries(pl.weeks || {})) { if (w >= hbsAdd(hbsCur(), -7 * HBS_HIST)) { HBS.plan[w] = m || {}; HBS.touched.add(w); } }
-    HBS.extra = Number(pl.extra) || 0; HBS.off = Array.isArray(d?.off?.items) ? d.off.items : [];
+    HBS.extra = Number(pl.extra) || 0; HBS.availFix = pl.avail && typeof pl.avail === "object" ? { ...pl.avail } : {}; HBS.off = Array.isArray(d?.off?.items) ? d.off.items : [];
     try { const x = await state.store.getHbExtra(); HBS.people = Array.isArray(x?.people?.list) ? x.people.list : null; HBS.peopleAt = x?.people?.updatedAt || ""; HBS.track = x?.track?.weeks || {}; } catch (e) { console.warn("scheduler extra", e?.code || e); HBS.track = HBS.track || {}; }
     HBS.shared = true;
   } catch (e) { console.warn("scheduler plan", e?.code || e); HBS.plan = HBS.plan || {}; HBS.off = HBS.off || []; HBS.shared = true; if (e?.code === "permission-denied") toast("The Scheduler can't load the shared plan. Publish the latest firestore.rules.", "#E2632B"); }
   HBS.sharedLoading = false;
   if (currentTool === "hours") renderHours();
   hbsTrackSave();
+  try { hbsWatch(); hbtLoad(); hbtAutoPublish(); } catch (e) { console.warn(e); }
 }
 let hbsSaveT = 0;
 function hbsSave() {
   HBS.touched = HBS.touched || new Set(); HBS.touched.add(HBS.week);
+  HBS.dirty = HBS.dirty || new Set(); HBS.dirty.add(HBS.week);
   clearTimeout(hbsSaveT);
-  hbsSaveT = setTimeout(async () => {
-    const weeks = {}; const min = hbsAdd(hbsCur(), -7 * HBS_HIST);
-    for (const w of HBS.touched) if (w >= min && HBS.plan[w]) weeks[w] = HBS.plan[w];
-    try { await state.store.saveHbPlan({ weeks, extra: Number(HBS.extra) || 0, updatedAt: new Date().toISOString(), by: state.user?.name || "" }); }
-    catch (e) { console.error(e); toast(e?.code === "permission-denied" ? "The plan didn't save. Publish the latest firestore.rules." : "The plan didn't save. Check your connection.", "#E2632B"); }
-  }, 700);
+  hbsSaveT = setTimeout(() => { try { hbsFlush(); } catch (e) { console.error(e); } }, 700);
   hbBalRefresh();
 }
 const hbsActive = () => HB.data.clients.filter((c) => c.active && !c.paused);
@@ -11572,7 +11587,7 @@ async function hbsEnsurePods() {
   SV.podsLoading = true;
   try { const d = await state.store.getPods(); SV.setup = d?.setup || null; SV.links = d?.links?.map || SV.links || {}; if (!SV.contracts) SV.contracts = d?.contracts || null; } catch (e) { console.warn("pods", e?.code || e); }
   if (!PL.assign) await amLoadMoves();
-  if (!(SV.setup?.pods?.length) && !PL.ams.length) {   // no saved pods: one per account manager, from the Client Pipeline
+  if (!PL.ams.length) {   // the pods' clients come from the Client Pipeline, so load it quietly if it hasn't run yet
     const mine = !PL.started; if (mine) startPipeline();
     for (let i = 0; i < 60 && !PL.ams.length; i++) await new Promise((r) => setTimeout(r, 250));
     if (mine && currentTool !== "am" && !SV.open) pausePipeline();
@@ -11967,7 +11982,7 @@ document.addEventListener("click", (e) => {
   const rm = t.closest("[data-hbs-rm]"); if (rm) { e.preventDefault(); const [ck, who] = rm.dataset.hbsRm.split("|"); const plan = hbsWeekPlan(HBS.week); if (plan[ck]) { delete plan[ck][who]; if (!Object.keys(plan[ck]).length && ck.startsWith("new:")) delete plan[ck]; } hbsSave(); hbsRerender(); return; }
   const wk = t.closest("[data-hbs-wk]"); if (wk) { const n = hbsAdd(HBS.week, Number(wk.dataset.hbsWk)); if (hbsAllWeeks().includes(n)) { HBS.week = n; hbsRerender(); hbBalRefresh(); } return; }
   if (t.closest("[data-hbs-wkadd]")) { HBS.extra = (Number(HBS.extra) || 0) + 1; const w = hbsWeeks(); HBS.week = w[w.length - 1]; hbsSave(); hbsRerender(); hbBalRefresh(); return; }
-  if (t.closest("[data-hbs-wkdel]")) { const w = hbsWeeks(), last = w[w.length - 1]; HBS.extra = Math.max(0, (Number(HBS.extra) || 0) - 1); delete HBS.plan[last]; HBS.touched?.delete(last); if (HBS.week === last) HBS.week = w[w.length - 2]; hbsSave(); hbsRerender(); hbBalRefresh(); return; }
+  if (t.closest("[data-hbs-wkdel]")) { const w = hbsWeeks(), last = w[w.length - 1]; HBS.extra = Math.max(0, (Number(HBS.extra) || 0) - 1); delete HBS.plan[last]; HBS.touched?.delete(last); (HBS.dirty ||= new Set()).add(last); if (HBS.week === last) HBS.week = w[w.length - 2]; hbsSave(); hbsRerender(); hbBalRefresh(); return; }
   const go = t.closest("[data-hbs-goto]"); if (go) { HBS.week = go.dataset.hbsGoto; hbsRerender(); hbBalRefresh(); return; }
 });
 
@@ -14571,3 +14586,134 @@ document.addEventListener("dragover", (e) => { const d = e.target instanceof Ele
 document.addEventListener("dragleave", (e) => { const d = e.target instanceof Element && e.target.closest("[data-cr-drop]"); if (d) d.classList.remove("is-over"); });
 document.addEventListener("drop", (e) => { const d = e.target instanceof Element && e.target.closest("[data-cr-drop]"); if (!d) return; e.preventDefault(); d.classList.remove("is-over"); if (e.dataTransfer?.files?.length) crAddFiles([...e.dataTransfer.files]); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#cr-layer") && !CR.saving) { e.stopImmediatePropagation(); crLayerClose(); } }, true);
+
+/* =====================================================================
+   HRA Scheduler (Dec 29): available-hours fix, live plan between admins, team schedule link.
+     hb_sched/plan      weeks.{wk} saved one week at a time, so two people can work at once
+     hb_sched/share     { token, on, weeks }   the team link (admins only)
+     sched_share/{t}    { on, current, weeks } public while on;  sched_share/{t}/weeks/{wk} = the week's hours
+   ===================================================================== */
+const HBS_AVAIL_FIX = { "2026-12-28": 657 };   // Available Staff Hours from the Dec 24 copy ("before the change") of the Schedule Maker
+function hbsAvailFix(wk) { const v = HBS.availFix?.[wk]; if (v === "sheet") return null; if (v != null && v !== "" && !isNaN(Number(v))) return Number(v); return HBS_AVAIL_FIX[wk] ?? null; }
+async function hbsFlush() {
+  const ws = [...(HBS.dirty || [])]; HBS.dirty = new Set();
+  const weeks = {}; const min = hbsAdd(hbsCur(), -7 * HBS_HIST);
+  for (const w of ws) if (w >= min) weeks[w] = HBS.plan[w] || null;   // null = the week was removed
+  HBS.saving = (HBS.saving || 0) + 1;
+  try {
+    await state.store.saveHbWeeks(weeks, { extra: Number(HBS.extra) || 0, avail: HBS.availFix || {}, updatedAt: new Date().toISOString(), by: state.user?.name || "", byEmail: lower(state.user?.email || "") });
+    hbtPublish(Object.keys(weeks).filter((w) => weeks[w]));
+  } catch (e) {
+    console.error(e); ws.forEach((w) => HBS.dirty.add(w));
+    toast(e?.code === "permission-denied" ? "The plan didn't save. Publish the latest firestore.rules." : "The plan didn't save. Check your connection.", "#E2632B");
+  }
+  HBS.saving--;
+}
+function hbsWatch() {
+  if (HBS.unwatch || !state.store.watchHbPlan) return;
+  HBS.unwatch = state.store.watchHbPlan((d, pending) => { if (!pending && d) hbsApplyRemote(d); }, (e) => console.warn("scheduler live", e?.code || e));
+}
+function hbsApplyRemote(d) {
+  const min = hbsAdd(hbsCur(), -7 * HBS_HIST); let changed = false;
+  const remote = d.weeks || {};
+  for (const [w, m] of Object.entries(remote)) {
+    if (w < min || HBS.dirty?.has(w) || HBS.saving) continue;
+    if (!m) { if (HBS.plan[w]) { delete HBS.plan[w]; changed = true; } continue; }
+    if (JSON.stringify(HBS.plan[w] || null) !== JSON.stringify(m)) { HBS.plan[w] = m; HBS.touched?.add(w); changed = true; }
+  }
+  if (!HBS.saving && !HBS.dirty?.size) {
+    if (d.avail && JSON.stringify(d.avail) !== JSON.stringify(HBS.availFix || {})) { HBS.availFix = { ...d.avail }; changed = true; }
+    if ((Number(d.extra) || 0) !== (Number(HBS.extra) || 0)) { HBS.extra = Number(d.extra) || 0; changed = true; }
+  }
+  if (!changed) return;
+  if (d.byEmail && d.byEmail !== lower(state.user?.email || "") && Date.now() - (HBS.toastAt || 0) > 20000) { HBS.toastAt = Date.now(); toast(`${d.by || "Someone"} updated the schedule`, "var(--s-done)"); }
+  if (currentTool !== "hours") return;
+  const a = document.activeElement;
+  if (a && a.closest?.("#hb-sched, #hb-bal") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { HBS.pendingRender = true; return; }
+  hbsRerender(); hbBalRefresh();
+}
+document.addEventListener("focusout", () => { if (!HBS.pendingRender) return; setTimeout(() => { const a = document.activeElement; if (a && a.closest?.("#hb-sched, #hb-bal") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return; HBS.pendingRender = false; if (currentTool === "hours") { hbsRerender(); hbBalRefresh(); } }, 60); });
+
+/* --- Available staff hours: set by hand for a week (empty = back to the Schedule Maker) --- */
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  if (t.closest("[data-hb-availed]")) { HBS.availEdit = HBS.week || hbsCur(); hbBalRefresh(); setTimeout(() => { const i = $("[data-hb-availin]"); i?.focus(); i?.select(); }, 30); }
+});
+function hbsAvailSave(el) {
+  const wk = HBS.availEdit; if (!wk) return; HBS.availEdit = "";
+  const raw = String(el.value || "").trim(); HBS.availFix = { ...(HBS.availFix || {}) };
+  HBS.availFix[wk] = raw === "" ? "sheet" : Math.max(0, Math.round(Number(raw) * 10) / 10);
+  HBS.dirty = HBS.dirty || new Set(); clearTimeout(hbsSaveT); hbsSaveT = setTimeout(hbsFlush, 300);
+  hbBalRefresh(); toast(raw === "" ? "Available hours: back to the Schedule Maker" : `Available hours set to ${hbH(Number(raw))}`, "var(--s-done)");
+}
+document.addEventListener("keydown", (e) => { const el = e.target instanceof Element && e.target.closest("[data-hb-availin]"); if (!el) return; if (e.key === "Enter") { e.preventDefault(); hbsAvailSave(el); } if (e.key === "Escape") { HBS.availEdit = ""; hbBalRefresh(); } });
+document.addEventListener("focusout", (e) => { const el = e.target instanceof Element && e.target.closest("[data-hb-availin]"); if (el && HBS.availEdit) hbsAvailSave(el); });
+
+/* --- Team schedule link --- */
+const HBT = { cfg: null, loading: false, auto: false, busy: false };
+function hbtLink(t, wk) { return new URL(`team/?c=${encodeURIComponent(t)}${wk ? `&w=${wk}` : ""}`, location.href.replace(/[#?].*$/, "").replace(/[^/]*$/, "")).href; }
+async function hbtLoad() {
+  if (HBT.cfg || HBT.loading || !hbCanSee()) return; HBT.loading = true;
+  try { HBT.cfg = (await state.store.getHbShare()) || {}; } catch (e) { console.warn("team link", e?.code || e); HBT.cfg = {}; }
+  HBT.loading = false; hbtAutoPublish(); if ($("#hbt-layer")) hbtDraw();
+}
+function hbsSnapshot(wk) {
+  const plan = hbsWeekPlan(wk), cap = hbsCapacity(wk);
+  const keys = [...hbsActive().map((c) => c.key), ...Object.keys(plan).filter((k) => k.startsWith("new:"))];
+  const clients = keys.map((ck) => {
+    const cl = ck.startsWith("new:") ? null : HB.data.clients.find((c) => c.key === ck), team = cl?.team || [];
+    const dir = team.find((t) => /director/i.test(t.role))?.who || "";
+    const people = Object.entries(plan[ck] || {}).map(([who, h]) => ({ who, h: Math.round((Number(h) || 0) * 100) / 100, role: team.find((t) => t.who === who && !/director/i.test(t.role))?.role || "" })).filter((p) => p.h > 0);
+    return { name: hbsClientName(ck), dir, people, total: Math.round(people.reduce((a, p) => a + p.h, 0) * 100) / 100 };
+  }).filter((c) => c.people.length).sort((a, b) => a.name.localeCompare(b.name));
+  const pto = [...cap.values()].filter((c) => c.pto > 0).map((c) => ({ who: c.who, h: c.pto })).sort((a, b) => a.who.localeCompare(b.who));
+  const total = Math.round(clients.reduce((a, c) => a + c.total, 0) * 10) / 10;
+  return { wk, label: hbDay(wk), clients, pto, total, people: new Set(clients.flatMap((c) => c.people.map((p) => p.who))).size, updatedAt: new Date().toISOString(), by: state.user?.name || "" };
+}
+async function hbtPublish(weeks) {
+  const c = HBT.cfg; if (!c?.token || c.on === false || !HB.data || !weeks?.length) return;
+  const cur = hbsCur(), min = hbsAdd(cur, -7 * HBS_HIST), max = hbsAdd(cur, 14);
+  const ok = [];
+  for (const wk of weeks) { if (wk < min || wk > max) continue; try { await state.store.saveSchedWeek(c.token, wk, hbsSnapshot(wk)); ok.push(wk); } catch (e) { console.warn("team link publish", e?.code || e); } }
+  if (!ok.length) return;
+  c.weeks = [...new Set([...(c.weeks || []), ...ok])].filter((w) => w >= min && w <= max).sort();
+  try { await state.store.saveSchedShare(c.token, { on: true, current: cur, weeks: c.weeks, updatedAt: new Date().toISOString(), by: state.user?.name || "" }, true); await state.store.saveHbShare(c); } catch (e) { console.warn("team link", e?.code || e); }
+  if ($("#hbt-layer")) hbtDraw();
+}
+function hbtAutoPublish() { if (HBT.auto || !HBT.cfg?.token || HBT.cfg.on === false || !HB.data || !HBS.shared) return; HBT.auto = true; hbtPublish([hbsCur(), hbsAdd(hbsCur(), 7)]); }
+function hbtDraw() {
+  const c = HBT.cfg || {}, l = $("#hbt-layer"); if (!l) return;
+  const x = svgI('<path d="M6 6l12 12M18 6L6 18"/>', 18);
+  const past = (c.weeks || []).filter((w) => w < hbsCur()).reverse();
+  l.innerHTML = `<div class="hbt-card" role="dialog" aria-modal="true" aria-labelledby="hbt-t">
+    <header class="hbo-h"><div><h2 id="hbt-t">Team schedule link</h2><small>The team opens it without signing in. It updates as you change hours here.</small></div><button type="button" class="hbo-x" data-hbt-close aria-label="Close">${x}</button></header>
+    <div class="hbt-b">${!c.token ? `<p class="hbt-p">Create one private link for the team. Anyone with it sees this week's scheduled hours, read only.</p><button type="button" class="btn btn-primary" data-hbt-create${HBT.busy ? " disabled" : ""}>Create team link</button>`
+      : `<div class="hbt-link${c.on === false ? " is-off" : ""}"><span class="cr-live"><i></i>${c.on === false ? "Off" : "Live"}</span><code>${esc(hbtLink(c.token).replace(/^https?:\/\//, ""))}</code>
+          <button type="button" class="sdx-btn" data-hbt-copy>${svgI('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>', 14)}Copy</button>
+          <a class="sdx-btn is-ghost" href="${esc(hbtLink(c.token))}" target="_blank" rel="noopener">${svgI('<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>', 14)}Open</a>
+          <button type="button" class="sdx-btn is-ghost" data-hbt-onoff>${c.on === false ? "Turn on" : "Turn off"}</button></div>
+        <div class="hbt-row"><label class="hbo-f"><span>Past weeks</span><select class="pf-in" data-hbt-past>${past.length ? `<option value="">Pick a week…</option>${past.map((w) => `<option value="${w}">Week of ${esc(hbDay(w))}</option>`).join("")}` : `<option value="">No past weeks yet</option>`}</select></label>
+          <button type="button" class="sdx-btn is-ghost" data-hbt-pub${HBT.busy ? " disabled" : ""}>${svgI('<path d="M20 11a8 8 0 0 0-14.7-4.4M4 4v4h4M4 13a8 8 0 0 0 14.7 4.4M20 20v-4h-4"/>', 14)}Publish now</button></div>
+        <p class="hbt-note">This week and next week publish by themselves whenever someone changes hours in the Scheduler.</p>`}</div></div>`;
+}
+function hbtOpen() { let l = $("#hbt-layer"); if (!l) { l = document.createElement("div"); l.id = "hbt-layer"; l.className = "sdxp-layer hbt-layer"; document.body.appendChild(l); requestAnimationFrame(() => l.classList.add("is-open")); } hbtDraw(); if (!HBT.cfg) hbtLoad(); }
+function hbtClose() { const l = $("#hbt-layer"); if (!l) return; l.classList.remove("is-open"); setTimeout(() => l.remove(), 220); }
+document.addEventListener("click", async (e) => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return;
+  if (t.closest("[data-hbt-open]")) { hbtOpen(); return; }
+  if (!t.closest("#hbt-layer")) return;
+  if (t.id === "hbt-layer" || t.closest("[data-hbt-close]")) { hbtClose(); return; }
+  const c = HBT.cfg || {};
+  if (t.closest("[data-hbt-create]")) {
+    if (!HB.data) { toast("Sync the Schedule Maker first.", "#E2632B"); return; }
+    HBT.busy = true; hbtDraw(); const token = crToken();
+    try { await state.store.saveSchedShare(token, { on: true, current: hbsCur(), weeks: [], createdAt: new Date().toISOString(), by: state.user?.name || "" }); HBT.cfg = { token, on: true, weeks: [] }; await state.store.saveHbShare(HBT.cfg); await hbtPublish([hbsCur(), hbsAdd(hbsCur(), 7)]); toast("Team link created", "var(--s-done)"); }
+    catch (err) { console.error(err); toast(err?.code === "permission-denied" ? "Blocked. Publish the latest firestore.rules." : "That didn't save.", "#E2632B"); }
+    HBT.busy = false; hbtDraw(); return;
+  }
+  if (t.closest("[data-hbt-copy]")) { try { await navigator.clipboard.writeText(hbtLink(c.token)); toast("Link copied", "var(--s-done)"); } catch { prompt("Copy the link:", hbtLink(c.token)); } return; }
+  if (t.closest("[data-hbt-onoff]")) { const on = c.on === false; try { await state.store.saveSchedShare(c.token, { on }, true); c.on = on; await state.store.saveHbShare(c); toast(on ? "Team link is on" : "Team link is off", "var(--s-done)"); if (on) hbtPublish([hbsCur(), hbsAdd(hbsCur(), 7)]); } catch (err) { console.error(err); toast("That didn't save.", "#E2632B"); } hbtDraw(); return; }
+  if (t.closest("[data-hbt-pub]")) { HBT.busy = true; hbtDraw(); await hbtPublish([hbsCur(), hbsAdd(hbsCur(), 7)]); HBT.busy = false; hbtDraw(); toast("Published", "var(--s-done)"); }
+});
+document.addEventListener("change", (e) => { const el = e.target instanceof Element && e.target.closest("[data-hbt-past]"); if (!el || !el.value || !HBT.cfg?.token) return; window.open(hbtLink(HBT.cfg.token, el.value), "_blank", "noopener"); el.value = ""; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#hbt-layer")) { e.stopImmediatePropagation(); hbtClose(); } }, true);
