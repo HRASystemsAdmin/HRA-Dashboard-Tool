@@ -7378,3 +7378,8 @@ button.mo-hit::before { content: ""; position: absolute; left: 50%; top: 50%; wi
 .hbs-wkpin svg { transition: transform .2s; }
 @media (hover: none) { .hbs-wkpin { opacity: .8; } }
 .hbs-wkpin { top: 3px; right: 4px; width: 22px; height: 22px; } .hbs-wkc .hbs-wkb small { padding-right: 18px; }
+/* pin: keep the icon centered in its hover box (Dec 31c) */
+.hbs-wkpin { display: grid; place-items: center; padding: 0; line-height: 0; transform: none !important; }
+.hbs-wkpin svg { display: block; margin: 0; }
+.hbs-wkc.is-pinned .hbs-wkpin svg { transform: rotate(35deg); }
+.hbs-wkpin, .hbs-wkpin.mo-hit { padding: 0 !important; width: 24px; height: 24px; }
