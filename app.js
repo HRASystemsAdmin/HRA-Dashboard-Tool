@@ -14674,7 +14674,7 @@ document.addEventListener("focusout", (e) => { const el = e.target instanceof El
        and can approve a week so its hours freeze (here and on the team page) until someone clicks the pencil. --- */
 const HBT = { cfg: null, loading: false, busy: false, wk: "" };
 const HBT_LEADS = ["hsorge@hunterrecruitment.net", "jbeadles@hunterrecruitment.net"];
-const hbtLead = () => state.isOwner || HBT_LEADS.includes(lower(state.user?.email || ""));
+const hbtLead = () => state.isOwner || state.isAdmin || state.isSuper;   // admins (Holly, Jeff…) publish, approve and unlock; members only see the link
 const hbsApproved = (wk) => (HBS.approved || {})[wk] || null;
 function hbtLink(t) { return new URL(`team/?c=${encodeURIComponent(t)}`, location.href.replace(/[#?].*$/, "").replace(/[^/]*$/, "")).href; }
 async function hbtLoad() {
