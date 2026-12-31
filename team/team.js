@@ -14,7 +14,7 @@ const svg = (p, s = 16) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" 
 const h = (n) => { const x = Math.round((Number(n) || 0) * 100) / 100; return Number.isInteger(x) ? String(x) : x.toFixed(x * 10 % 1 ? 2 : 1); };
 const params = new URLSearchParams(location.search);
 const token = (params.get("c") || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 64);
-const pinned = (params.get("w") || "").replace(/[^0-9-]/g, "").slice(0, 10);
+const pinned = "";   // the team always sees the week Holly or Jeff published
 const S = { share: null, wk: "", data: null, view: "client", q: "", prev: new Map(), unsubWeek: null, first: true };
 let fs, db;
 
@@ -41,7 +41,7 @@ async function start() {
       if (!d.exists() || d.data().on !== true) return inactive();
       S.share = d.data();
       const wk = pinned || S.share.current || "";
-      if (!wk) return gate("No schedule yet", "The schedule for this week hasn't been published yet.");
+      if (!wk) return gate("No schedule yet", "The schedule hasn't been published yet. Please check back soon.");
       if (wk !== S.wk) watchWeek(wk);
     }, () => inactive());
   } catch (e) { console.error(e); gate("We couldn't load the schedule", "Please check your connection and refresh the page."); }
@@ -68,7 +68,7 @@ function colOf(role) {
 const ago = (iso) => { if (!iso) return ""; const m = (Date.now() - Date.parse(iso)) / 60000; if (m < 1) return "just now"; if (m < 60) return `${Math.round(m)} min ago`; if (m < 1440) return `${Math.round(m / 60)} h ago`; return dayLabel(iso.slice(0, 10)); };
 function render() {
   const D = S.data || { clients: [], pto: [] }, q = S.q.trim().toLowerCase();
-  const isPast = S.share?.current && S.wk < S.share.current;
+  const isPast = false;
   const app = $("#app"), first = !app.querySelector("table");
   const fa = document.activeElement?.id, pos = document.activeElement?.selectionStart;
   const sig = new Map((D.clients || []).map((c) => [c.name, JSON.stringify(c.people)]));
@@ -85,7 +85,7 @@ function render() {
   const cell = (list) => list.length ? list.map((p) => `<div class="who${q && p.who.toLowerCase().includes(q) ? " is-hit" : ""}"><span>${esc(p.who)}</span>${p.h ? `<em>${h(p.h)}</em>` : ""}</div>`).join("") : `<span class="dash">—</span>`;
   app.innerHTML = `<header class="top"><div class="top-in"><img src="../assets/logo.png" alt="Hunter Recruitment Advisors" /><span class="top-sep"></span><span class="top-for"><small>Team</small><b>Weekly Recruiting Schedule</b></span><span class="top-live"><i></i><span>Live</span></span></div></header>
   <main class="wrap">
-    <section class="hero"><div><h1>Week of ${esc(dayLabel(S.wk))}${isPast ? `<span class="past">Past week</span>` : ""}</h1>
+    <section class="hero"><div><h1>Week of ${esc(dayLabel(S.wk))}${D.approved ? `<span class="appr">✓ Final</span>` : ""}</h1>
       <p class="sub"><span><b>${h(D.total)}</b> hours scheduled</span><span><b>${(D.clients || []).length}</b> clients</span>${D.updatedAt ? `<span>Updated ${esc(ago(D.updatedAt))}${D.by ? ` by ${esc(D.by)}` : ""}</span>` : ""}</p></div>
       <label class="search">${svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>')}<input id="q" type="search" placeholder="Find a client or a name…" value="${esc(S.q)}" autocomplete="off" aria-label="Search" /></label></section>
     <div class="layout">
