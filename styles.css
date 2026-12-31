@@ -7367,3 +7367,14 @@ button.mo-hit::before { content: ""; position: absolute; left: 50%; top: 50%; wi
 .hbt-pp { display: inline-flex; gap: 4px; margin: 0 8px 3px 0; white-space: nowrap; color: #24364F; } .hbt-pp b { color: var(--navy); }
 .hbt-none { text-align: center; color: var(--muted); padding: 18px !important; }
 .hbt-layer .hbt-card { width: min(860px, 100%); max-height: calc(100vh - 40px); overflow: auto; }
+/* week pin: clean icon, no box (Dec 31b) */
+.hbs-wkpin { top: 8px; right: 8px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: #9AA7BA; opacity: 0; }
+.hbs-wkc:hover .hbs-wkpin, .hbs-wkpin:focus-visible { opacity: 1; }
+.hbs-wkpin:hover { background: #EEF3FA; color: var(--navy); border: 0; }
+.hbs-wkc.is-cur .hbs-wkpin { background: transparent; color: rgba(255,255,255,.7); }
+.hbs-wkc.is-cur .hbs-wkpin:hover { background: rgba(255,255,255,.14); color: #fff; }
+.hbs-wkc.is-pinned .hbs-wkpin { opacity: 1; background: transparent; border: 0; color: #F26A26; transform: rotate(35deg); }
+.hbs-wkc.is-cur.is-pinned .hbs-wkpin { color: #FF9A5C; }
+.hbs-wkpin svg { transition: transform .2s; }
+@media (hover: none) { .hbs-wkpin { opacity: .8; } }
+.hbs-wkpin { top: 3px; right: 4px; width: 22px; height: 22px; } .hbs-wkc .hbs-wkb small { padding-right: 18px; }
